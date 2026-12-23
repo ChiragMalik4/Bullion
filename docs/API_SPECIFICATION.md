@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**. The generated OpenAPI document becomes the source of truth once Phase 2 starts. |
-| **Last updated** | 2026-12-23 |
+| **Last updated** | 2026-12-24 |
 | **Related** | [ARCHITECTURE](ARCHITECTURE.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 ---
@@ -18,12 +18,12 @@
 
 ## 2. Contract tooling
 
-The WebSocket approach is **Confirmed** (OQ-089). The REST approach (OQ-061) and all named libraries are Proposed.
+The WebSocket approach (OQ-089) and the REST approach (OQ-061), including `utoipa` and `openapi-typescript`, are **Confirmed**. Other named libraries are candidates.
 
 | Concern | Approach | Alternatives considered |
 |---|---|---|
-| REST contract | Generate OpenAPI 3.1 from Rust types and handlers with **`utoipa`**. Commit the output to `contracts/openapi.json`. CI regenerates it and fails on drift. | Hand-written OpenAPI (drifts from code); `aide` (less widely adopted). |
-| TypeScript client | Generate types from `openapi.json` (candidate: `openapi-typescript`) and wrap them in a thin typed fetch client. Regenerated in CI; drift fails the build. | Full generated SDK (`orval`, `openapi-generator`): heavier output, more opinions. |
+| REST contract (Confirmed, OQ-061) | Generate OpenAPI 3.1 from Rust types and handlers with **`utoipa`**. Commit the output to `contracts/openapi.json`. CI regenerates it and fails on drift. | Hand-written OpenAPI (drifts from code); `aide` (less widely adopted). |
+| TypeScript client (generation Confirmed, OQ-061) | Generate types from `openapi.json` with **`openapi-typescript`** and wrap them in a thin typed fetch client. Regenerated in CI; drift fails the build. | Full generated SDK (`orval`, `openapi-generator`): heavier output, more opinions. |
 | WebSocket contract (Confirmed, OQ-089) | Message types are defined once, as Rust types in the `api` crate. A **JSON Schema is generated from them** into `contracts/ws.schema.json`, and TypeScript types are generated from the schema. CI regenerates both and fails on drift. Nobody edits the schema by hand. Candidate library: `schemars`. | AsyncAPI document; hand-written TS types (risk of drift). |
 
 ## 3. Conventions
@@ -38,7 +38,7 @@ The WebSocket approach is **Confirmed** (OQ-089). The REST approach (OQ-061) and
 |---|---|---|
 | `Authorization: Bearer <access_token>` | Request | All authenticated endpoints |
 | `Idempotency-Key: <uuid>` | Request | **Required** on `POST /orders`; optional on other non-idempotent POSTs |
-| `X-Request-Id` | Both | Client may send one; the server always returns one |
+| `X-Request-Id` | Both | The server always returns one: `req_` followed by a UUIDv7. A client may send its own; it is used only if it has 1–64 characters from `A–Z a–z 0–9 _ -`, otherwise it is replaced. |
 | `Content-Type: application/json` | Both | Errors use `application/problem+json` |
 
 ### 3.3 Data formats
@@ -71,7 +71,7 @@ GET /api/v1/orders?limit=50&cursor=<opaque>
 - Ordering is newest first unless documented otherwise. Cursors are stable under concurrent inserts.
 
 ### 3.5 Errors
-RFC 9457 problem details with a stable `code` extension (Proposed, OQ-063):
+RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The individual codes below are Proposed:
 
 ```json
 {
@@ -80,7 +80,7 @@ RFC 9457 problem details with a stable `code` extension (Proposed, OQ-063):
   "status": 422,
   "code": "VALIDATION_FAILED",
   "detail": "One field is invalid.",
-  "request_id": "req_01JF…",
+  "request_id": "req_0193f2a4-…",
   "errors": [ { "field": "quantity", "code": "MUST_BE_POSITIVE" } ]
 }
 ```
@@ -92,11 +92,30 @@ RFC 9457 problem details with a stable `code` extension (Proposed, OQ-063):
 | 401 | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `INVALID_CREDENTIALS` |
 | 403 | `FORBIDDEN`, `EMAIL_NOT_VERIFIED` |
 | 404 | `NOT_FOUND` (also returned for resources owned by another user) |
+| 405 | `METHOD_NOT_ALLOWED` |
+| 408 | `REQUEST_TIMEOUT` |
 | 409 | `CONFLICT`, `EMAIL_ALREADY_REGISTERED`, `PORTFOLIO_NOT_ACTIVE` |
+| 413 | `PAYLOAD_TOO_LARGE` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 422 | `VALIDATION_FAILED`, `CODE_INVALID_OR_EXPIRED`, `IDEMPOTENCY_KEY_REUSED`, `INTERVAL_NOT_SUPPORTED`, `DEPTH_NOT_AVAILABLE`, `RANGE_TOO_LARGE`, `WATCHLIST_LIMIT_REACHED` |
 | 429 | `RATE_LIMITED`, `CODE_RESEND_TOO_SOON` (both with `Retry-After`) |
 | 503 | `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (for the last two, retry with the same `Idempotency-Key`) |
+| 504 | `PROVIDER_TIMEOUT` |
 | 500 | `INTERNAL_ERROR` (no details) |
+
+**Transport-level codes.** The first four are raised before any handler runs, so nothing has been processed or stored.
+
+| Code | HTTP | Meaning | Client should |
+|---|---|---|---|
+| `METHOD_NOT_ALLOWED` | 405 | The path exists but not with this method. The response has an `Allow` header. An unknown path is `404 NOT_FOUND`. | Not retry; it is a bug |
+| `PAYLOAD_TOO_LARGE` | 413 | The body exceeds the limit (Proposed 64 KiB), judged from `Content-Length` or while reading. | Not retry unchanged |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | The endpoint takes a body and `Content-Type` is missing or not `application/json`. Correct type but invalid JSON is `400 MALFORMED_REQUEST`. | Not retry unchanged |
+| `REQUEST_TIMEOUT` | 408 | **The client was too slow:** the complete request body did not arrive in time (Proposed 10 s without progress). | Retry; use the same `Idempotency-Key` on orders |
+| `PROVIDER_TIMEOUT` | 504 | **An external provider was too slow:** the backend received the request in full, but a provider it called did not answer in time. The provider is not named. Reserved: no external provider exists yet. | Retry later |
+
+- `REQUEST_TIMEOUT` is never used for slow work inside the backend or for a slow provider. `PROVIDER_UNAVAILABLE` (503) means a provider refused, failed or is switched off, rather than timed out.
+- **There is no general time limit that cuts off a running handler.** It could stop an order in the middle of its commit and report a failure for something that succeeded. Each slow step has its own limit and code instead: `ACCOUNT_BUSY` for the account lock, `COMMIT_OUTCOME_UNKNOWN` for a lost commit, `PROVIDER_TIMEOUT` for a provider.
+- If headers never arrive, there is no request to answer and the connection is simply closed. A `504` without a problem-details body comes from a proxy in front of the backend, not from Bullion.
 
 Order business rejections are **not** HTTP errors: they return `201` with `status: "REJECTED"` and a `rejection_code`, because the order is persisted (§6, rule 7).
 
@@ -170,9 +189,28 @@ Candle arrays use short keys because series can be large; this is the only excep
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | Liveness: `{ "status": "ok" }` |
-| GET | `/ready` | Readiness: database reachable, providers initialised, hub running |
+| GET | `/ready` | Whether the server can answer requests, and separately which features work. See below. |
 | GET | `/api/v1/meta/capabilities` | Effective capabilities: supported intervals with `available_from` and maximum request span, depth levels, order types, `market_data_mode` (`SIMULATED` or `REAL`), `session_mode`, `demo_mode`, `minimum_app_version`. A provider set to `none` makes its features appear here as unavailable. |
 | GET | `/api/v1/meta/disclosures` | Current disclosure texts and provider attributions ([COMPLIANCE_AND_DATA.md §2](COMPLIANCE_AND_DATA.md)) |
+
+**Readiness (Confirmed, OQ-092).** `/ready` answers two different questions in separate fields:
+
+```json
+{ "status": "READY",
+  "checks": [ { "name": "PROVIDER_CONFIGURATION", "status": "OK" } ],
+  "features": [
+    { "name": "INSTRUMENTS",     "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
+    { "name": "HISTORICAL_DATA", "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
+    { "name": "LIVE_QUOTES",     "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
+    { "name": "MARKET_DEPTH",    "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
+    { "name": "TRADING",         "status": "UNAVAILABLE", "reason": "DEPENDENCY_UNAVAILABLE" } ] }
+```
+
+- **`status` and the HTTP code are about the server only.** `200` with `READY` means it can answer the endpoints it has. `503` with `NOT_READY` means it cannot, for example while shutting down. Both have this same body, so `/ready` does not use problem details.
+- **`features` says what actually works.** Every feature is always listed. An unavailable feature does not change `status`. `READY` must never be read as "market data and trading work". The example shows Phase 2, where every provider is a stub.
+- `checks` grows with the server: `PROVIDER_CONFIGURATION` in Phase 2, the database in Phase 3. A failed check gives `503`.
+- The market-data hub is reported through `features`, not `checks`: accounts and history still work while live data is starting or down.
+- Feature states and reasons are defined in [ARCHITECTURE.md §7.6](ARCHITECTURE.md#76-feature-availability-and-readiness).
 
 ### 5.2 Authentication
 | Method | Path | Auth | Body → Response |

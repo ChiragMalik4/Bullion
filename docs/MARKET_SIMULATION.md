@@ -190,7 +190,7 @@ After the close, the next session's simulated state is derived deterministically
 1. The engine saves its state to `simulation_checkpoints` every N seconds (Proposed 15 s) and on graceful shutdown. The state includes the step number and the in-progress `1m` bucket. All entities are saved in one transaction, so a checkpoint is never half old and half new.
 2. On startup it loads the checkpoint and runs every missed step in order up to the present, without waiting between steps. It crosses missed session boundaries the same way, writes the missing candles, then returns to real-time pacing.
 3. With no checkpoint (first run), the generator backfills to the last completed trading day, and the engine runs the current day's steps from its start.
-4. Until it has caught up, `/ready` reports not ready, no live quotes are published, and orders are rejected with `QUOTE_UNAVAILABLE`. No order can fill at a catch-up price.
+4. Until it has caught up, `/ready` reports live quotes, depth and trading as `UNAVAILABLE` with reason `STARTING`, while the server itself stays `READY` (Confirmed, OQ-092), no live quotes are published, and orders are rejected with `QUOTE_UNAVAILABLE`. No order can fill at a catch-up price.
 5. Connected clients do not receive the missed updates one by one. They get a fresh snapshot after reconnecting, and charts reload candles over REST.
 
 **Why recovery gives the same result.** Random numbers are not taken from one running stream. Each is derived from the seed, the entity, the purpose, the trading date and the step number (§11), so a step's result depends only on the previous state and its own number, not on when it ran. A recovered run therefore produces the same prices and candles as one that never stopped. Rewriting a candle that was already saved gives the same values, so candle writes are idempotent.
@@ -244,7 +244,7 @@ Demo mode is visible in `MarketStatus.demo_mode`, in `meta/capabilities`, and as
 
 ## 10. Execution price selection (paper execution)
 
-The `paper` ExecutionProvider consumes the hub's latest quote ([ARCHITECTURE.md §5.4](ARCHITECTURE.md#54-executionprovider)):
+The `paper` ExecutionProvider prices an order from the quote it is given. `OrderService` reads that quote from the hub's cache through `QuoteSource` and passes it with the order ([ARCHITECTURE.md §5.4](ARCHITECTURE.md#54-executionprovider)):
 
 | Side | Fill price (MVP, OQ-022) | Quantity |
 |---|---|---|

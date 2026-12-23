@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 1: project foundations, in progress.** The repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend starts and exits. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend starts and exits. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
