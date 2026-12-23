@@ -36,7 +36,7 @@ Decision record: [ADR-0005](adr/0005-integer-paise.md). Integer-paise storage is
 | Charge rates, index weights | `NUMERIC(10,8)` | `Decimal` | Fractions, not percentages |
 | Index base price | `NUMERIC(18,6)`, in paise | `Decimal` | A scaling reference that may be fractional after a primary-listing change |
 | Percentages | Not stored | `Decimal`, output only | 2 dp |
-| Quantity, volume | `BIGINT` | `i64` | Whole shares |
+| Quantity, volume | `BIGINT` | `Quantity` wrapping `i64` | Whole shares, zero or more. An order needs at least one. |
 
 `BIGINT` paise reaches about ₹9.2 × 10¹⁶, far beyond any virtual portfolio.
 
@@ -55,7 +55,7 @@ Rounding happens only at the points listed here. Everywhere else, amounts are in
 | Calculation | Rule |
 |---|---|
 | Trade value = price × quantity | Exact integer product; no rounding |
-| Each charge component = base × rate | Computed as `Decimal`, rounded **once** to whole paise, half-up (Proposed; confirmed with the rates, OQ-077). The total is the sum of the rounded components. |
+| Each charge component = base × rate | The rate is a `Decimal`; the product is computed exactly in integers and rounded **once** to whole paise, half-up (Proposed; confirmed with the rates, OQ-077). The total is the sum of the rounded components. |
 | Cost basis or purchase charges released by a sale = pool × quantity sold ÷ quantity held | 128-bit integer arithmetic, rounded once to whole paise, half-even. Selling the whole holding releases the whole pool, so nothing is left behind. |
 | Simulated price | Rounded to the instrument's tick, giving whole paise, before it leaves the simulator |
 | Index value | Computed as `Decimal`, rounded to hundredths of a point, half-even |

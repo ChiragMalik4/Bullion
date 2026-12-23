@@ -1,0 +1,67 @@
+use uuid::Uuid;
+
+/// Defines a separate type for each kind of ID, so that one cannot be passed where
+/// another is expected.
+macro_rules! typed_ids {
+    ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            /// Wraps an existing UUID. New ones come from the `IdGenerator` port.
+            pub const fn from_uuid(id: Uuid) -> Self {
+                Self(id)
+            }
+
+            pub const fn as_uuid(self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+    )+};
+}
+
+typed_ids! {
+    /// A person who can sign in. Not the same as their virtual account.
+    ///
+    /// IDs of different kinds cannot be mixed up:
+    ///
+    /// ```compile_fail,E0308
+    /// # use domain::{AccountId, UserId};
+    /// fn lock(_account: AccountId) {}
+    /// lock(UserId::from_uuid(uuid::Uuid::nil()));
+    /// ```
+    UserId,
+    /// A user's virtual account.
+    AccountId,
+    /// One run of paper trading within an account.
+    PortfolioId,
+    /// A business that issues securities.
+    CompanyId,
+    /// One share class of a company; what a user holds.
+    SecurityId,
+    /// One exchange listing, or an index; what a user trades or views.
+    InstrumentId,
+    OrderId,
+    TradeId,
+    LedgerEntryId,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_and_displays_the_uuid() {
+        let uuid = Uuid::from_u128(0x0193_f2a4_0000_7000_8000_0000_0000_0001);
+        let id = OrderId::from_uuid(uuid);
+        assert_eq!(id.as_uuid(), uuid);
+        assert_eq!(id.to_string(), "0193f2a4-0000-7000-8000-000000000001");
+    }
+}
