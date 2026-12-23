@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::OrderStatus;
+
 /// A business rule or value constraint was violated.
 ///
 /// Messages are for logs and developers, not for users.
@@ -17,4 +19,11 @@ pub enum DomainError {
     SplitOverZeroQuantity,
     #[error("cannot split a negative amount: {paise} paise")]
     NegativeSplit { paise: i64 },
+    #[error("an order needs at least one share")]
+    ZeroOrderQuantity,
+    #[error("an order of {ordered} shares cannot be filled with {filled}")]
+    FillQuantityMismatch { ordered: i64, filled: i64 },
+    /// A programming error, not a business outcome: the caller must roll back.
+    #[error("an order cannot change from {from:?} to {to:?}")]
+    IllegalStateTransition { from: OrderStatus, to: OrderStatus },
 }
