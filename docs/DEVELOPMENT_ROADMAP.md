@@ -1,0 +1,208 @@
+# Bullion — Development Roadmap
+
+| | |
+|---|---|
+| **Status** | Phase 0 approved by the owner on 2026-12-23. Phase 1 in progress. |
+| **Last updated** | 2026-12-23 |
+| **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
+
+## Rules
+
+1. Phases run in order. **A phase starts only after the project owner explicitly approves the previous phase's completion.** Phase 8 (mobile) may start early in parallel with Phase 7 if the owner approves, because by then the API and WebSocket contracts exist.
+2. Each phase lists the items still open that must be settled before it starts ("Gate"), its deliverables, and its completion criteria. "Done" means every completion criterion is met, CI is green and the documentation is updated.
+3. Scope inside a phase is limited to what is listed; anything else goes into `OPEN_QUESTIONS.md` or a later phase.
+4. Every phase ends with a documentation pass: the docs must describe what was built, and any deviation must be recorded (ADR or document update).
+
+5. **Deferred items are not blockers.** They are settled in the phase named in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md), not earlier. Items already Confirmed there are not listed as gates.
+6. **Proposed items in a gate** need the owner's confirmation, or a different choice, before the phase starts.
+
+## Overview
+
+```mermaid
+flowchart LR
+    P0[0 Docs and architecture] --> P1[1 Project foundations]
+    P1 --> P2[2 Backend foundations]
+    P2 --> P3[3 Database and auth]
+    P3 --> P4[4 Instrument master]
+    P4 --> P5[5 Market simulation]
+    P5 --> P6[6 Market-data APIs and WebSockets]
+    P6 --> P7[7 Paper trading and ledger]
+    P6 -. optional parallel .-> P8[8 Mobile frontend]
+    P7 --> P8
+    P8 --> P9[9 Integration and testing]
+    P9 --> P10[10 Deployment and presentation]
+```
+
+---
+
+## Phase 0 — Documentation and architecture *(approved 2026-12-23)*
+**Deliverables:** README, CLAUDE.md, the `docs/` set, ADRs 0001–0007.
+**Completion criteria**
+- [x] All documents exist and are consistent with one another (terminology, IDs, decision statuses).
+- [x] The owner has reviewed OPEN_QUESTIONS and confirmed or changed the Proposed items needed for Phase 1; others may wait for their phase's gate.
+- [x] No application code, project scaffolding, dependencies or migrations exist in the repository.
+- [x] The owner explicitly approves Phase 0.
+
+## Phase 1 — Project foundations *(current)*
+**Gate:** owner approval of Phase 0. No open question blocks this phase.
+**Deliverables**
+- Monorepo skeleton per [ARCHITECTURE §16](ARCHITECTURE.md#16-repository-layout-confirmed-oq-060): npm Workspaces root, Cargo workspace with the six empty crates (`domain`, `application`, `simulator`, `infrastructure`, `api`, `server`), Expo app initialised with TypeScript and Expo Router, `contracts/`, `docker/`.
+- Tooling: `rustfmt`, `clippy` (warnings denied), ESLint + Prettier, TypeScript `strict`, EditorConfig.
+- MIT `LICENSE` file.
+- `docker compose` for local PostgreSQL.
+- First GitHub Actions workflow: Rust format/lint/test; mobile lint/typecheck/test; dependency audit; secret scanning; build verification. Later phases add checks as their code appears.
+- `.env.example`, `.gitignore`, contribution conventions (branching, commits).
+
+**Completion criteria**
+- [x] A clean clone builds both apps with documented commands. (Checked on Windows; for the mobile app this is the Android JavaScript bundle, not an APK.)
+- [ ] CI runs on pull requests and passes.
+- [ ] Crate dependency direction is enforced (only the edges allowed in ARCHITECTURE §16; checked by a CI script).
+- [x] README development instructions updated.
+
+## Phase 2 — Backend foundations
+**Gate:** OQ-061, OQ-063, OQ-064.
+**Deliverables**
+- Configuration loading and validation; composition root with provider selection by environment variables (each adapter can be a stub); the central data-mode policy.
+- Port traits for all five provider ports and the supporting ports (Clock, IdGenerator, UnitOfWork, repositories).
+- Domain value objects: `Money` and `Price` in whole paise with checked arithmetic and explicit rounding, `Quantity`, IDs; the order state machine.
+- Axum server: routing, request IDs, structured logging/tracing, problem-details error mapping, `/health`, `/ready`.
+- OpenAPI generation (utoipa) → `contracts/openapi.json`, with a CI drift check; TS type generation pipeline.
+- In-memory fake adapters for tests; a skeleton for adapter contract tests.
+
+**Completion criteria**
+- [ ] An unknown provider value fails startup with a clear error (tested).
+- [ ] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy.
+- [ ] Domain crate unit tests cover the money arithmetic and state-machine transitions.
+- [ ] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
+
+## Phase 3 — Database and authentication
+**Gate:** OQ-019, OQ-044, OQ-065.
+**Deliverables**
+- SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit and `watchlists` tables (others arrive with their phases).
+- SQLx offline metadata (`.sqlx/`) and the CI strategy from ARCHITECTURE §17.
+- Register (creating the virtual account, its first portfolio with a ₹10,00,000 ledger credit, and a default watchlist), email verification with a six-digit code, login, sliding 30-day sessions with refresh rotation and reuse detection, logout, session list and per-device revocation, password reset, `/me`, account deletion.
+- Ed25519 token signing with the private key held only by the backend.
+- `EmailSender` port with a development adapter that sends nothing. The real email service is deferred to Phase 10 (OQ-085).
+- Rate limiting on auth endpoints; audit events.
+
+**Completion criteria**
+- [ ] Integration tests against real Postgres for every auth flow, including refresh-token reuse, the session moving forward on refresh and expiring after 30 unused days, code expiry, cooldown and attempt limits (also under parallel guesses), two devices with separate sessions, and password reset signing out every device.
+- [ ] Account deletion leaves no row belonging to the user (tested). Each later phase that adds user data extends this test.
+- [ ] The ledger invariant (cash balance = sum of entries) holds after registration (tested).
+- [ ] `cargo sqlx prepare --check` passes in CI.
+- [ ] No secrets or personal data in logs (verified by test or review checklist).
+
+## Phase 4 — Instrument master
+**Gate:** OQ-003, OQ-004, OQ-006, OQ-074.
+**Decided during this phase:** OQ-082 (the exact 50 companies). The terms of the official NSE and BSE files (OQ-030) are reviewed before anything is imported.
+**Deliverables**
+- Tables: exchanges, companies, securities, instruments, provider mappings, index constituents.
+- `local` InstrumentProvider adapter + reference data for 50 companies with NSE/BSE listings, verified against the official files, with source and date recorded.
+- Instrument sync job (idempotent; preserves UUIDs; sets primary listings).
+- APIs: instrument search, instrument detail, security detail, company detail.
+- InstrumentProvider contract-test suite.
+
+**Completion criteria**
+- [ ] 50 companies loaded; each listing has a unique UUID and a mapping for every configured provider.
+- [ ] Listings with the same ISIN share one security; every security with an active listing has exactly one primary, including BSE-only securities (tested).
+- [ ] Re-running the sync makes no changes and preserves UUIDs (tested).
+- [ ] Search meets NFR-PERF-04.
+
+## Phase 5 — Market simulation
+**Gate:** OQ-020, OQ-023, OQ-024, OQ-026 to OQ-028, OQ-069 to OQ-071, OQ-073.
+**Decided during this phase:** OQ-090 (constituents and calculation of Bullion 50 and Bullion 30).
+**Deliverables**
+- Simulator crate (pure, deterministic): fair-value, listing, spread, depth, volume and index models.
+- `MarketClock` with exchange hours, a separate holiday calendar per exchange, and demo mode (off by default).
+- Official NSE and BSE holiday lists for the years covered, checked and recorded; terms of use reviewed.
+- History generator → `candles`; `synthetic` HistoricalDataProvider adapter.
+- Live engine; `simulated` LiveMarketDataProvider adapter; checkpointing and fast-forward.
+- Contract tests for both adapters; golden, property and continuity tests (MARKET_SIMULATION §11).
+
+**Completion criteria**
+- [ ] Same seed → identical output (golden tests).
+- [ ] Every invariant in MARKET_SIMULATION §8.4 is tested and passing.
+- [ ] A run stopped and recovered from a checkpoint produces the same candles as an uninterrupted run (tested).
+- [ ] On a holiday, prices, depth and indices do not change; an unverified calendar year keeps the market closed (tested).
+- [ ] Demo mode produces continuous 24-hour candles, and a mode mismatch stops startup (tested).
+- [ ] All outputs carry simulated provenance.
+
+## Phase 6 — Market-data APIs and WebSockets
+**Gate:** OQ-068.
+**Deliverables**
+- MarketDataHub (sequence numbers, provenance, freshness, latest-state cache, candle aggregator, broadcast).
+- REST: market status, overview, quotes, depth, candles, capabilities, disclosures.
+- WebSocket gateway: auth, subscribe/unsubscribe, snapshot/update, heartbeats, conflation, slow-consumer eviction, limits, close codes.
+- JSON Schema generated from the Rust message types, generated TS types, CI drift check, shared example messages and the backend contract tests ([API_SPECIFICATION §7.7](API_SPECIFICATION.md#77-contract-tests)).
+
+**Completion criteria**
+- [ ] The backend half of the contract tests covers every area in API_SPECIFICATION §7.7 that applies to it.
+- [ ] Startup refuses a mix of real and simulated providers, or a database of the other kind, and records with the wrong provenance are dropped (tested).
+- [ ] Replacing only the historical or only the live adapter with a test adapter of the same kind works without other changes (tested).
+- [ ] WebSocket tests cover snapshot-after-subscribe, reconnect/resync, lag recovery and eviction of slow consumers.
+- [ ] A load test meets NFR-PERF-02 and NFR-SCALE-01 on the reference machine.
+- [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
+
+## Phase 7 — Paper trading and ledger
+**Gate:** OQ-014, OQ-017, OQ-022.
+**Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
+**Deliverables**
+- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items.
+- `paper` ExecutionProvider (wired to QuoteSource) and `virtual` AccountProvider.
+- OrderService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
+- Portfolio reset and the read-only Portfolio History endpoints.
+- APIs: order preview, place, get and list; trades; account; ledger; holdings; portfolio summary; watchlists; `account_event` notifications.
+
+**Completion criteria**
+- [ ] Concurrency test: N parallel buys exceeding the balance → no overdraw; the total debited ≤ the balance.
+- [ ] Idempotency tests: replay returns the same order; a different body with the same key → `IDEMPOTENCY_KEY_REUSED`; N simultaneous duplicates → one order and N identical responses; rollback of the first attempt lets a duplicate proceed.
+- [ ] Property tests: ledger sum = balance; replaying trades reproduces holdings; net total P&L = cash + current value − initial capital.
+- [ ] The worked example in API_SPECIFICATION §5.8.3 passes to the paisa, including day P&L.
+- [ ] Buying on one exchange and selling on the other uses one holding; two ISINs of one company stay separate (tested).
+- [ ] Changing the charge schedule leaves existing trades unchanged (tested).
+- [ ] Reset gives a ₹10,00,000 portfolio with no holdings, visible orders or P&L, keeps watchlists, and is harmless when repeated; an order retried after a reset returns the original (tested).
+- [ ] Archived portfolios are readable, absent from the normal lists, unchanged by later price moves, and cannot be modified (tested).
+- [ ] An unverified user cannot place an order (tested).
+- [ ] Two devices signed in to one account see the same state after an order from either (tested).
+- [ ] All order rejection codes covered by tests.
+
+## Phase 8 — Mobile frontend
+**Gate:** OQ-034, OQ-052.
+**Decided during this phase:** OQ-050 (chart library), OQ-051 (state management), OQ-053 (Expo Go or development builds).
+**Deliverables**
+- Expo Router navigation: auth flow with email verification and password reset; session list; portfolio reset and account deletion with clear confirmations; a read-only Portfolio History section; tabs Markets, Watchlist, Portfolio, Orders; instrument detail with chart, depth and order ticket; account and ledger; About/disclosures; licences screen.
+- Typed API client from the generated contract; WebSocket manager with reference-counted subscriptions, backoff, resync and app-state (background/foreground) handling; the app half of the WebSocket contract tests.
+- Secure token storage; formatting (₹, Indian digit grouping, IST); exchange choice on the order ticket.
+- A persistent "Simulated data" indicator and demo-mode banner; a first-run disclosure.
+- Original Bullion visual design.
+
+**Completion criteria**
+- [ ] Every MVP user journey works against a local backend on an Android emulator and a physical device.
+- [ ] No floating-point arithmetic is used for money (amounts stay as decimal strings, formatted with a decimal-safe approach).
+- [ ] Simulated-data indicators are visible on every price-bearing screen (review checklist).
+- [ ] WebSocket contract tests pass in the app, and the manual checks in API_SPECIFICATION §7.7 are done on a real device.
+- [ ] Component tests for formatting and key screens.
+
+## Phase 9 — Integration and testing
+**Gate:** OQ-025.
+**Deliverables:** end-to-end tests on an Android emulator (register → verify email → buy → sell → P&L, reset, delete account); load and soak test of WebSockets; security review against the ASVS L1 checklist; data export (DPDP access right); documentation reconciliation.
+**Completion criteria**
+- [ ] E2E suite green in CI (or in a documented manual run, if emulator CI is impractical).
+- [ ] NFR targets measured and recorded.
+- [ ] Every document matches the implementation; deviations recorded in ADRs.
+
+## Phase 10 — Deployment and portfolio presentation
+**Gate:** OQ-083 (hosting provider), OQ-084 (Android signing and distribution), OQ-085 (email service), OQ-042 (legal review), and a repeat of the regulatory source check ([COMPLIANCE_AND_DATA.md §11](COMPLIANCE_AND_DATA.md#11-source-verification-record)).
+**Order matters:** the backend and PostgreSQL must be running in the cloud, with a working email service, before the APK is given to anyone else. Email verification is required for trading, so without a real email service nobody else could use the app.
+
+**Deliverables:** production Docker image; deployment pipeline; PostgreSQL with backups; TLS; secrets in the platform store; a hosted deployment using the exchange calendar; a signed APK with checksum, for example on GitHub Releases; installation and update instructions ([ARCHITECTURE §18.1](ARCHITECTURE.md#181-installing-and-updating-the-apk)); README with architecture diagram, screenshots (simulated labels visible) and a demo video; a market-data provider-swap demonstration (for example a second stub adapter selected through configuration).
+**Completion criteria**
+- [ ] A reviewer can install the APK by following the instructions, and use it against the hosted backend.
+- [ ] Updating an installed app to a newer APK keeps the user signed in and works as documented.
+- [ ] Backups and restore have been tested once.
+- [ ] Disclosures, privacy notice and attributions are present.
+- [ ] Legal and licensing review items (OQ-042) addressed or explicitly accepted as risks by the owner.
+
+## Not scheduled
+
+These are not part of any phase above and need a separate decision: licensed live or historical data (OQ-031, OQ-032), news (OQ-033), Redis (OQ-066), TimescaleDB (OQ-067), several portfolios per user, and a Google Play release.

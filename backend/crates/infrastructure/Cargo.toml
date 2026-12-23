@@ -1,0 +1,16 @@
+[package]
+name = "infrastructure"
+description = "Bullion adapters that implement the application ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+application.workspace = true
+domain.workspace = true
+simulator.workspace = true

@@ -1,0 +1,92 @@
+// Verifies the crate dependency rules in docs/ARCHITECTURE.md §16, using the
+// dependency graph reported by `cargo metadata`.
+//
+// Changing the tables below changes the architecture and needs the owner's approval.
+import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/** Bullion crates that each crate may depend on. */
+export const ALLOWED = {
+  domain: [],
+  application: ['domain'],
+  simulator: ['domain'],
+  infrastructure: ['application', 'domain', 'simulator'],
+  api: ['application', 'domain'],
+  server: ['api', 'application', 'domain', 'infrastructure', 'simulator'],
+};
+
+const DATABASE = ['sqlx', 'tokio-postgres', 'postgres', 'diesel', 'sea-orm'];
+const HTTP = ['axum', 'hyper', 'reqwest', 'actix-web', 'tower-http'];
+
+/** Third-party crates that must not be reachable from a crate, even indirectly. */
+export const FORBIDDEN_EXTERNAL = {
+  domain: [...DATABASE, ...HTTP, 'tokio'],
+  application: [...DATABASE, ...HTTP],
+  simulator: [...DATABASE, ...HTTP, 'tokio'],
+};
+
+/** Returns a list of violations; an empty list means the rules hold. */
+export function findViolations(metadata) {
+  const violations = [];
+  const packages = new Map(metadata.packages.map((p) => [p.id, p]));
+  const members = metadata.workspace_members.map((id) => packages.get(id));
+  const names = new Set(members.map((p) => p.name));
+
+  for (const name of names) {
+    if (!(name in ALLOWED)) violations.push(`unapproved crate in the workspace: ${name}`);
+  }
+  for (const name of Object.keys(ALLOWED)) {
+    if (!names.has(name)) violations.push(`approved crate is missing: ${name}`);
+  }
+
+  // Declared dependencies cover normal, dev and build dependencies, optional ones
+  // and every target platform. `name` is the real package name, even if renamed.
+  for (const crate of members) {
+    for (const dep of crate.dependencies) {
+      const internal = names.has(dep.name) || dep.path != null;
+      if (internal && !(ALLOWED[crate.name] ?? []).includes(dep.name)) {
+        const kind = dep.kind ? ` (${dep.kind}-dependency)` : '';
+        violations.push(`forbidden edge: ${crate.name} -> ${dep.name}${kind}`);
+      }
+    }
+  }
+
+  // Third-party crates are checked through the whole resolved graph. Dev-dependencies
+  // are left out: a test may use an async runtime.
+  const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
+  for (const crate of members) {
+    const forbidden = new Set(FORBIDDEN_EXTERNAL[crate.name] ?? []);
+    const seen = new Set();
+    const queue = [crate.id];
+    while (queue.length > 0) {
+      const id = queue.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const { name } = packages.get(id);
+      if (forbidden.has(name)) violations.push(`${crate.name} must not reach ${name}`);
+      for (const dep of nodes.get(id)?.deps ?? []) {
+        if (dep.dep_kinds.some((k) => k.kind !== 'dev')) queue.push(dep.pkg);
+      }
+    }
+  }
+  return violations;
+}
+
+function main() {
+  const backend = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const output = execFileSync(
+    'cargo',
+    ['metadata', '--format-version', '1', '--locked', '--all-features'],
+    { cwd: backend, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
+  );
+  const violations = findViolations(JSON.parse(output));
+  if (violations.length > 0) {
+    console.error('Crate dependency rules violated (docs/ARCHITECTURE.md §16):');
+    for (const v of violations) console.error(`  - ${v}`);
+    process.exit(1);
+  }
+  console.log('Crate dependency rules hold: 6 crates, only approved edges.');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

@@ -1,0 +1,12 @@
+# Rust is formatted by rustfmt.
+backend/target/
+backend/crates/
+
+node_modules/
+package-lock.json
+dist/
+.expo/
+coverage/
+
+# Prose is wrapped and aligned by hand.
+*.md

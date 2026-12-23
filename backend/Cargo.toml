@@ -1,0 +1,34 @@
+# Workspace manifest. It declares the six crates; it is not a crate itself.
+# The allowed dependencies between them are in docs/ARCHITECTURE.md §16 and are
+# checked by scripts/check-crate-deps.mjs.
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/simulator",
+    "crates/infrastructure",
+    "crates/api",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+domain = { path = "crates/domain" }
+application = { path = "crates/application" }
+simulator = { path = "crates/simulator" }
+infrastructure = { path = "crates/infrastructure" }
+api = { path = "crates/api" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

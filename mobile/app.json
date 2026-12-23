@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Bullion",
+    "slug": "bullion",
+    "version": "0.0.0",
+    "platforms": ["android"],
+    "orientation": "portrait",
+    "scheme": "bullion",
+    "userInterfaceStyle": "automatic",
+    "plugins": ["expo-router"]
+  }
+}

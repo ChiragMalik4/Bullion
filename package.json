@@ -1,0 +1,32 @@
+{
+  "name": "bullion",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "mobile"
+  ],
+  "engines": {
+    "node": "^26.0.0"
+  },
+  "scripts": {
+    "mobile": "npm run start --workspace mobile",
+    "db:up": "docker compose --env-file .env -f docker/compose.yml up -d --wait",
+    "db:down": "docker compose --env-file .env -f docker/compose.yml down",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "check:crates": "node --test backend/scripts/check-crate-deps.test.mjs && node backend/scripts/check-crate-deps.mjs"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
+  },
+  "overrides": {
+    "plist": "^5.0.1",
+    "parse5": "^8.1.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}
