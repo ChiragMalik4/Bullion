@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-23 |
-| **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
+| **Last updated** | 2026-12-24 |
+| **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
 
@@ -86,7 +86,7 @@ flowchart TB
         jobs[Startup and background jobs]
     end
     subgraph Application["Application layer<br/>application crate"]
-        svc[Use-case services<br/>AuthService · InstrumentService · MarketDataService<br/>OrderService · PortfolioService · WatchlistService]
+        svc[Use-case services<br/>AuthService · InstrumentService · MarketDataService<br/>OrderService · SettlementService · PortfolioService · WatchlistService]
         ports{{Ports: provider ports, repository ports,<br/>Clock, IdGenerator, PasswordHasher, TokenIssuer, EmailSender}}
     end
     subgraph Domain["Domain layer (pure)<br/>domain crate"]
@@ -187,11 +187,11 @@ The provider feeds a single in-process **MarketDataHub** (§8). Clients never su
 
 | Operation | Input | Output |
 |---|---|---|
-| `execute` | A validated `OrderIntent` (instrument, side, quantity, order type) and an `ExecutionContext` containing the reference quote | `ExecutionOutcome`: `Filled { fills: [Fill{price, quantity, executed_at}] }` or `Rejected { reason }`; for asynchronous providers (future), `Pending { provider_order_ref }`. |
+| `execute` | A validated `OrderIntent` (instrument, side, quantity, order type) and an `ExecutionContext` containing the reference quote. The quote is required. | `ExecutionOutcome`: `Filled { fills: [Fill{price, quantity, executed_at}] }` or `Rejected { reason }`; for asynchronous providers (future), `Pending { provider_order_ref }`. |
 | `capabilities` | — | Order types, products, partial-fill support, synchronous/asynchronous model. |
 
 **Initial adapter `paper`:**
-- **Explicitly depends on a quote source**: it is constructed with a `QuoteSource` (an internal port implemented by the MarketDataHub's latest-quote cache). The composition root wires it, and startup validation checks that best bid/ask is available (§7.3). It sees only canonical quotes, never which provider produced them.
+- **Depends explicitly on a canonical quote, supplied with each call.** `OrderService` reads the quote of the traded listing once from `QuoteSource` (an internal port implemented by the MarketDataHub's latest-quote cache), checks it, and passes that exact quote in `ExecutionContext`. The adapter holds no `QuoteSource` and cannot look up another price, so there is only one quote per order: the one checked, priced from and stored in `trades.reference_quote`. The adapter never learns which provider produced it.
 - Fills buys at the best ask and sells at the best bid of the reference quote, for the full quantity (Proposed, OQ-022).
 - Performs no I/O and holds no account state; it is a pure pricing decision given the quote. This keeps it inside the order transaction without making the port leak database concerns.
 
@@ -201,13 +201,16 @@ The provider feeds a single in-process **MarketDataHub** (§8). Clients never su
 
 | Operation | Input | Output |
 |---|---|---|
-| `open_account` | User ID, initial capital | Account with one active portfolio and its initial ledger credit. |
-| `reset_portfolio` | Account ID, expected active portfolio ID, initial capital | The new active portfolio (§11.7). |
+| `open_account` | The unit of work of a newly created account, initial capital | One active portfolio and its initial ledger credit. |
+| `reset_portfolio` | The locked unit of work, expected active portfolio ID, initial capital, closing quotes of the open holdings | The new active portfolio (§11.7). |
 | `get_balances` / `get_holdings` | Portfolio ID | Canonical `Balances`, `[Holding]`. |
-| `check_and_reserve` | Portfolio ID, order intent, estimated cost | `Ok` or `InsufficientFunds` / `InsufficientHoldings`. Called with the account lock already held (§11.4). |
-| `settle` | Portfolio ID, fills, charge breakdown | Ledger entries, updated holding of the instrument's **security**, gross and net realised P&L. |
+| `check_and_reserve` | The locked unit of work, portfolio ID, order intent, estimated cost | `Ok` or `InsufficientFunds` / `InsufficientHoldings`. Called with the account lock already held (§11.4). |
+| `lock_account` | An open unit of work, account ID | The locked unit of work, or `AccountBusy` / `NotFound` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). |
+| `capabilities` | — | `availability` (§6.5), `account_kind` (always `PAPER`), `currency` (`INR`), `max_active_portfolios` (1), and whether portfolio reset is supported. |
 
-**Initial adapter `virtual`:** Postgres-backed, operating inside the application's unit of work.
+**Initial adapter `virtual`:** Postgres-backed. It writes only through the locked unit of work it is given, so it can neither write without the account lock nor commit on its own ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
+
+**Settlement is not part of this port.** The application-level `SettlementService` stores the trade, ledger entries, holding and portfolio changes in one transaction. The account provider never writes trades.
 
 **Bullion is the authoritative source of truth for its paper-trading ledger.** (Confirmed)
 
@@ -279,8 +282,8 @@ The six data categories required in [COMPLIANCE_AND_DATA.md §2](COMPLIANCE_AND_
 
 Providers differ in channels, depth levels, intervals, lookback and update models. Handling rules:
 
-1. Every provider port exposes `capabilities()`.
-2. Startup validation (§7.3) fails fast on combinations the application cannot run with (for example, `paper` execution with a live provider that has no bid/ask).
+1. Every provider port exposes `capabilities()`. It includes `availability`: `AVAILABLE`, or `UNAVAILABLE` with a reason (Confirmed, OQ-092). **Capabilities state what works now, never what is planned.** An adapter that is only a stub reports `UNAVAILABLE` / `NOT_IMPLEMENTED` and lists no channels, intervals, order types or other features, and its data operations return `ProviderError` of kind `Unsupported`. It still declares its kind of data, because the data-mode policy needs it.
+2. Startup validation (§7.3) fails fast on combinations the application cannot run with (for example, `paper` execution with a working live provider that has no bid/ask).
 3. At runtime, `MarketDataService` degrades explicitly rather than inventing data. For example, a request for an unsupported interval returns `422 INTERVAL_NOT_SUPPORTED`, and a request for depth from a provider without depth returns `422 DEPTH_NOT_AVAILABLE`. Unsupported features never fall back to simulated data in a real-data deployment, or the reverse.
 4. `GET /api/v1/meta/capabilities` exposes the effective capabilities so the app can hide unsupported features ([API_SPECIFICATION.md §5.1](API_SPECIFICATION.md#51-health-and-meta-public)).
 
@@ -301,6 +304,23 @@ EXECUTION_PROVIDER=paper
 ACCOUNT_PROVIDER=virtual
 ```
 
+Server settings (Confirmed, OQ-093). Every setting has a default suitable for local development, so none is needed to start the server.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `HTTP_BIND_ADDR` | `127.0.0.1:8080` | Address and port the server listens on. See below. |
+| `LOG_LEVEL` | `info` | |
+| `LOG_FORMAT` | `text` | `json` for hosted deployments |
+
+**Bind address.** The right value depends on where the process runs:
+
+| Where | `HTTP_BIND_ADDR` | Why |
+|---|---|---|
+| Directly on the developer's computer | `127.0.0.1:8080` (default) | Reachable only from that computer. The Android emulator reaches it at `10.0.2.2:8080`; a USB-connected phone through `adb reverse tcp:8080 tcp:8080`. |
+| In a container | `0.0.0.0:8080`, set in the image | Inside a container, `127.0.0.1` means the container itself, so a published port would reach nothing. |
+
+Listening on `0.0.0.0` in a container does not expose the service by itself; the published port does. A local Compose file publishes it as `127.0.0.1:8080:8080`, so other machines on the network cannot reach it. The backend image is built in Phase 10.
+
 Provider-specific settings use a prefix per provider, for example `SIMULATOR_SEED`, `SIMULATOR_TICK_INTERVAL_MS`, or a hypothetical `VENDORX_API_KEY`. Secrets come only from the environment or a secret store ([COMPLIANCE_AND_DATA.md §7](COMPLIANCE_AND_DATA.md#7-secrets-management)).
 
 ### 7.2 Composition root
@@ -316,9 +336,9 @@ flowchart LR
     hp --- simcore[(Shared simulator core)]
     lp --- simcore
     lp --> hub[MarketDataHub]
-    hub -->|QuoteSource| ep
     root --> state[AppState: Arc&lt;dyn Port&gt; per port]
     state --> services[Application services]
+    hub -->|QuoteSource| services
 ```
 
 - The root matches each configuration value to a constructor. Unknown values abort startup with a clear error. `HISTORICAL_DATA_PROVIDER` and `LIVE_MARKET_DATA_PROVIDER` also accept `none` in `REAL` mode (§7.5).
@@ -329,7 +349,7 @@ flowchart LR
 ### 7.3 Startup validation
 
 1. Each configured adapter constructs successfully (credentials present, reachable if required).
-2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`, unless the live provider is `none`, in which case trading is reported as unavailable (§7.5); charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
+2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`. If the live provider is `none` or reports `UNAVAILABLE`, the server starts and trading is reported as unavailable (§7.5, §7.6). A live provider that works but has no bid/ask is refused; charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
 3. Every listing in the instrument master has a mapping for every configured market-data provider. Listings without a mapping are marked `data_unavailable` and excluded from subscriptions, and a warning is logged.
 4. The configured session mode, seed and parameters match the database's active simulation run ([MARKET_SIMULATION.md §9.2](MARKET_SIMULATION.md#92-demo-mode-proposed-oq-073)).
 5. The data-mode policy accepts the configured providers and the database (§7.5).
@@ -361,7 +381,9 @@ The market-data guarantee has limits. It holds for capabilities the canonical mo
 The policy is one pure function in the application layer. The composition root calls it at startup, before anything is served. Its inputs are:
 - the configured mode, `MARKET_DATA_MODE=simulated | real` (default `simulated`, the only mode in the initial release);
 - the kind of data each market-data adapter declares in `capabilities()`: simulated or real;
-- the mode recorded in the database.
+- the mode recorded in the database, or "not recorded" for a new database. Until the database exists (Phase 3), it is always "not recorded".
+
+A pair is also refused if its kind of data does not match the configured mode, for example two simulated providers in `REAL` mode.
 
 | Historical | Live | Result |
 |---|---|---|
@@ -371,12 +393,30 @@ The policy is one pure function in the application layer. The composition root c
 | `none` | Real | Allowed in `REAL` mode. Quotes and trading work; past candles are reported as unavailable. |
 | Real | Simulated | **Refused** |
 | Simulated | Real | **Refused** |
+| `none` | `none` | **Refused** in every mode: there would be no market data at all. |
+| `none` | Simulated | **Refused.** `none` is accepted only in `REAL` mode. |
+| Simulated | `none` | **Refused**, for the same reason. |
 
 - **No forced joint replacement.** Setting a provider to `none` switches that feature off visibly, so real sources can be introduced one at a time without filling the gap with simulated data.
 - **Refusal is loud.** Startup stops with an error naming the provider that does not match the mode. There is no fallback and no setting that overrides the policy.
 - **Checked again while running.** The hub and `MarketDataService` drop any record whose provenance does not match the mode, and log an error. A mislabelled adapter therefore cannot slip through.
 - **Outside the policy:** `InstrumentProvider`, because reference data contains no prices, and `ExecutionProvider` and `AccountProvider`, because paper execution is always simulated and is always labelled so, whatever the quotes are.
 - **Stored data.** The database records its mode, because old candles and portfolios keep the kind of prices they were built on. Changing adapters within a mode keeps the database; changing the mode needs a separate one.
+
+### 7.6 Feature availability and readiness
+
+**Confirmed (OQ-092).** One pure function in the application layer turns the adapters' capabilities into the state of each feature. `/ready` uses it from Phase 2, and `meta/capabilities` will use the same function in Phase 6, so they cannot disagree.
+
+| Feature | Available when |
+|---|---|
+| `INSTRUMENTS` | The instrument provider is available |
+| `HISTORICAL_DATA` | The historical provider is available |
+| `LIVE_QUOTES`, `MARKET_DEPTH` | The live provider is available and supports the channel |
+| `TRADING` | Live quotes with bid/ask, the execution provider and the account provider are all available |
+
+Reasons for `UNAVAILABLE`: `NOT_IMPLEMENTED` (stub), `DISABLED` (`none`), `NOT_SUPPORTED` (the provider lacks it), `STARTING` (for example the simulator catching up), `DEPENDENCY_UNAVAILABLE` (something it needs is unavailable).
+
+**Server readiness is a separate question.** The server is ready when it can answer the endpoints it has. A missing feature does not make it unready, and being ready never implies that market data or trading works ([API_SPECIFICATION.md §5.1](API_SPECIFICATION.md#51-health-and-meta-public)).
 
 ## 8. WebSocket architecture
 
@@ -392,7 +432,7 @@ flowchart LR
         norm --> agg
     end
     agg -->|completed 1m candles| db[(candles)]
-    cache -->|QuoteSource| exec[PaperExecutionAdapter]
+    cache -->|QuoteSource| exec[OrderService]
     cache --> idx[Index calculator]
     bc --> c1[Connection task A]
     bc --> c2[Connection task B]
@@ -403,7 +443,7 @@ flowchart LR
 **Components (Proposed)**
 
 - **MarketDataHub** — a single Tokio task family that consumes the provider stream, assigns `seq`, attaches provenance, updates the latest-state cache, feeds the candle aggregator and publishes to a per-instrument broadcast channel.
-- **Latest-state cache** — a concurrent map `instrument_id → (Quote, Depth)`. It is the snapshot source for new subscribers, the `QuoteSource` for paper execution (quote of the traded listing) and the price source for portfolio valuation (quote of the primary listing).
+- **Latest-state cache** — a concurrent map `instrument_id → (Quote, Depth)`. It is the snapshot source for new subscribers, the `QuoteSource` from which `OrderService` takes the quote of the traded listing for paper execution and the price source for portfolio valuation (quote of the primary listing).
 - **Connection task** — one per client socket. It holds the client's subscription set and an outbound queue, and runs a reader and a writer.
 
 ### 8.1 Backpressure and slow clients
@@ -483,12 +523,14 @@ sequenceDiagram
     participant MD as MarketClock + QuoteSource
     participant EX as ExecutionProvider (paper)
     participant AC as AccountProvider (virtual)
+    participant SS as SettlementService
 
     App->>API: POST /orders + Idempotency-Key
     API->>API: authenticate, check verified email, validate shape, hash request
     API->>OS: place_order(user, cmd, key, hash)
     OS->>DB: BEGIN
-    OS->>DB: SELECT account FOR UPDATE
+    OS->>AC: lock account
+    AC->>DB: SELECT account FOR UPDATE
     Note over OS,DB: a concurrent duplicate waits here
     OS->>DB: look up (account, key)
     alt key found, same hash
@@ -501,12 +543,13 @@ sequenceDiagram
         OS->>DB: check named portfolio is active
         OS->>DB: INSERT order (RECEIVED, key, hash) + event
         OS->>MD: session, tradability, latest quote
-        OS->>EX: execute(intent, quote)
+        OS->>EX: execute(intent, context with that quote)
         EX-->>OS: Filled(price, qty)
         OS->>OS: compute seven charges (domain)
         OS->>AC: check funds or holding of the security
         alt all checks pass
-            AC->>DB: trade, charges, ledger, holding, portfolio
+            OS->>SS: settle (same transaction)
+            SS->>DB: trade, charges, ledger, holding, portfolio
             OS->>DB: UPDATE order FILLED + event
         else business rule fails
             OS->>DB: UPDATE order REJECTED + event
@@ -533,6 +576,7 @@ Provider → hub (seq, provenance, freshness) → cache + aggregator + broadcast
 - All money-moving work for an account, including portfolio reset, runs inside **one Postgres transaction** that begins with `SELECT … FROM accounts WHERE id = $1 FOR UPDATE`. Concurrent orders on the same account serialise on that row lock. Orders on different accounts proceed in parallel.
 - Funds are checked **after** the lock is acquired, against the locked balance.
 - Defence in depth: `CHECK (cash_balance_paise >= 0)` on `portfolios` and `CHECK (quantity >= 0)` on `holdings`. A logic bug produces a failed transaction, not a negative balance.
+- The lock is part of the unit of work's type: financial repositories exist only on a unit of work that has locked its account, and only commit or rollback releases the lock ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 - Transactions are short: no network I/O inside them. The quote comes from the in-memory cache, and paper execution is pure computation.
 - Isolation level: `READ COMMITTED` plus explicit row locks is sufficient and avoids serialisation-failure retries. `SERIALIZABLE` was considered and rejected as unnecessary for this access pattern.
 
@@ -642,7 +686,7 @@ The simulated adapters are in-process and need little of this. These rules bind 
 | Infrastructure | `RepositoryError`, `ProviderError` | Unique violation, connection lost, vendor timeout |
 | Interface | HTTP problem details ([API_SPECIFICATION.md §3.5](API_SPECIFICATION.md)) / WS `error` frame; order business rejections are `201` with a `rejection_code` | `422 IDEMPOTENCY_KEY_REUSED` |
 
-Rules: map errors once at the interface boundary; use stable machine-readable `code` values; log at the boundary with the request ID; never leak SQL, stack traces or vendor payloads; `5xx` responses carry only a request ID.
+Rules: map errors once at the interface boundary; use stable machine-readable `code` values; log at the boundary with the request ID; never leak SQL, stack traces or vendor payloads; `5xx` responses carry the standard problem fields and the request ID, but no `detail`.
 
 ## 14. Security
 
@@ -673,7 +717,7 @@ Created in Phase 1. Folders marked with a later phase do not exist yet.
 
 ```text
 Bullion/
-├── package.json                 # npm Workspaces root (mobile and any shared TypeScript package)
+├── package.json                 # npm Workspaces root (mobile, contracts)
 ├── LICENSE                      # MIT
 ├── CONTRIBUTING.md              # branch and commit conventions
 ├── backend/                     # Rust workspace
@@ -688,7 +732,7 @@ Bullion/
 │   ├── scripts/                 # check-crate-deps.mjs: enforces the table below
 │   └── migrations/              # SQLx migrations (from Phase 3)
 ├── mobile/                      # Expo app, an npm workspace (app/ routes; src/ features, api client, ui)
-├── contracts/                   # openapi.json (Phase 2), WS message schema and shared WS test messages (Phase 6)
+├── contracts/                   # npm workspace: openapi.json and its TypeScript types (Phase 2), WS message schema and shared WS test messages (Phase 6)
 ├── docker/                      # compose file for local PostgreSQL; backend image (Phase 10)
 ├── .github/workflows/           # GitHub Actions
 └── docs/

@@ -2,10 +2,11 @@
 
 ## Current phase
 
-**Phase 1 — project foundations. In progress.** Phase 0 was approved by the project owner on 2026-12-23.
+**Phase 2 — backend foundations. In progress.** The project owner approved Phase 0 on 2026-12-23 and Phase 1 on 2026-12-24.
 
-- **Only Phase 1 work is authorised**, as defined in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md): the monorepo and crate skeletons, the minimal Expo app, tooling, local PostgreSQL, CI and contribution conventions.
-- Do **not** start Phase 2 or later. In particular: no ports or domain types, no Axum server or endpoints, no authentication, trading, market simulation or business logic, no database schema or migrations.
+- **Only Phase 2 work is authorised**, as defined in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md): configuration and the composition root, the data-mode policy, port traits, domain value objects and the order state machine, the Axum server with `/health` and `/ready`, contract generation, and in-memory fakes with the contract-test skeleton.
+- **Milestones M1 to M8 run one at a time.** Do not start the next one until the owner has reviewed the last. Before M3, present the `SettlementService` and repository ownership design ([ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md)) for review.
+- Do **not** start Phase 3 or later. In particular: no authentication, no database connection, schema or migrations, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
 - If a task seems to require work from a later phase, stop and ask.
 

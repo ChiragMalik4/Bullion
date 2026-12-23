@@ -4,7 +4,7 @@ Shared REST and WebSocket contracts between the backend and the mobile app. Empt
 
 | File | Generated from | Phase |
 |---|---|---|
-| `openapi.json` | Rust types and handlers | 2 (approach Proposed, OQ-061) |
+| `openapi.json` | Rust types and handlers | 2 (OQ-061) |
 | `ws.schema.json` | Rust WebSocket message types (OQ-089) | 6 |
 | Example WebSocket messages | Written by hand, valid and invalid | 6 |
 

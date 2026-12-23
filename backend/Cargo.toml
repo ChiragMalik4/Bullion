@@ -26,6 +26,13 @@ simulator = { path = "crates/simulator" }
 infrastructure = { path = "crates/infrastructure" }
 api = { path = "crates/api" }
 
+# Third-party crates approved for Phase 2, added when first used.
+proptest = "1.12"
+rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
+thiserror = "2.0"
+# No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).
+uuid = "1.30"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

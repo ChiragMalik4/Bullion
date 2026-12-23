@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23. Phase 1 in progress. |
-| **Last updated** | 2026-12-23 |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24. Phase 2 in progress. |
+| **Last updated** | 2026-12-24 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -43,7 +43,7 @@ flowchart LR
 - [x] No application code, project scaffolding, dependencies or migrations exist in the repository.
 - [x] The owner explicitly approves Phase 0.
 
-## Phase 1 — Project foundations *(current)*
+## Phase 1 — Project foundations *(approved 2026-12-24)*
 **Gate:** owner approval of Phase 0. No open question blocks this phase.
 **Deliverables**
 - Monorepo skeleton per [ARCHITECTURE §16](ARCHITECTURE.md#16-repository-layout-confirmed-oq-060): npm Workspaces root, Cargo workspace with the six empty crates (`domain`, `application`, `simulator`, `infrastructure`, `api`, `server`), Expo app initialised with TypeScript and Expo Router, `contracts/`, `docker/`.
@@ -55,23 +55,37 @@ flowchart LR
 
 **Completion criteria**
 - [x] A clean clone builds both apps with documented commands. (Checked on Windows; for the mobile app this is the Android JavaScript bundle, not an APK.)
-- [ ] CI runs on pull requests and passes.
-- [ ] Crate dependency direction is enforced (only the edges allowed in ARCHITECTURE §16; checked by a CI script).
+- [x] CI runs on pull requests and passes.
+- [x] Crate dependency direction is enforced (only the edges allowed in ARCHITECTURE §16; checked by a CI script).
 - [x] README development instructions updated.
 
-## Phase 2 — Backend foundations
-**Gate:** OQ-061, OQ-063, OQ-064.
+## Phase 2 — Backend foundations *(current)*
+**Gate:** OQ-061, OQ-063 and OQ-064, all Confirmed on 2026-12-24. The owner approved the Phase 2 plan on 2026-12-24.
 **Deliverables**
-- Configuration loading and validation; composition root with provider selection by environment variables (each adapter can be a stub); the central data-mode policy.
-- Port traits for all five provider ports and the supporting ports (Clock, IdGenerator, UnitOfWork, repositories).
+- Configuration loading and validation; composition root with provider selection by environment variables (each adapter can be a stub that reports itself unavailable); the central data-mode policy; feature availability.
+- Port traits for all five provider ports and the supporting ports (Clock, IdGenerator, QuoteSource, UnitOfWork, and the order, trade, ledger, holding and portfolio repositories). Traits and in-memory fakes only; no SQLx ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 - Domain value objects: `Money` and `Price` in whole paise with checked arithmetic and explicit rounding, `Quantity`, IDs; the order state machine.
 - Axum server: routing, request IDs, structured logging/tracing, problem-details error mapping, `/health`, `/ready`.
 - OpenAPI generation (utoipa) → `contracts/openapi.json`, with a CI drift check; TS type generation pipeline.
 - In-memory fake adapters for tests; a skeleton for adapter contract tests.
 
+**Milestones.** One at a time; each is tested and reviewed by the owner before the next starts.
+
+| # | Milestone |
+|---|---|
+| M1 | Domain values: `Money`, `Price`, `Quantity`, typed IDs, rounding |
+| M2 | Order state machine |
+| M3 | Ports. The settlement design in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) is reviewed first. |
+| M4 | In-memory fakes and contract-test suites |
+| M5 | Configuration, data-mode policy, stub adapters, composition root |
+| M6 | HTTP server |
+| M7 | Contract generation and CI drift check |
+| M8 | Documentation pass and clean-clone check |
+
 **Completion criteria**
 - [ ] An unknown provider value fails startup with a clear error (tested).
-- [ ] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy.
+- [ ] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy, including both providers set to `none`.
+- [ ] Stub adapters report themselves unavailable and return `Unsupported`; `/ready` reports server readiness and feature availability separately (tested).
 - [ ] Domain crate unit tests cover the money arithmetic and state-machine transitions.
 - [ ] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
@@ -148,7 +162,7 @@ flowchart LR
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
 - Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items.
-- `paper` ExecutionProvider (wired to QuoteSource) and `virtual` AccountProvider.
+- `paper` ExecutionProvider (priced from the quote `OrderService` passes to it) and `virtual` AccountProvider.
 - OrderService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
 - Portfolio reset and the read-only Portfolio History endpoints.
 - APIs: order preview, place, get and list; trades; account; ledger; holdings; portfolio summary; watchlists; `account_event` notifications.

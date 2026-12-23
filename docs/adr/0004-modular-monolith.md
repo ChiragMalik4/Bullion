@@ -11,7 +11,7 @@ Bullion has several cohesive areas (identity, reference data, market data, tradi
 
 ## Decision
 - Deploy the backend as **one process** (a modular monolith) with internal modules: `identity`, `reference_data`, `market_data`, `trading`, `accounts`, `watchlists`, `simulation`.
-- Each module owns its tables and exposes application services. Modules interact only through those services (not through each other's repositories or tables); cross-module foreign keys are allowed.
+- Each module owns its tables and exposes application services. Modules interact only through those services (not through each other's repositories or tables); cross-module foreign keys are allowed. Settlement spans `trading` and `accounts`, so an application-level `SettlementService` coordinates it. It is the only component that may write tables of both modules, always in one locked unit of work. `AccountProvider` does not write trades, and `OrderService` does not write the ledger ([ADR-0008](0008-unit-of-work-and-account-lock.md)).
 - Use **one monorepo** containing `backend/` (Cargo workspace with six crates), `mobile/` (Expo app), `contracts/` (generated API/WS schemas), `docker/`, `.github/workflows/` and `docs/`, so contract changes and their consumers change in one pull request.
 - Manage JavaScript/TypeScript packages with **npm Workspaces** and Rust crates with **Cargo**. The two tools stay side by side; no extra monorepo tool is added.
 - Use **Docker** for local infrastructure, especially PostgreSQL, and **GitHub Actions** for automated checks, both from Phase 1. CI grows with the code: Rust checks, type checking, linting, tests, build verification.
