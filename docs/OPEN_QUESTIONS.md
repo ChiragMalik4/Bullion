@@ -1,0 +1,160 @@
+# Bullion — Open Questions and Decision Register
+
+| | |
+|---|---|
+| **Status** | Living document. Phase 0 approved by the owner on 2026-12-23; Phase 1 in progress |
+| **Last updated** | 2026-12-23 |
+
+This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
+
+## Classification
+
+| Status | Meaning |
+|---|---|
+| **Confirmed** | Approved by the project owner. Change only through an explicit decision (and an ADR where architectural). |
+| **Proposed** | A default the documents are written against; awaiting confirmation. May be confirmed or changed during review. |
+| **Requires decision** | No adequate default; the owner must decide, typically before the phase listed. None at present. |
+| **Deferred** | Intentionally postponed to a later phase. Not a blocker for Phase 0 approval. |
+
+---
+
+## A. Confirmed decisions (for reference)
+
+| ID | Decision | Source |
+|---|---|---|
+| C-01 | Name: Bullion; a portfolio and educational project; not an exchange, broker or regulated platform. | Phase 0 brief |
+| C-02 | Market India; exchanges NSE and BSE. | Phase 0 brief |
+| C-03 | Android-first mobile app: React Native, Expo, TypeScript, Expo Router. | Phase 0 brief |
+| C-04 | Backend: Rust, Axum, Tokio, SQLx, Serde. Database: PostgreSQL. | Phase 0 brief |
+| C-05 | Hexagonal architecture; modular monolith; monorepo with npm Workspaces and Cargo. | Phase 0 brief; final decisions |
+| C-06 | Five provider ports: InstrumentProvider, HistoricalDataProvider, LiveMarketDataProvider, ExecutionProvider, AccountProvider; configuration-driven DI. | Phase 0 brief |
+| C-07 | Canonical models; internal UUIDs; separate provider mapping table; company, security and listing modelled separately. | Phase 0 brief; correction review |
+| C-08 | Frontend talks only to the Bullion backend; provider credentials stay on the backend. | Phase 0 brief |
+| C-09 | Provenance and simulated/real/delayed status in API and WebSocket payloads. | Phase 0 brief |
+| C-10 | Shared simulation state between historical and live simulated feeds. | Phase 0 brief |
+| C-11 | Bullion is the source of truth for its paper ledger; paper execution depends explicitly on a quote source. | Phase 0 brief |
+| C-12 | 50 underlying companies; listings are not counted as companies. | Phase 0 brief |
+| C-13 | Paper trading only; ₹10,00,000 initial capital per portfolio; simulated market orders with instant execution first. | Phase 0 brief; final decisions |
+| C-14 | Real company/listing information from official NSE/BSE files, subject to their terms; simulated prices, history, charts and depth. No redistribution without the rights to do so. | Phase 0 brief; final decisions |
+| C-15 | WebSockets for streaming. Redis and TimescaleDB optional, only when justified. | Phase 0 brief; correction review |
+| C-16 | Monetary amounts stored in whole paise, never floating point (OQ-079), and shown to users in rupees. Floating point is allowed only for the simulator's internal state (OQ-088). | Phase 0 brief; final decisions; final correction pass |
+| C-17 | Mermaid for diagrams; ADRs in `docs/adr/`. | Phase 0 brief |
+| C-18 | Holdings are per security (ISIN), shared across exchanges (OQ-015). | Correction review, 2026-12-23 |
+| C-19 | Seven configurable simulated charges with versioned schedules and a stored breakdown (OQ-021). | Correction review, 2026-12-23 |
+| C-20 | The five provider interfaces are independently replaceable; a central data-mode policy decides which combinations may run (OQ-075). Paper trading is Bullion-owned; real brokerage is a separate bounded context. | Correction reviews, 2026-12-23 |
+| C-21 | Docker for local infrastructure and GitHub Actions for CI, both from the beginning of development (OQ-080). MIT licence (OQ-076). | Final Phase 0 decisions, 2026-12-23 |
+| C-22 | Real and simulated market data strictly separated; simulated by default (OQ-075). | Final Phase 0 decisions, 2026-12-23 |
+| C-23 | Original simulated indices Bullion 50 and Bullion 30, with no implied affiliation (OQ-005). | Final Phase 0 decisions, 2026-12-23 |
+| C-24 | Official NSE and BSE holiday calendars; prices unchanged on holidays (OQ-072). | Final Phase 0 decisions, 2026-12-23 |
+| C-25 | Email and password accounts, six-digit email verification before trading (OQ-086), password reset, 15-minute Ed25519-signed access tokens, sliding 30-day refresh sessions with rotation, per-device revocation and reuse detection (OQ-010 to OQ-012). | Final Phase 0 decisions; final correction pass |
+| C-26 | Same account on several Android devices; the backend holds all account data. | Final Phase 0 decisions, 2026-12-23 |
+| C-27 | Complete portfolio reset that keeps watchlists and preferences (OQ-018); archived portfolios readable in Portfolio History (OQ-087). Distinct from account deletion, which deletes trading data (OQ-041). | Final Phase 0 decisions; final correction pass |
+| C-28 | Explicit WebSocket message contract, as JSON Schema generated from Rust message types (OQ-089), with automated tests plus manual Android testing (OQ-062). | Final Phase 0 decisions; final correction pass |
+| C-29 | Local development on the developer's computer; cloud backend before external distribution (OQ-040); direct APK downloads, with Google Play outside the initial scope (OQ-043). | Final Phase 0 decisions, 2026-12-23 |
+| C-30 | Repository layout with six Rust crates: `domain`, `application`, `simulator`, `infrastructure`, `api`, `server` (OQ-060). | Final correction pass, 2026-12-23 |
+
+## B. Product scope
+
+| ID | Question | Status | Current position | Impact / docs | Needed by |
+|---|---|---|---|---|---|
+| OQ-001 | Support both NSE and BSE in the MVP? | **Confirmed** | Yes (C-02). | Instrument master, holdings | Decided |
+| OQ-002 | Which companies does Bullion cover? | **Confirmed** | 50 real Indian companies from different sectors, with verified names, symbols, ISINs and listing identifiers. The exact list is OQ-082. | Instrument master, simulation parameters | Decided 2026-12-23 |
+| OQ-003 | Should the MVP cover equities only? | Proposed | Yes; ETFs, SME and F&O excluded. | REQUIREMENTS §3 | Phase 4 |
+| OQ-004 | Should indices be displayed but not tradable? | Proposed | Yes. | DB `instruments`, API | Phase 4 |
+| OQ-005 | What are the simulated indices called? | **Confirmed** | Bullion 50 (50 companies) and Bullion 30 (30 companies): original, simulated, with no implied NSE or BSE affiliation. Official names or data later need permission or licensing. Constituents and calculation are OQ-090. | MARKET_SIMULATION §7.3 | Decided 2026-12-23 |
+| OQ-006 | Should futures and options (F&O) be excluded? | Proposed | Excluded from the MVP. | Would need contracts, expiries, margins and lot sizes | Phase 4 |
+| OQ-013 | Which cost method does P&L use? | **Confirmed** | Weighted-average cost. | DB holdings, API, domain | Decided 2026-12-23 |
+| OQ-014 | Should short selling be disallowed? | Proposed | No short selling; sells limited to held quantity. | ORD rules | Phase 7 |
+| OQ-015 | What does a holding belong to? | **Confirmed** | A security, identified by ISIN. Listings of the same ISIN share a holding; different ISINs never do. Users choose the exchange when ordering, and may buy on one and sell on another. Orders and trades keep the listing. | DATABASE_DESIGN §3.1, §4; API §5.8 | Decided 2026-12-23 |
+| OQ-016 | How many accounts and portfolios does a user have? | **Confirmed** | One virtual account with one active portfolio. The design must allow several portfolios later without requiring them now. | DATABASE_DESIGN §4.4; ADR-0007 | Decided 2026-12-23 |
+| OQ-017 | Should trades settle immediately, without simulating T+1? | Proposed | Yes. | ACCT rules | Phase 7 |
+| OQ-018 | Can a portfolio be reset? | **Confirmed** | Yes, completely: ₹10,00,000 balance, holdings cleared, open orders cancelled, P&L statistics reset, and earlier orders and trades removed from the normal views. They stay readable in Portfolio History (OQ-087). Watchlists and app preferences are kept. | DATABASE_DESIGN §4.8; API §5.7; ADR-0007 | Decided 2026-12-23 |
+| OQ-019 | How many watchlists, and how many instruments in each? | Proposed | 10 lists × 50 items; one default list, created at registration. | API, DB | Phase 3 |
+| OQ-020 | What happens to orders outside market hours? | Proposed | Rejecting orders while the market is closed is Confirmed through OQ-072. Still proposed: rejecting immediately with `MARKET_CLOSED` rather than queuing the order, and the normal session of 09:15–15:30 IST. | MARKET_SIMULATION §9 | Phase 5 |
+| OQ-021 | Which charges are simulated, and how are they recorded? | **Confirmed** | Seven components: brokerage, STT, exchange transaction charges, SEBI turnover fee, stamp duty, GST and DP charges. Each configurable by rate, rule and side; stored per trade with its schedule version; P&L shown gross and net. Rates: OQ-077. Allocation method: OQ-078. | ARCHITECTURE §11.6; DATABASE_DESIGN §4.5; API §5.8 | Decided 2026-12-23 |
+| OQ-077 | What are the verified charge rates, the GST base, minimums, and rounding rules? | Deferred | Verified against official sources while the trading engine is implemented. Until then rates are illustrative and marked so. Half-up rounding to paise per component is proposed. | `charge_schedules`, `charge_rules` | During Phase 7 |
+| OQ-078 | How do purchase charges enter cost and P&L? | **Confirmed** | Average cost excludes charges. Purchase charges are tracked separately and allocated to realised P&L as shares are sold; selling charges are included in net realised P&L; nothing is counted twice. Total cost is stored, not a rounded average. | DATABASE_DESIGN §4.4; API §5.8 | Decided 2026-12-23 |
+| OQ-081 | Which listing prices a security for valuation and indices? | **Confirmed** | NSE first, BSE as fallback. Not switched because of a stale price (Proposed detail). | DATABASE_DESIGN §4.2.1; MARKET_SIMULATION §7.3 | Decided 2026-12-23 |
+| OQ-022 | Should orders fill in full at the best ask (buy) or best bid (sell)? | Proposed | Yes; book walking and partial fills deferred. | MARKET_SIMULATION §10 | Phase 7 |
+| OQ-023 | How many price levels of market depth? | Proposed | Five levels per side. | API, simulator | Phase 5 |
+| OQ-024 | Which candle intervals, and how much history? | Proposed | `1m`,`5m`,`15m`,`1h`,`1d`; 2 years daily; 30 trading days of 1-minute, which also limits `5m`, `15m` and `1h`. | DB, API, simulator | Phase 5 |
+| OQ-025 | Are the performance and scale targets right? | Proposed | See [REQUIREMENTS §13](REQUIREMENTS.md#13-non-functional-requirements). | Load tests, hosting size | Phase 9 |
+| OQ-026 | Paper orders do not move simulated prices or consume depth? | Proposed | Yes. | Simulator | Phase 5 |
+| OQ-027 | Should every simulated tick be stored? | Proposed | No; persist completed candles and trades only. | DB | Phase 5 |
+| OQ-028 | Are corporate actions (splits, bonuses, dividends, ISIN changes) out of scope? | Proposed | Yes. | Holdings, charts, security identity | Phase 5 |
+| OQ-012 | Are email verification and password reset included? | **Confirmed** | Yes. Verification is required before placing paper trades; reset uses the registered email. The email service is OQ-085. | ARCHITECTURE §9; ADR-0006 | Decided 2026-12-23 |
+| OQ-082 | Which exact 50 companies, and their verified reference-data import? | Deferred | Chosen in Phase 4, across sectors, after the source files' terms are reviewed. | Instrument master | During Phase 4 |
+| OQ-090 | What are the constituents, weights, base values and calculation of Bullion 50 and Bullion 30? | Deferred | Finalised in the implementation phase. MARKET_SIMULATION §7.3 holds a proposed method. | `index_constituents`, simulator | During Phase 5 |
+| OQ-087 | What happens to portfolios archived by a reset? | **Confirmed** | They are accessible in a read-only Portfolio History section. They are kept until the account is deleted. | DATABASE_DESIGN §4.8; API §5.7; ADR-0007 | Decided 2026-12-23 |
+
+## C. Identity and security
+
+| ID | Question | Status | Current position | Impact | Needed by |
+|---|---|---|---|---|---|
+| OQ-010 | How do users sign in? | **Confirmed** | Email and password with Argon2id; JWT access token plus refresh token. The same account works on several Android devices. No phone OTP. | Auth endpoints, identity tables | Decided 2026-12-23 |
+| OQ-011 | Which JWT algorithm, and how long do tokens and sessions last? | **Confirmed** | EdDSA (Ed25519), private key on the backend only. Access tokens last 15 minutes. Refresh sessions are **sliding**: 30 days, extended on every successful refresh. Refresh tokens rotate, reuse is detected, and each device can be revoked separately. Logout revokes the session. Tokens are kept in Android secure storage. | ARCHITECTURE §9; ADR-0006 | Decided 2026-12-23 |
+| OQ-068 | How does a WebSocket connection authenticate? | Proposed | First-frame `auth` message; re-auth frame before expiry; no tokens in URLs. | WebSocket protocol; token exposure in logs | Phase 6 |
+| OQ-085 | Which email delivery service is used? | Deferred | Hidden behind the `EmailSender` port; development uses a local adapter. Needed before anyone else uses the app, because trading requires a verified email. | Registration, password reset, privacy notice | Before external distribution (Phase 10) |
+| OQ-086 | How does a user verify their email address? | **Confirmed** | With a six-digit code typed into the app, with expiry, resend cooldown, attempt limits and secure handling. The numeric limits in ARCHITECTURE §9.2, and using the same mechanism for password reset, are Proposed details. | ARCHITECTURE §9.2; `email_codes`; auth endpoints | Decided 2026-12-23 |
+| OQ-044 | Is the app limited to adults (18+), and how is age confirmed? | Proposed | 18+ only, self-declared confirmation. ⚖ Review. | Registration flow; children's-data duties under the DPDP Act | Phase 3 |
+
+## D. Data, licensing and compliance
+
+| ID | Question | Status | Current position | Impact | Needed by |
+|---|---|---|---|---|---|
+| OQ-030 | Where does real company and listing data come from? | **Confirmed** | Official NSE and BSE reference files, behind `InstrumentProvider`, subject to their access and usage terms. The terms are not reviewed yet; that is done in Phase 4 before import. ⚖ Review. | Legality and accuracy of the instrument master | Decided 2026-12-23 |
+| OQ-031 | Should licensed live market data be added? | Deferred | Simulated only. Real live data needs exchange/vendor licensing and SEBI real-time-data restriction review ([COMPLIANCE §4](COMPLIANCE_AND_DATA.md#4-market-data-licensing-and-redistribution)). SEBI's May 2024 circular restricts real-time sharing. | `REAL_LIVE` adapter; licence cost; whether real prices may be shown at all | Post-MVP |
+| OQ-032 | Should licensed historical market data be added? | Deferred | Synthetic only; evaluate candidates with the checklist in COMPLIANCE §4.4 and the 30-day rule in §4.2. | `REAL_HISTORICAL` adapter; chart realism. Can be introduced without a live licence, with live data switched off, but not beside simulated live data (OQ-075) | Post-MVP |
+| OQ-033 | Should news be integrated? | Deferred | Optional, subject to provider terms. | New data type, screens and licence terms | Post-MVP |
+| OQ-034 | Should company logos be shown? | Proposed | Excluded from the MVP. | Visual design; trademark risk | Phase 8 |
+| OQ-041 | What happens to a user's data when they delete their account? | **Confirmed** | Portfolio, orders, trades, holdings, cash ledger and associated data are deleted. Only records independently required by an applicable legal or security obligation are kept. No blanket one-year retention is assumed. Which obligations apply needs verification and legal review (OQ-042). ⚖ Review. | DATABASE_DESIGN §4.8; COMPLIANCE §8.4; ADR-0007 | Decided 2026-12-23 |
+| OQ-042 | When is professional legal and licensing review obtained? | Deferred | Required before any use of real market data, and recommended before the APK is distributed publicly. Covers data terms, privacy and retention obligations, and trademarks. | Whether a public release is safe | Before Phase 10 |
+| OQ-043 | How is the Android app distributed? | **Confirmed** | Direct APK downloads; GitHub Releases can be used. Google Play is outside the initial scope. Installation and update steps are documented. Details are OQ-084. | ARCHITECTURE §18 | Decided 2026-12-23 |
+
+## E. Architecture and engineering
+
+| ID | Question | Status | Current position | Impact | Needed by |
+|---|---|---|---|---|---|
+| OQ-060 | What is the repository and crate layout? | **Confirmed** | `backend/`, `mobile/`, `contracts/`, `docker/`, `.github/workflows/` and `docs/`. Six Rust crates: `domain`, `application`, `simulator`, `infrastructure`, `api`, `server`, with dependencies pointing inward and `server` as the composition root. No further crates without need. See [ARCHITECTURE §16](ARCHITECTURE.md#16-repository-layout-confirmed-oq-060). | Every backend file's location; ADR-0001; ADR-0004 | Decided 2026-12-23 |
+| OQ-061 | How is the REST contract generated and shared with the app? | Proposed | utoipa → `contracts/openapi.json` → `openapi-typescript`; CI drift check. | Contract drift between backend and app | Phase 2 |
+| OQ-062 | Is the WebSocket message contract explicit and tested? | **Confirmed** | Yes: an explicit contract with automated contract tests, plus manual Android testing. The format is decided in OQ-089. | API §7; test suites | Decided 2026-12-23 |
+| OQ-089 | In what format is the WebSocket contract written and shared? | **Confirmed** | JSON Schema generated from the Rust message types. TypeScript types are generated from the schema. Library choices are made in Phase 6. | API §2, §7; `contracts/` | Decided 2026-12-23 |
+| OQ-063 | What format do API errors use? | Proposed | RFC 9457 problem details + stable `code`. | Every error response and client error handling | Phase 2 |
+| OQ-064 | How are primary keys generated? | Proposed | UUIDv7, generated by the application through an `IdGenerator` port. | Primary keys in every table; index locality | Phase 2 |
+| OQ-065 | How do amounts appear in API and WebSocket messages? | Proposed | As decimal rupee strings, converted exactly from paise. Alternative: integer paise in JSON. (Storage is decided: OQ-079.) | Every payload with an amount | Phase 3 |
+| OQ-066 | Is Redis needed? | Deferred | Only for multi-instance fan-out, shared rate limits or a measured cache need (ARCHITECTURE §15). | Horizontal scaling; extra infrastructure | When justified |
+| OQ-067 | Is TimescaleDB needed? | Deferred | Not needed at estimated volumes. | Candle storage; extra infrastructure | When justified |
+| OQ-069 | What are the simulator's default parameters (seed, volatility tiers, liquidity tiers, tick rate)? | Proposed | MARKET_SIMULATION §3–§7. | How plausible charts look; golden tests | Phase 5 |
+| OQ-070 | How are daily price bands simulated? | Proposed | 20% default band, configurable per instrument; simplified clamping. | Simulated price limits; one-sided order books | Phase 5 |
+| OQ-071 | What happens during the pre-open session? | Proposed | No call auction; orders rejected during pre-open. | Orders and quotes between 09:00 and 09:15 IST | Phase 5 |
+| OQ-072 | Which market-holiday calendar does the simulator follow? | **Confirmed** | The official NSE and BSE calendars, handled separately per exchange. Trading respects closures and prices do not change on holidays. The lists are verified during simulator implementation. | MARKET_SIMULATION §9.1 | Decided 2026-12-23 |
+| OQ-073 | How does demo mode behave? | Proposed | Trading day is the IST calendar day, 24 hours, every day; candles cover all of it. Off by default and meant for testing, because it does not follow the holiday calendar. Set per deployment; never mixed with exchange mode in one database; persistent banner. | Candles, day P&L, testing outside market hours | Phase 5 |
+| OQ-074 | Does search need the `pg_trgm` extension? | Proposed | Optional; a sequential scan is adequate for about 100 instruments. | Search speed and ranking | Phase 4 |
+| OQ-075 | May real and simulated market data be used together? | **Confirmed** | No. A central data-mode policy refuses any combination of real and simulated historical and live data, and nothing is mixed silently. The provider interfaces remain independently replaceable: no adapter has to be replaced because another was. Provenance and freshness are always shown. Simulated is the default for the initial release. | ARCHITECTURE §7.5; ADR-0002 | Decided 2026-12-23 |
+| OQ-079 | How are monetary amounts stored and rounded? | **Confirmed** | As integer paise, with no floating point and no silent rounding. Precision for prices, percentages and other values is defined in DATABASE_DESIGN §2. (Until this update, this ID also covered the simulator's hidden state, now OQ-088.) | All financial columns and arithmetic; ADR-0005 | Decided 2026-12-23 |
+| OQ-088 | May the simulator use floating point for its internal state? | **Confirmed** | Yes, inside the simulator crate only. Monetary amounts always use integer paise, and users always see rupees. | MARKET_SIMULATION §11; ADR-0005; golden tests | Decided 2026-12-23 |
+| OQ-080 | Are Docker and GitHub Actions used? | **Confirmed** | Yes, both from the beginning of development. Docker for local infrastructure, especially PostgreSQL. CI progressively covers Rust checks, type checking, linting, tests and build verification. | Local setup, CI, deployment | Decided 2026-12-23 |
+| OQ-076 | What licence does the repository use? | **Confirmed** | MIT, for Bullion's own code and documentation. | Reuse of the code | Decided 2026-12-23 |
+| OQ-040 | Where does the backend run? | **Confirmed** | On the developer's computer during development. The Rust backend and PostgreSQL move to the cloud before external distribution. The provider is OQ-083. | ARCHITECTURE §18 | Decided 2026-12-23 |
+| OQ-083 | Which hosting provider, and at what maximum cost? | Deferred | Chosen during deployment planning. | Cost, availability, deployment pipeline | Before Phase 10 |
+
+## F. Mobile
+
+| ID | Question | Status | Current position | Impact | Needed by |
+|---|---|---|---|---|---|
+| OQ-050 | Which chart library? | Deferred | Select after an Expo-compatibility evaluation (native Skia-based vs WebView-based); the licence and attribution of each candidate must be checked. | Chart features, performance, Expo workflow | Phase 8 |
+| OQ-051 | Which libraries manage server and client state? | Deferred | Candidates: TanStack Query for REST state; a minimal store for WebSocket state. | App data flow and caching | Phase 8 |
+| OQ-052 | What is the minimum Android version? | Proposed | Android 10+ (subject to the Expo SDK's minimum). | Device coverage | Phase 8 |
+| OQ-053 | Expo Go or development builds? | Deferred | Depends on OQ-050; native chart libraries may require a development build (EAS). | Build and testing workflow | Phase 8 |
+| OQ-054 | Which JavaScript package manager? | **Confirmed** | npm, with npm Workspaces. | Lockfile, monorepo tooling, CI caching | Decided 2026-12-23 |
+| OQ-084 | How is the APK signed, versioned and published, and how is Android developer verification handled? | Deferred | Requirements are in ARCHITECTURE §18.1. Google plans global verification in 2027, which affects apps installed outside Google Play. | Whether users can install and update the app | Before Phase 10 |
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-18 | Register created in Phase 0. |
+| 2026-12-23 | Correction review. OQ-015 and OQ-021 Confirmed; OQ-041 changed to Requires decision; Docker and GitHub Actions moved from Confirmed to Proposed (OQ-080); OQ-077, OQ-078, OQ-079 and OQ-081 added. |
+| 2026-12-23 | Final Phase 0 decisions. Confirmed: OQ-002, OQ-005, OQ-010 to OQ-013, OQ-016, OQ-018, OQ-030, OQ-040, OQ-041, OQ-043, OQ-054, OQ-062, OQ-072, OQ-075, OQ-076, OQ-078 to OQ-081. OQ-077 deferred to Phase 7. Added OQ-082 to OQ-090 for the parts that stay deferred or proposed. OQ-065 narrowed to the format used in messages. |
+| 2026-12-23 | Final correction pass. Confirmed: OQ-060, OQ-086, OQ-087, OQ-088, OQ-089. OQ-011 corrected to a sliding 30-day session. OQ-075 reworded: independent providers with a central data-mode policy. |
+| 2026-12-23 | Phase 0 approved by the owner; Phase 1 started. No decision status changed. |

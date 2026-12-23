@@ -1,0 +1,11 @@
+# Same line endings on every platform, so formatters and CI agree.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.ttf binary
+*.keystore binary
+*.jks binary

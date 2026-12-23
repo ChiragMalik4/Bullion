@@ -1,0 +1,21 @@
+# cargo-deny: advisories, licences and sources of third-party crates.
+# It does NOT check the dependencies between Bullion's own crates; that is done
+# by scripts/check-crate-deps.mjs.
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+unused-allowed-license = "allow"
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
