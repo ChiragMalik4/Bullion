@@ -456,7 +456,9 @@ Responses:
 ```
 `instrument_id` and `exchange` say where the order was placed; `security_id` says which holding it affects. A sell is accepted on any tradable listing of a held security.
 
-**Rejection codes** (`rejection_code`): `MARKET_CLOSED`, `INSTRUMENT_NOT_TRADABLE`, `INVALID_QUANTITY`, `QUOTE_UNAVAILABLE` (including no price on the needed side), `QUOTE_STALE`, `INSUFFICIENT_FUNDS`, `INSUFFICIENT_HOLDINGS`, `PRICE_BAND_BREACH` (reserved), `EXECUTION_PROVIDER_ERROR`.
+**Rejection codes** (`rejection_code`; the first eight are Confirmed, OQ-094): `MARKET_CLOSED`, `INSTRUMENT_NOT_TRADABLE`, `INVALID_QUANTITY`, `QUOTE_UNAVAILABLE` (including no price on the needed side), `QUOTE_STALE`, `INSUFFICIENT_FUNDS`, `INSUFFICIENT_HOLDINGS`, `EXECUTION_PROVIDER_ERROR`. `PRICE_BAND_BREACH` is reserved and not implemented.
+- **`INVALID_QUANTITY`** means the quantity is not a multiple of the lot size. A quantity of zero or less is a request error (`422 VALIDATION_FAILED`) and creates no order.
+- **`EXECUTION_PROVIDER_ERROR`** means the provider definitely did not execute the order. If the outcome is unknown, for example after a timeout, the order must not be rejected automatically, because a rejection is final.
 
 **Status / list**
 | Method | Path | Description |

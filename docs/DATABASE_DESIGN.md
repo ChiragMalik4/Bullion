@@ -369,7 +369,7 @@ Rows with `quantity = 0` are kept to preserve realised P&L history. API listings
 | `account_id` | `uuid` | NOT NULL; scope of the idempotency key |
 | `portfolio_id` | `uuid` | NOT NULL; composite FK `(portfolio_id, account_id)` → `portfolios (id, account_id)` |
 | `instrument_id` | `uuid` | FK → `instruments.id`: the listing, and so the exchange, the order was placed on. The security is reached through it. |
-| `client_order_id` | `text` | NOT NULL; the idempotency key |
+| `client_order_id` | `text` | NOT NULL; the idempotency key, a UUID in its canonical lower-case form |
 | `request_hash` | `bytea` | NOT NULL; SHA-256 of the canonical request body |
 | `side` | `text` | `BUY` \| `SELL` |
 | `order_type` | `text` | `MARKET` (future: `LIMIT`, `SL`, `SL_M`) |
@@ -391,7 +391,7 @@ Indexes: `UNIQUE (account_id, client_order_id)`; `(portfolio_id, created_at DESC
 
 **`order_events`** (append-only audit of transitions)
 
-`id uuid PK`, `order_id uuid FK → orders`, `from_status text NULL`, `to_status text NOT NULL`, `reason_code text NULL`, `created_at timestamptz`. Index `(order_id, created_at)`.
+`id uuid PK`, `order_id uuid FK → orders`, `from_status text NULL`, `to_status text NOT NULL`, `reason_code text NULL`, `created_at timestamptz`. Index `(order_id, created_at)`. The sequence of events follows from `from_status` and `to_status`, not from `created_at` or `id`.
 
 **`trades`** (fills of user orders; append-only)
 

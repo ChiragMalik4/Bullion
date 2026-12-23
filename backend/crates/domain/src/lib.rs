@@ -6,16 +6,21 @@
 mod error;
 mod ids;
 mod money;
+mod order;
 mod price;
 mod quantity;
 mod rounding;
 
 pub use error::DomainError;
 pub use ids::{
-    AccountId, CompanyId, InstrumentId, LedgerEntryId, OrderId, PortfolioId, SecurityId, TradeId,
-    UserId,
+    AccountId, ClientOrderId, CompanyId, InstrumentId, LedgerEntryId, OrderEventId, OrderId,
+    PortfolioId, SecurityId, TradeId, UserId,
 };
 pub use money::{Money, ProportionalSplit};
+pub use order::{
+    NewOrder, Order, OrderEvent, OrderEventKind, OrderState, OrderStatus, OrderType, ProductType,
+    RejectionCode, Side,
+};
 pub use price::Price;
 pub use quantity::Quantity;
 pub use rounding::RoundingMode;

@@ -609,7 +609,7 @@ stateDiagram-v2
 | `FILLED` | Terminal. Has exactly one trade in the MVP. | Yes |
 | `OPEN`, `PARTIALLY_FILLED`, `CANCELLED`, `EXPIRED` | For limit/stop orders and partial fills. Once open orders exist, a portfolio reset moves them to `CANCELLED`. | Future |
 
-Transitions are enforced by the domain state machine; any other transition is a programming error. Every transition writes an `order_events` row.
+Transitions are enforced by the domain state machine; any other transition is a programming error. Every transition writes an `order_events` row. Times are supplied by the caller. Because the system clock can step backwards, neither an event's time nor its UUIDv7 proves the sequence; the chain of `from_status` and `to_status` does.
 
 ### 11.4 Idempotency (MVP-required)
 
@@ -670,7 +670,7 @@ These are separate operations ([ADR-0007](adr/0007-portfolio-reset-and-account-d
 The simulated adapters are in-process and need little of this. These rules bind any external adapter.
 
 1. **Timeouts** on every outbound call (connect and total), configured per provider.
-2. **Retries** only for idempotent reads, with exponential backoff and jitter and a bounded attempt count. Execution submissions are never blindly retried; they use provider idempotency keys where available.
+2. **Retries** only for idempotent reads, with exponential backoff and jitter and a bounded attempt count. Execution submissions are never blindly retried; they use provider idempotency keys where available. A submission that times out has an unknown outcome, so it must not automatically become `EXECUTION_PROVIDER_ERROR`. The `paper` provider performs no I/O and cannot time out.
 3. **Rate limits:** a client-side token bucket per provider sized from the provider's published limits. `429` and `Retry-After` responses are honoured.
 4. **Freshness and stale data:** the hub marks a quote `STALE` when `now − as_of` exceeds the threshold during an open session (Proposed 5 s for simulated real-time). The simulator re-confirms every listing on every step, so a stale simulated quote means the engine has stalled, not that a listing is quiet. Stale quotes are shown with a flag and **block order placement** (`QUOTE_STALE`). If the live provider is down, the hub emits `ProviderStatus` events and the WebSocket sends a `status` message.
 5. **Caching:** the instrument master is persisted; completed candles are cached; quotes are never served from cache past the staleness threshold without a `STALE` flag.

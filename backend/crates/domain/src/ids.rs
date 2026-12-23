@@ -49,6 +49,11 @@ typed_ids! {
     /// One exchange listing, or an index; what a user trades or views.
     InstrumentId,
     OrderId,
+    /// One entry in an order's history.
+    OrderEventId,
+    /// The idempotency key of an order. The client creates it, once per intended
+    /// order, and repeats it on every retry; it never comes from `IdGenerator`.
+    ClientOrderId,
     TradeId,
     LedgerEntryId,
 }
