@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-24 |
+| **Last updated** | 2026-12-25 |
 | **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
@@ -305,13 +305,35 @@ EXECUTION_PROVIDER=paper
 ACCOUNT_PROVIDER=virtual
 ```
 
+These are the defaults. The accepted values are:
+
+| Setting | Accepted |
+|---|---|
+| `MARKET_DATA_MODE` | `simulated`, `real` |
+| `INSTRUMENT_PROVIDER` | `local` |
+| `HISTORICAL_DATA_PROVIDER` | `synthetic`, `none` |
+| `LIVE_MARKET_DATA_PROVIDER` | `simulated`, `none` |
+| `EXECUTION_PROVIDER` | `paper` |
+| `ACCOUNT_PROVIDER` | `virtual` |
+
+**No real provider exists yet, so `MARKET_DATA_MODE=real` always fails startup** (§7.5).
+
+**Rules for every setting (Confirmed 2026-12-25, M5 plan)**
+- Only a variable that is **not set** gets its default. An empty value is an error.
+- A value must match exactly. Nothing is trimmed, and capital letters are not converted.
+- All invalid settings are reported together. A message names the setting and the accepted values, **never the rejected value**, because it may be a misplaced secret.
+- A misspelled variable **name** cannot be detected. The startup summary therefore shows every setting in use and whether it was set or is the default.
+- The server reads the environment only and loads no `.env` file. The one in the repository root is for Docker Compose.
+
 Server settings (Confirmed, OQ-093). Every setting has a default suitable for local development, so none is needed to start the server.
 
 | Setting | Default | Notes |
 |---|---|---|
 | `HTTP_BIND_ADDR` | `127.0.0.1:8080` | Address and port the server listens on. See below. |
-| `LOG_LEVEL` | `info` | |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_FORMAT` | `text` | `json` for hosted deployments |
+
+Until the HTTP server exists (Phase 2, M6), these three are checked but have no effect.
 
 **Bind address.** The right value depends on where the process runs:
 
@@ -336,20 +358,27 @@ flowchart LR
     root -->|ACCOUNT_PROVIDER=virtual| ap[VirtualAccountAdapter]
     hp --- simcore[(Shared simulator core)]
     lp --- simcore
-    lp --> hub[MarketDataHub]
-    root --> state[AppState: Arc&lt;dyn Port&gt; per port]
-    state --> services[Application services]
+    ip & hp & lp & ep & ap --> policy{{"ApprovedProviders:<br/>data-mode policy"}}
+    policy --> services[Application services]
+    policy --> hub[MarketDataHub]
     hub -->|QuoteSource| services
+    services --> state[AppState: services only]
 ```
 
-- The root matches each configuration value to a constructor. Unknown values abort startup with a clear error. `HISTORICAL_DATA_PROVIDER` and `LIVE_MARKET_DATA_PROVIDER` also accept `none` in `REAL` mode (§7.5).
-- `EXECUTION_PROVIDER` and `ACCOUNT_PROVIDER` accept only `paper` and `virtual`. The settings exist so tests can inject fakes and so the wiring is uniform, not as a route to real trading.
+- The root matches each configuration value to a constructor. The match has no wildcard, so the compiler points out a value without an adapter. Unknown values abort startup with a clear error. `HISTORICAL_DATA_PROVIDER` and `LIVE_MARKET_DATA_PROVIDER` also accept `none` in `REAL` mode (§7.5).
+- `EXECUTION_PROVIDER` and `ACCOUNT_PROVIDER` accept only `paper` and `virtual`. The settings exist so that the wiring is uniform, not as a route to real trading.
+- **Fakes are never selectable.** No setting names one, and the server is built without them ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). Tests inject them in code.
+- **Constructors perform no I/O.** An adapter that must connect does so later, because the data-mode policy runs only after all adapters are made.
+- **`ApprovedProviders` is the only form in which providers can be used** (Confirmed 2026-12-25). Its one constructor applies the data-mode policy (§7.5), and its contents are private, so nobody can skip the policy or exchange a provider afterwards. Whatever uses a provider must take it from there, never as a separate parameter from the composition root.
+- **The interface layer receives services, never ports** (Confirmed 2026-12-25). A handler with an `AccountProvider` could lock an account without the responsible service, against [ADR-0008](adr/0008-unit-of-work-and-account-lock.md).
 - Adapters that share a provider (such as `synthetic` + `simulated`, or a future vendor's three adapters) are built from one shared provider client or core.
 - Services receive `Arc<dyn Port>`. This means dynamic dispatch, which is negligible next to I/O and keeps generic parameters out of every service signature.
 
 ### 7.3 Startup validation
 
-1. Each configured adapter constructs successfully (credentials present, reachable if required).
+The order is: read the settings, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2). Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. Items 1, 2 and 5 exist since M5, without the database. The others arrive with the instrument master, the simulator and the API.
+
+1. Each configured adapter constructs successfully (credentials present). If it must be reachable, that is checked after the data-mode policy, when it connects.
 2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`. If the live provider is `none` or reports `UNAVAILABLE`, the server starts and trading is reported as unavailable (§7.5, §7.6). A live provider that works but has no bid/ask is refused; charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
 3. Every listing in the instrument master has a mapping for every configured market-data provider. Listings without a mapping are marked `data_unavailable` and excluded from subscriptions, and a warning is logged.
 4. The configured session mode, seed and parameters match the database's active simulation run ([MARKET_SIMULATION.md §9.2](MARKET_SIMULATION.md#92-demo-mode-proposed-oq-073)).
@@ -377,14 +406,14 @@ The market-data guarantee has limits. It holds for capabilities the canonical mo
 
 ### 7.5 Data-mode policy
 
-**Confirmed (OQ-075):** the provider interfaces stay independently replaceable, while a central policy prevents real and simulated market data from being mixed. The mechanism below is Proposed.
+**Confirmed (OQ-075):** the provider interfaces stay independently replaceable, while a central policy prevents real and simulated market data from being mixed. The mechanism below is Confirmed (2026-12-25, M5 plan) and implemented, except where a later phase is named.
 
-The policy is one pure function in the application layer. The composition root calls it at startup, before anything is served. Its inputs are:
+The policy is one pure function in the application layer, `check_data_mode`. `ApprovedProviders::approve` applies it at startup, before anything is served, and is the only way to use providers (§7.2). Its inputs are:
 - the configured mode, `MARKET_DATA_MODE=simulated | real` (default `simulated`, the only mode in the initial release);
 - the kind of data each market-data adapter declares in `capabilities()`: simulated or real;
 - the mode recorded in the database, or "not recorded" for a new database. Until the database exists (Phase 3), it is always "not recorded".
 
-A pair is also refused if its kind of data does not match the configured mode, for example two simulated providers in `REAL` mode.
+A pair is also refused if its kind of data does not match the configured mode, for example two simulated providers in `REAL` mode. In full: with two modes, three possibilities for each feed and three for the database, 8 of the 54 combinations are allowed. A test lists them.
 
 | Historical | Live | Result |
 |---|---|---|
@@ -400,7 +429,7 @@ A pair is also refused if its kind of data does not match the configured mode, f
 
 - **No forced joint replacement.** Setting a provider to `none` switches that feature off visibly, so real sources can be introduced one at a time without filling the gap with simulated data.
 - **Refusal is loud.** Startup stops with an error naming the provider that does not match the mode. There is no fallback and no setting that overrides the policy.
-- **Checked again while running.** The hub and `MarketDataService` drop any record whose provenance does not match the mode, and log an error. A mislabelled adapter therefore cannot slip through.
+- **Checked again while running (Phase 6).** The hub and `MarketDataService` drop any record whose provenance does not match the mode, and log an error. A mislabelled adapter therefore cannot slip through.
 - **Outside the policy:** `InstrumentProvider`, because reference data contains no prices, and `ExecutionProvider` and `AccountProvider`, because paper execution is always simulated and is always labelled so, whatever the quotes are.
 - **Stored data.** The database records its mode, because old candles and portfolios keep the kind of prices they were built on. Changing adapters within a mode keeps the database; changing the mode needs a separate one.
 

@@ -34,8 +34,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1.12"
 rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
 thiserror = "2.0"
-# Default features stay off: they include reading the system clock, which the domain
-# must not do.
+# Default features stay off: they include reading the system clock, which only the Clock
+# adapter may do (see clippy.toml).
 time = { version = "0.3", default-features = false }
 tokio = { version = "1.55", default-features = false }
 # No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).

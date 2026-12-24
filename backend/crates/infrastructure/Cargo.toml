@@ -12,8 +12,12 @@ workspace = true
 
 [dependencies]
 application.workspace = true
+async-trait.workspace = true
 domain.workspace = true
+futures-core.workspace = true
 simulator.workspace = true
+time = { workspace = true, features = ["std"] }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 application = { workspace = true, features = ["test-support"] }

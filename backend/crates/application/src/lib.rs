@@ -4,8 +4,10 @@
 //! is described in ADR-0008.
 
 mod capabilities;
+mod data_mode;
 mod features;
 pub mod ports;
+mod providers;
 mod settlement;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -17,5 +19,7 @@ pub use capabilities::{
     IntervalSupport, LiveCapabilities, LiveFeatures, QuoteFeatures, RateLimit, UnavailableReason,
     UpdateModel,
 };
+pub use data_mode::{DataModeViolation, DataSources, Feed, MarketDataMode, check_data_mode};
 pub use features::{Feature, FeatureReport, FeatureStatus, ProviderCapabilities, feature_report};
+pub use providers::{ApprovalError, ApprovedProviders, Providers};
 pub use settlement::SettlementAccess;
