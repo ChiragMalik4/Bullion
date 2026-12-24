@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3; no adapter or service does yet. |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3, an in-memory adapter for tests since M4. The PostgreSQL adapter and the services do not exist yet. |
 | **Date** | 2026-12-24; corrected 2026-12-25 |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
@@ -142,6 +142,21 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 6. **All financial changes and the order's transition to `FILLED` commit together** in one `commit` call. If settlement fails, `OrderService` must roll back.
 7. **Nothing survives the transaction.** Repositories and the settlement handle are borrowed from it, and `commit` and `rollback` consume it. Using one afterwards does not compile.
 
+### What the repositories refuse
+Approved with the M4 plan on 2026-12-25. Every adapter reports these cases the same way:
+
+| Case | Result |
+|---|---|
+| Reading a record of another account | As if it did not exist: `None`, an empty list or `NotFound`. The caller cannot learn that it exists. |
+| Writing a record of another account | `WrongAccount` |
+| A new record whose ID or unique key is in use: an idempotency key, a user's second account, a second active portfolio | `Duplicate` |
+| A new record that refers to an unknown user, portfolio, listing, order or trade | `MissingReference` |
+| Changing something final: an archived portfolio and everything in it, a filled or rejected order, a closing price that is already set | `NotWritable` |
+| Changing a record that does not exist | `NotFound` |
+| Saving a portfolio whose stored version is not the expected one | `VersionConflict` |
+
+All of them make the transaction uncommittable (failure rule 1).
+
 ### Settlement
 An application-level **`SettlementService`** coordinates settlement. `AccountProvider` does not write trades and has no `settle` operation.
 
@@ -194,7 +209,24 @@ An application-level **`SettlementService`** coordinates settlement. `AccountPro
 - `ExecutionProvider` never receives the unit of work. It prices an order and performs no I/O.
 - `get_balances` and `get_holdings` are plain reads without a lock. They must not be used to decide whether an order may proceed; `check_order` does that, using the `AccountReader` of the locked transaction.
 
-**The ownership check.** `npm run check:ownership` copies the `application` crate, adds stand-ins with the dependencies each use case will have, and inserts every forbidden call. Each must be refused with the expected compiler error at its own line, and the unchanged stand-ins must compile. It proves what the interfaces allow, not how adapters behave: rollback, locking and concurrency are proven by the contract tests in M4 and against PostgreSQL in Phase 3.
+**The ownership check.** `npm run check:ownership` copies the `application` crate, adds stand-ins with the dependencies each use case will have, and inserts every forbidden call. Each must be refused with the expected compiler error at its own line, and the unchanged stand-ins must compile. The calls are checked twice: in a normal build, and with the `test-support` feature described below. It proves what the interfaces allow, not how adapters behave.
+
+### What the tests prove
+Since M4, `application` contains fakes and contract tests behind the Cargo feature `test-support`. Only dev-dependencies may enable it (`npm run check:crates`), so neither is part of the server. The contract tests must write trades as `SettlementService` will. They use a function in the `settlement` module that opens the handle, is private to the crate and does not exist in a normal build; the ownership check verifies this.
+
+| Promise | In-memory fake (M4) | Still needs PostgreSQL |
+|---|---|---|
+| The interfaces can be implemented, and the contract tests can be passed | Shown | – |
+| The contract tests detect a broken adapter | Shown with deliberately broken adapters | – |
+| One transaction per account at a time, a bounded wait, no overdraw, no lost update | Shown for a Tokio lock | `FOR UPDATE`, `lock_timeout`, and connections and processes competing for one row |
+| Nothing is visible before the commit | Shown for a private copy of the data | `READ COMMITTED` isolation |
+| All or nothing; no commit after an error | Shown for replacing the data in one step | `COMMIT` of a failed transaction, constraint errors |
+| A dropped, cancelled or panicking caller rolls back and releases the lock | Shown for dropping a Rust value | A pooled connection that is dropped with an open transaction |
+| `OutcomeUnknown` is reported and can be resolved by the idempotency key | Shown by choosing the outcome in the test | A connection that really fails during `COMMIT` |
+
+The contract tests are written so that the PostgreSQL adapter can run them unchanged: the account part in Phase 3 and the trading part in Phase 7. Only then are the promises in the last column proven. Lost connections cannot be caused in a portable way, so that adapter needs tests of its own for them.
+
+Every case has a time limit, provided that the adapter's test runs it through `contracts::in_time`. An adapter that never releases a lock, or waits for one forever, then fails its tests instead of blocking them. The limit cannot interrupt code that blocks a whole thread.
 
 ### No circular dependencies
 
@@ -213,7 +245,7 @@ Services also receive `Clock` and `IdGenerator` where they need them.
 `SettlementService` knows neither `OrderService` nor `ExecutionProvider`. `AccountProvider` knows none of the services. All of this is inside `application`, except the adapters, so no crate dependency changes.
 
 ### Scope by phase
-Phase 2 defines the traits (M3), then an in-memory fake with real locking and rollback, and its tests (M4). The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades and holdings are implemented in Phase 7.
+Phase 2 defines the traits (M3), then an in-memory fake with its own lock and rollback, and the contract tests (M4). The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades and holdings are implemented in Phase 7.
 
 ## Consequences
 **Positive**

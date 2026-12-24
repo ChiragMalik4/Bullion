@@ -28,8 +28,10 @@ pub trait OrderAccountAccess: Send + Sync {
         account_id: AccountId,
     ) -> Result<Box<dyn OrderUnitOfWork>, AccountError>;
 
-    /// Whether the cash or shares suffice. Reserves nothing: the lock held by the
-    /// transaction of `account` keeps the answer true until that transaction ends.
+    /// Whether the cash or shares suffice. A portfolio that the account does not have is
+    /// `NotFound`, and an archived one `PortfolioNotActive`. Reserves nothing: the lock
+    /// held by the transaction of `account` keeps the answer true until that transaction
+    /// ends.
     async fn check_order(
         &self,
         account: &mut dyn AccountReader,
@@ -78,6 +80,7 @@ pub trait AccountQueries: Send + Sync {
         portfolio_id: PortfolioId,
     ) -> Result<Balances, AccountError>;
 
+    /// Every holding of the portfolio, including those sold completely.
     async fn get_holdings(
         &self,
         account_id: AccountId,

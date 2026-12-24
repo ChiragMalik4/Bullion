@@ -27,6 +27,7 @@ pub trait AccountPersistence: Send + Sync {
         portfolio_id: PortfolioId,
     ) -> Result<Balances, AccountError>;
 
+    /// Every holding of the portfolio, including those sold completely.
     async fn read_holdings(
         &self,
         account_id: AccountId,

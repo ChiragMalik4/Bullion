@@ -137,6 +137,7 @@ From `backend/`:
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --locked -- -D warnings  # normal build, without test-support
 cargo test --workspace --locked
 cargo build --workspace --locked
 ```

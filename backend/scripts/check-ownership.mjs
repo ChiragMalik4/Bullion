@@ -20,6 +20,7 @@ const WRONG_TYPE = 'E0308';
 const PRIVATE = 'E0624';
 const MOVED = 'E0382';
 const BORROWED = 'E0505';
+const ABSENT = 'E0433';
 
 /** `[rule, place, forbidden code, expected compiler error]` */
 export const PROBES = [
@@ -123,12 +124,25 @@ export const PROBES = [
 ].map(([rule, place, code, error]) => ({ rule, place, code, error }));
 
 /**
- * Groups probes that one compilation can judge. The compiler looks for moved and borrowed
- * values only once everything else is right, and reports a moved value just once, so each of
- * those probes needs a compilation of its own.
+ * The contract tests need a way to open the settlement handle. It must not exist in a
+ * normal build, so this probe is left out when `test-support` is enabled.
+ */
+export const NORMAL_BUILD_PROBES = [
+  {
+    rule: 'OrderService opens the handle with the access of the contract tests',
+    place: 'ORDER',
+    code: 'crate::settlement::contract::open(tx.settlement());',
+    error: ABSENT,
+  },
+];
+
+/**
+ * Groups probes that one compilation can judge. The compiler looks for types only once every
+ * name is known, and for moved and borrowed values only once everything else is right. It also
+ * reports a moved value just once. So each of those probes needs a compilation of its own.
  */
 export function batches(probes) {
-  const alone = (p) => p.error === MOVED || p.error === BORROWED;
+  const alone = (p) => [MOVED, BORROWED, ABSENT].includes(p.error);
   return [probes.filter((p) => !alone(p)), ...probes.filter(alone).map((p) => [p])];
 }
 
@@ -170,10 +184,10 @@ export function findProblems(expected, errors) {
 }
 
 /** Type-checks the copy and returns the errors by position. */
-function compile(copy) {
+function compile(copy, features) {
   const run = spawnSync(
     'cargo',
-    ['check', '--package', 'application', '--locked', '--message-format', 'json'],
+    ['check', '--package', 'application', '--locked', '--message-format', 'json', ...features],
     {
       cwd: copy,
       encoding: 'utf8',
@@ -223,7 +237,7 @@ export function checkOwnership(backend = BACKEND) {
       const file = join(source, ...parent);
       writeFileSync(file, `${readFileSync(file, 'utf8')}\n${declare} ownership_probe;\n`);
     }
-    const run = (probes) => {
+    const run = (probes, features = []) => {
       const expected = [];
       for (const { from, to } of standIns) {
         const name = to.length === 1 ? 'src/ownership_probe.rs' : to.join('/');
@@ -233,12 +247,14 @@ export function checkOwnership(backend = BACKEND) {
         expected.push(...inserted.expected);
       }
       if (expected.length !== probes.length) throw new Error('a probe names an unknown place');
-      return findProblems(expected, compile(copy));
+      return findProblems(expected, compile(copy, features));
     };
 
     const valid = run([]);
     if (valid.length > 0) return valid.map((p) => `the valid example does not compile: ${p}`);
-    return batches(PROBES).flatMap(run);
+    const normal = batches([...PROBES, ...NORMAL_BUILD_PROBES]).flatMap((b) => run(b));
+    const forTests = batches(PROBES).flatMap((b) => run(b, ['--features', 'test-support']));
+    return [...normal, ...forTests.map((p) => `with test-support: ${p}`)];
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }
@@ -251,7 +267,10 @@ function main() {
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
-  console.log(`Ownership rules hold: ${PROBES.length} forbidden uses are refused.`);
+  const count = PROBES.length + NORMAL_BUILD_PROBES.length;
+  console.log(
+    `Ownership rules hold: ${count} forbidden uses are refused, ${PROBES.length} of them also with test-support.`,
+  );
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

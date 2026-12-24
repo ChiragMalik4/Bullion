@@ -26,6 +26,35 @@ export const FORBIDDEN_EXTERNAL = {
   simulator: [...DATABASE, ...HTTP, 'tokio'],
 };
 
+/** Compiles the fakes and contract tests of `application`. Must stay out of the server. */
+const TEST_FEATURE = 'test-support';
+
+/** Finds every way in which the fakes could become part of a normal build. */
+function findTestSupportLeaks(members) {
+  const violations = [];
+  for (const crate of members) {
+    for (const dep of crate.dependencies) {
+      const enables = dep.name === 'application' && (dep.features ?? []).includes(TEST_FEATURE);
+      if (enables && dep.kind !== 'dev') {
+        violations.push(`${crate.name} enables ${TEST_FEATURE} outside its dev-dependencies`);
+      }
+      // Its tests may use a runtime; its normal build may not.
+      if (crate.name === 'application' && dep.name === 'tokio' && dep.kind !== 'dev') {
+        if (!dep.optional) violations.push('application needs tokio without a feature');
+      }
+    }
+    for (const [feature, enabled] of Object.entries(crate.features ?? {})) {
+      const forwards = enabled.some((f) => f === TEST_FEATURE || f.endsWith(`/${TEST_FEATURE}`));
+      const isTokio = (f) => /^(dep:)?tokio(\??\/.*)?$/.test(f);
+      if (forwards) violations.push(`${crate.name} enables ${TEST_FEATURE} in feature ${feature}`);
+      if (crate.name === 'application' && feature !== TEST_FEATURE && enabled.some(isTokio)) {
+        violations.push(`application enables tokio in feature ${feature}`);
+      }
+    }
+  }
+  return violations;
+}
+
 /** Returns a list of violations; an empty list means the rules hold. */
 export function findViolations(metadata) {
   const violations = [];
@@ -70,7 +99,7 @@ export function findViolations(metadata) {
       }
     }
   }
-  return violations;
+  return [...violations, ...findTestSupportLeaks(members)];
 }
 
 function main() {
@@ -86,7 +115,9 @@ function main() {
     for (const v of violations) console.error(`  - ${v}`);
     process.exit(1);
   }
-  console.log('Crate dependency rules hold: 6 crates, only approved edges.');
+  console.log(
+    'Crate dependency rules hold: 6 crates, only approved edges, no fakes in the server.',
+  );
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

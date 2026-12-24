@@ -43,12 +43,20 @@ pub enum ExecutionError {
 pub enum RepositoryError {
     #[error("the record already exists")]
     Duplicate,
-    #[error("the record to change does not exist")]
+    #[error("the record does not exist")]
     NotFound,
+    /// The new record refers to something that is not stored, such as an unknown
+    /// portfolio, listing or trade.
+    #[error("the record refers to another one that does not exist")]
+    MissingReference,
+    /// The record is final: an archived portfolio and everything in it, a finished order,
+    /// or a closing price that is already set.
+    #[error("the record can no longer change")]
+    NotWritable,
     /// Someone else changed the record since it was read.
     #[error("the record has a different version than expected")]
     VersionConflict,
-    /// The record belongs to another account than the transaction does.
+    /// The record to write belongs to another account than the transaction does.
     #[error("the record belongs to another account")]
     WrongAccount,
     #[error("a stored record is not valid: {0}")]

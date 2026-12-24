@@ -26,9 +26,12 @@ impl<'a> SettlementAccess<'a> {
     }
 
     /// Never widen this visibility: it is what makes settlement the only trade writer.
-    #[expect(
-        dead_code,
-        reason = "SettlementService, its only user, is not written yet"
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            dead_code,
+            reason = "SettlementService, its only user, is not written yet"
+        )
     )]
     pub(in crate::settlement) fn into_store(self) -> &'a mut dyn SettlementStore {
         self.store
