@@ -1,3 +1,12 @@
 # unwrap() and expect() are denied in the workspace lints, except in tests.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+# One workspace build shares the features of time and uuid between all crates, so the
+# compiler does not stop the inner crates from using these. Only the two adapters may.
+# allow-invalid: most crates are built without the feature that has the function.
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "use the Clock port" },
+    { path = "time::OffsetDateTime::now_utc", reason = "use the Clock port", allow-invalid = true },
+    { path = "uuid::Uuid::now_v7", reason = "use the IdGenerator port", allow-invalid = true },
+]

@@ -2,8 +2,17 @@
 //!
 //! Must not depend on `api` or `server`.
 
-// Approved dependencies (ARCHITECTURE §16), linked now so the graph is compiled and checked.
-// Replace each line with real imports when the crate gains code.
-use application as _;
-use domain as _;
+mod clock;
+mod ids;
+mod providers;
+
+// Approved dependency (ARCHITECTURE §16), linked now so the graph is compiled and checked.
+// Replace this line with real imports when the simulator gains code.
 use simulator as _;
+
+pub use clock::SystemClock;
+pub use ids::UuidV7Generator;
+pub use providers::{
+    LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,
+    VirtualAccountAdapter,
+};
