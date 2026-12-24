@@ -63,7 +63,7 @@ flowchart LR
 **Gate:** OQ-061, OQ-063 and OQ-064, all Confirmed on 2026-12-24. The owner approved the Phase 2 plan on 2026-12-24.
 **Deliverables**
 - Configuration loading and validation; composition root with provider selection by environment variables (each adapter can be a stub that reports itself unavailable); the central data-mode policy; feature availability.
-- Port traits for all five provider ports and the supporting ports (Clock, IdGenerator, QuoteSource, UnitOfWork, and the order, trade, ledger, holding and portfolio repositories). Traits and in-memory fakes only; no SQLx ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
+- Port traits for all five provider ports and the supporting ports (Clock, IdGenerator, QuoteSource, the units of work, AccountPersistence, and the order, trade, ledger, holding and portfolio repositories). Traits and in-memory fakes only; no SQLx ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 - Domain value objects: `Money` and `Price` in whole paise with checked arithmetic and explicit rounding, `Quantity`, IDs; the order state machine.
 - Axum server: routing, request IDs, structured logging/tracing, problem-details error mapping, `/health`, `/ready`.
 - OpenAPI generation (utoipa) → `contracts/openapi.json`, with a CI drift check; TS type generation pipeline.
@@ -75,7 +75,7 @@ flowchart LR
 |---|---|
 | M1 | Domain values: `Money`, `Price`, `Quantity`, typed IDs, rounding |
 | M2 | Order state machine |
-| M3 | Ports. The settlement design in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) is reviewed first. |
+| M3 | Ports and the domain types they need. The ownership design is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) (OQ-095). |
 | M4 | In-memory fakes and contract-test suites |
 | M5 | Configuration, data-mode policy, stub adapters, composition root |
 | M6 | HTTP server |

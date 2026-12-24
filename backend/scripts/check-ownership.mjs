@@ -1,0 +1,257 @@
+// Verifies the ownership rules of ADR-0008 that the compiler is supposed to enforce.
+//
+// Copies the backend sources to a temporary folder, adds stand-ins for the services to
+// the `application` crate, and inserts calls that must not be possible. The check fails
+// if a forbidden call compiles, if it is refused for another reason than expected, or if
+// the valid stand-ins do not compile. The working tree is never changed.
+//
+// The probes must sit inside `application`, because the services will: tests outside the
+// crate cannot show what code within it may do.
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const NO_METHOD = 'E0599';
+const WRONG_TYPE = 'E0308';
+const PRIVATE = 'E0624';
+const MOVED = 'E0382';
+const BORROWED = 'E0505';
+
+/** `[rule, place, forbidden code, expected compiler error]` */
+export const PROBES = [
+  // OrderService: no trades, no account data for writing, no account management.
+  ['OrderService opens the settlement handle', 'ORDER', 'tx.settlement().into_store();', PRIVATE],
+  ['OrderService writes a trade', 'ORDER', 'tx.trade_history().insert(trade);', NO_METHOD],
+  ['OrderService reaches the trade repository', 'ORDER', 'tx.trades();', NO_METHOD],
+  ['OrderService writes the ledger', 'ORDER', 'tx.account().ledger();', NO_METHOD],
+  ['OrderService writes a holding', 'ORDER', 'tx.account().holdings();', NO_METHOD],
+  ['OrderService writes a portfolio', 'ORDER', 'tx.account().portfolios();', NO_METHOD],
+  ['OrderService reaches the account store', 'ORDER', 'tx.store();', NO_METHOD],
+  [
+    'OrderService converts its transaction to SettlementStore',
+    'ORDER',
+    'let _: &mut dyn SettlementStore = &mut *tx;',
+    WRONG_TYPE,
+  ],
+  [
+    'OrderService converts its transaction to AccountStore',
+    'ORDER',
+    'let _: &mut dyn AccountStore = &mut *tx;',
+    WRONG_TYPE,
+  ],
+  [
+    'OrderService converts its reader to AccountStore',
+    'ORDER',
+    'let _: &mut dyn AccountStore = tx.account();',
+    WRONG_TYPE,
+  ],
+  [
+    'OrderService obtains an AccountUnitOfWork',
+    'ORDER',
+    'self.accounts.lock_for_management(id);',
+    NO_METHOD,
+  ],
+  ['OrderService opens an account', 'ORDER', 'self.accounts.open_account();', NO_METHOD],
+  ['OrderService resets a portfolio', 'ORDER', 'self.accounts.reset_portfolio();', NO_METHOD],
+  [
+    'OrderService converts its access to AccountManagement',
+    'ORDER',
+    'let _: Arc<dyn AccountManagement> = self.accounts.clone();',
+    WRONG_TYPE,
+  ],
+  [
+    'OrderService converts its access to AccountProvider',
+    'ORDER',
+    'let _: Arc<dyn AccountProvider> = self.accounts.clone();',
+    WRONG_TYPE,
+  ],
+
+  // Handing over a transaction leaves no second way to use it, and no downcasting.
+  [
+    'A transaction is duplicated',
+    'ORDER',
+    'let _: Box<dyn OrderUnitOfWork> = tx.clone();',
+    NO_METHOD,
+  ],
+  [
+    'A transaction is prepared for downcasting',
+    'ORDER',
+    'let _: &mut dyn std::any::Any = &mut *tx;',
+    WRONG_TYPE,
+  ],
+  [
+    'Commit while settlement still has its handle',
+    'BEFORE_COMMIT',
+    'let access = tx.settlement(); let _ = tx.commit().await; pass_on(access); return Ok(());',
+    BORROWED,
+  ],
+  [
+    'Commit while a repository is in use',
+    'BEFORE_COMMIT',
+    'let orders = tx.orders(); let _ = tx.commit().await; let _ = orders.record_transition(order, event).await; return Ok(());',
+    BORROWED,
+  ],
+  ['A repository is used after the commit', 'AFTER_COMMIT', 'tx.orders();', MOVED],
+  ['Settlement starts after the commit', 'AFTER_COMMIT', 'tx.settlement();', MOVED],
+  ['A transaction is committed twice', 'AFTER_COMMIT', 'let _ = tx.commit().await;', MOVED],
+  ['Rollback after the commit', 'AFTER_COMMIT', 'let _ = tx.rollback().await;', MOVED],
+
+  // SettlementService: no way to end the transaction, no orders.
+  ['SettlementService commits', 'SETTLEMENT', 'store.commit();', NO_METHOD],
+  ['SettlementService rolls back', 'SETTLEMENT', 'store.rollback();', NO_METHOD],
+  ['SettlementService reaches orders', 'SETTLEMENT', 'store.orders();', NO_METHOD],
+  ['Code outside the module opens a handle', 'HANDLE', 'access.into_store();', PRIVATE],
+
+  // AccountProvider: only the account data it borrows.
+  ['AccountProvider reaches trades', 'PROVIDER', 'store.trades();', NO_METHOD],
+  ['AccountProvider reaches orders', 'PROVIDER', 'store.orders();', NO_METHOD],
+  ['AccountProvider commits', 'PROVIDER', 'store.commit();', NO_METHOD],
+  ['An order check writes the ledger', 'PROVIDER', 'reader.ledger();', NO_METHOD],
+  ['A new account is committed by the provider', 'PROVIDER', 'new_account.commit();', NO_METHOD],
+  ['The ledger is used before the account exists', 'PROVIDER', 'new_account.ledger();', NO_METHOD],
+
+  // Account management and registration: no orders or trades.
+  ['A reset reaches orders', 'RESET', 'tx.orders();', NO_METHOD],
+  ['A reset settles', 'RESET', 'tx.settlement();', NO_METHOD],
+  ['A reset reaches trades', 'RESET', 'tx.store().trades();', NO_METHOD],
+  ['Registration reaches existing accounts', 'REGISTRATION', 'tx.store();', NO_METHOD],
+  ['Registration reaches orders', 'REGISTRATION', 'tx.orders();', NO_METHOD],
+].map(([rule, place, code, error]) => ({ rule, place, code, error }));
+
+/**
+ * Groups probes that one compilation can judge. The compiler looks for moved and borrowed
+ * values only once everything else is right, and reports a moved value just once, so each of
+ * those probes needs a compilation of its own.
+ */
+export function batches(probes) {
+  const alone = (p) => p.error === MOVED || p.error === BORROWED;
+  return [probes.filter((p) => !alone(p)), ...probes.filter(alone).map((p) => [p])];
+}
+
+/** Replaces every marker with the probes for that place, and records where they went. */
+export function insertProbes(file, source, probes) {
+  const expected = [];
+  const lines = [];
+  for (const line of source.split(/\r?\n/)) {
+    const place = /^\s*\/\/ PROBE (\w+)$/.exec(line)?.[1];
+    if (!place) {
+      lines.push(line);
+      continue;
+    }
+    for (const probe of probes.filter((p) => p.place === place)) {
+      lines.push(probe.code);
+      expected.push({ ...probe, file, line: lines.length });
+    }
+  }
+  return { source: lines.join('\n'), expected };
+}
+
+/** Compares the errors the compiler should report with those it did report. */
+export function findProblems(expected, errors) {
+  const problems = [];
+  const at = (e) => `${e.file}:${e.line}`;
+  for (const probe of expected) {
+    const codes = errors.filter((e) => at(e) === at(probe)).map((e) => e.code);
+    if (codes.length === 0) {
+      problems.push(`not refused: ${probe.rule}`);
+    } else if (codes.some((code) => code !== probe.error)) {
+      problems.push(`refused with ${codes.join(', ')} instead of ${probe.error}: ${probe.rule}`);
+    }
+  }
+  const places = new Set(expected.map(at));
+  for (const error of errors.filter((e) => !places.has(at(e)))) {
+    problems.push(`unexpected error ${error.code} at ${at(error)}: ${error.message}`);
+  }
+  return problems;
+}
+
+/** Type-checks the copy and returns the errors by position. */
+function compile(copy) {
+  const run = spawnSync(
+    'cargo',
+    ['check', '--package', 'application', '--locked', '--message-format', 'json'],
+    {
+      cwd: copy,
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      env: { ...process.env, CARGO_TARGET_DIR: join(BACKEND, 'target', 'ownership-check') },
+    },
+  );
+  if (run.error) throw run.error;
+  const errors = run.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line))
+    .filter((m) => m.reason === 'compiler-message' && m.message.level === 'error')
+    .map(({ message }) => ({ message, span: message.spans.find((s) => s.is_primary) }))
+    .filter(({ span }) => span) // Leaves out the closing "aborting due to ..." line.
+    .map(({ message, span }) => ({
+      file:
+        basename(dirname(span.file_name.replaceAll('\\', '/'))) + '/' + basename(span.file_name),
+      line: span.line_start,
+      code: message.code?.code ?? 'no code',
+      message: message.message,
+    }));
+  if (run.status !== 0 && errors.length === 0) {
+    throw new Error(`cargo check failed without a compiler error:\n${run.stderr}`);
+  }
+  return errors;
+}
+
+/** Runs all probes against the sources in `backend` and returns the problems found. */
+export function checkOwnership(backend = BACKEND) {
+  const copy = mkdtempSync(join(tmpdir(), 'bullion-ownership-'));
+  try {
+    for (const name of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates']) {
+      cpSync(join(backend, name), join(copy, name), { recursive: true });
+    }
+    const source = join(copy, 'crates', 'application', 'src');
+    const standIns = [
+      { from: 'services.rs', to: ['ownership_probe.rs'], parent: ['lib.rs'], declare: 'mod' },
+      {
+        from: 'settlement.rs',
+        to: ['settlement', 'ownership_probe.rs'],
+        parent: ['settlement', 'mod.rs'],
+        declare: 'pub(crate) mod',
+      },
+    ];
+    for (const { parent, declare } of standIns) {
+      const file = join(source, ...parent);
+      writeFileSync(file, `${readFileSync(file, 'utf8')}\n${declare} ownership_probe;\n`);
+    }
+    const run = (probes) => {
+      const expected = [];
+      for (const { from, to } of standIns) {
+        const name = to.length === 1 ? 'src/ownership_probe.rs' : to.join('/');
+        const text = readFileSync(join(BACKEND, 'scripts', 'ownership', from), 'utf8');
+        const inserted = insertProbes(name, text, probes);
+        writeFileSync(join(source, ...to), inserted.source);
+        expected.push(...inserted.expected);
+      }
+      if (expected.length !== probes.length) throw new Error('a probe names an unknown place');
+      return findProblems(expected, compile(copy));
+    };
+
+    const valid = run([]);
+    if (valid.length > 0) return valid.map((p) => `the valid example does not compile: ${p}`);
+    return batches(PROBES).flatMap(run);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+function main() {
+  const problems = checkOwnership();
+  if (problems.length > 0) {
+    console.error('Ownership rules violated (docs/adr/0008-unit-of-work-and-account-lock.md):');
+    for (const p of problems) console.error(`  - ${p}`);
+    process.exit(1);
+  }
+  console.log(`Ownership rules hold: ${PROBES.length} forbidden uses are refused.`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

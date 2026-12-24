@@ -5,7 +5,7 @@
 **Phase 2 — backend foundations. In progress.** The project owner approved Phase 0 on 2026-12-23 and Phase 1 on 2026-12-24.
 
 - **Only Phase 2 work is authorised**, as defined in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md): configuration and the composition root, the data-mode policy, port traits, domain value objects and the order state machine, the Axum server with `/health` and `/ready`, contract generation, and in-memory fakes with the contract-test skeleton.
-- **Milestones M1 to M8 run one at a time.** Do not start the next one until the owner has reviewed the last. Before M3, present the `SettlementService` and repository ownership design ([ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md)) for review.
+- **Milestones M1 to M8 run one at a time.** Do not start the next one until the owner has reviewed the last. The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
 - Do **not** start Phase 3 or later. In particular: no authentication, no database connection, schema or migrations, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
 - If a task seems to require work from a later phase, stop and ask.
@@ -96,5 +96,6 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Run the backend | `cargo run -p server` (in `backend/`) |
 | Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo build --workspace --locked` |
 | Crate dependency rules | `npm run check:crates` |
+| Transaction and repository ownership rules | `npm run check:ownership` |
 | JavaScript checks | `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test` |
 | Android bundle | `npm run build:check --workspace mobile` |
