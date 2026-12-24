@@ -1,0 +1,238 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use domain::{
+    AccountId, Balances, Holding, InstrumentId, LedgerEntry, OrderEvent, OrderId, OrderStatus,
+    Portfolio, PortfolioId, SecurityId, Trade, UserId,
+};
+use tokio::sync::OwnedMutexGuard;
+
+use super::faults::{CommitFault, Faults};
+use super::transactions::{InMemoryRegistration, InMemoryTransaction};
+use crate::ports::{
+    AccountError, AccountPersistence, AccountUnitOfWork, NewAccount, OrderUnitOfWork,
+    RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, RepositoryError, StoredOrder,
+    UnitOfWorkError,
+};
+
+/// An in-memory stand-in for the database. Clones share the same data.
+///
+/// Gives out transactions only as the port traits, and offers no other way to write
+/// account data, so it does not weaken who may write what.
+///
+/// A transaction works on its own copy of one account and replaces the committed data in a
+/// single step. Differences from PostgreSQL:
+///
+/// - Registrations wait for each other even if they are for different users.
+/// - An ID used twice by two open transactions of different accounts is not noticed.
+#[derive(Debug, Clone)]
+pub struct InMemoryStore(pub(super) Arc<Shared>);
+
+#[derive(Debug)]
+pub(super) struct Shared {
+    committed: Mutex<Committed>,
+    account_locks: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
+    registration_lock: Arc<tokio::sync::Mutex<()>>,
+    lock_limit: Duration,
+    pub faults: Faults,
+}
+
+/// What every reader sees.
+#[derive(Debug, Default)]
+pub(super) struct Committed {
+    pub users: HashSet<UserId>,
+    pub listings: HashMap<InstrumentId, SecurityId>,
+    pub accounts: HashMap<AccountId, AccountData>,
+}
+
+/// Everything stored for one account.
+#[derive(Debug, Clone)]
+pub(super) struct AccountData {
+    pub account: NewAccount,
+    pub portfolios: Vec<Portfolio>,
+    pub ledger: Vec<LedgerEntry>,
+    pub holdings: Vec<Holding>,
+    pub orders: Vec<StoredOrder>,
+    pub events: Vec<OrderEvent>,
+    pub trades: Vec<Trade>,
+}
+
+impl AccountData {
+    pub fn new(account: NewAccount) -> Self {
+        Self {
+            account,
+            portfolios: Vec::new(),
+            ledger: Vec::new(),
+            holdings: Vec::new(),
+            orders: Vec::new(),
+            events: Vec::new(),
+            trades: Vec::new(),
+        }
+    }
+
+    pub fn portfolio(&self, id: PortfolioId) -> Option<&Portfolio> {
+        self.portfolios.iter().find(|p| p.data().id == id)
+    }
+}
+
+impl Shared {
+    pub fn committed(&self) -> MutexGuard<'_, Committed> {
+        self.committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `None` if the lock did not become free in time.
+    async fn wait_for(&self, lock: Arc<tokio::sync::Mutex<()>>) -> Option<OwnedMutexGuard<()>> {
+        tokio::time::timeout(self.lock_limit, lock.lock_owned())
+            .await
+            .ok()
+    }
+
+    pub async fn lock_registration(&self) -> Result<OwnedMutexGuard<()>, RepositoryError> {
+        self.wait_for(Arc::clone(&self.registration_lock))
+            .await
+            .ok_or(RepositoryError::Unavailable)
+    }
+}
+
+impl InMemoryStore {
+    /// An empty store. A transaction that waits longer than `lock_limit` for an account
+    /// fails with `AccountBusy`.
+    pub fn new(lock_limit: Duration) -> Self {
+        Self(Arc::new(Shared {
+            committed: Mutex::default(),
+            account_locks: Mutex::default(),
+            registration_lock: Arc::default(),
+            lock_limit,
+            faults: Faults::default(),
+        }))
+    }
+
+    pub fn lock_limit(&self) -> Duration {
+        self.0.lock_limit
+    }
+
+    /// Adds a user, whom an account needs.
+    pub fn add_user(&self, id: UserId) {
+        self.0.committed().users.insert(id);
+    }
+
+    /// Adds a listing, which orders and trades need, and its security.
+    pub fn add_listing(&self, id: InstrumentId, security_id: SecurityId) {
+        self.0.committed().listings.insert(id, security_id);
+    }
+
+    /// The committed history of an order, oldest change first.
+    pub fn order_history(&self, id: OrderId) -> Vec<(Option<OrderStatus>, OrderStatus)> {
+        let committed = self.0.committed();
+        let events = committed.accounts.values().flat_map(|a| &a.events);
+        events
+            .filter(|e| e.order_id() == id)
+            .map(|e| (e.from(), e.to()))
+            .collect()
+    }
+
+    /// The next attempt to start a transaction fails.
+    pub fn fail_next_begin(&self) {
+        self.0.faults.plan_begin();
+    }
+
+    /// One repository operation fails with `Unavailable`, after this many more have
+    /// succeeded.
+    pub fn fail_operation_after(&self, successes: usize) {
+        self.0.faults.plan_operation(successes);
+    }
+
+    /// The next commit that would succeed returns `OutcomeUnknown` instead.
+    pub fn lose_next_commit(&self, fault: CommitFault) {
+        self.0.faults.plan_commit(fault);
+    }
+
+    async fn begin(&self, id: AccountId) -> Result<InMemoryTransaction, AccountError> {
+        if self.0.faults.begin() {
+            return Err(RepositoryError::Unavailable.into());
+        }
+        if !self.0.committed().accounts.contains_key(&id) {
+            return Err(AccountError::NotFound);
+        }
+        let lock = {
+            let mut locks = self
+                .0
+                .account_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(locks.entry(id).or_default())
+        };
+        let guard = self.0.wait_for(lock).await;
+        let guard = guard.ok_or(AccountError::AccountBusy)?;
+        // Copied only now: what was committed while waiting must be visible.
+        let data = self.0.committed().accounts.get(&id).cloned();
+        let data = data.ok_or(AccountError::NotFound)?;
+        Ok(InMemoryTransaction::new(Arc::clone(&self.0), guard, data))
+    }
+
+    fn read<T>(
+        &self,
+        account_id: AccountId,
+        portfolio_id: PortfolioId,
+        read: impl FnOnce(&AccountData, &Portfolio) -> T,
+    ) -> Result<T, AccountError> {
+        let committed = self.0.committed();
+        let account = committed.accounts.get(&account_id);
+        let account = account.ok_or(AccountError::NotFound)?;
+        let portfolio = account.portfolio(portfolio_id);
+        Ok(read(account, portfolio.ok_or(AccountError::NotFound)?))
+    }
+}
+
+#[async_trait]
+impl AccountPersistence for InMemoryStore {
+    async fn begin_for_order(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Box<dyn OrderUnitOfWork>, AccountError> {
+        Ok(Box::new(self.begin(account_id).await?))
+    }
+
+    async fn begin_for_management(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Box<dyn AccountUnitOfWork>, AccountError> {
+        Ok(Box::new(self.begin(account_id).await?))
+    }
+
+    async fn read_balances(
+        &self,
+        account_id: AccountId,
+        portfolio_id: PortfolioId,
+    ) -> Result<Balances, AccountError> {
+        self.read(account_id, portfolio_id, |_, p| p.data().balances)
+    }
+
+    async fn read_holdings(
+        &self,
+        account_id: AccountId,
+        portfolio_id: PortfolioId,
+    ) -> Result<Vec<Holding>, AccountError> {
+        self.read(account_id, portfolio_id, |account, _| {
+            let holdings = account.holdings.iter();
+            holdings
+                .filter(|h| h.data().portfolio_id == portfolio_id)
+                .cloned()
+                .collect()
+        })
+    }
+}
+
+#[async_trait]
+impl RegistrationUnitOfWorkFactory for InMemoryStore {
+    async fn begin(&self) -> Result<Box<dyn RegistrationUnitOfWork>, UnitOfWorkError> {
+        if self.0.faults.begin() {
+            return Err(UnitOfWorkError::Unavailable);
+        }
+        Ok(Box::new(InMemoryRegistration::new(Arc::clone(&self.0))))
+    }
+}

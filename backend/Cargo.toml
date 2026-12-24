@@ -36,6 +36,7 @@ thiserror = "2.0"
 # Default features stay off: they include reading the system clock, which the domain
 # must not do.
 time = { version = "0.3", default-features = false }
+tokio = { version = "1.55", default-features = false }
 # No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).
 uuid = "1.30"
 

@@ -1,7 +1,12 @@
 //! Access to stored records within one transaction.
 //!
-//! Every operation applies to the account of the transaction and refuses records of
-//! any other. After any of them fails, the transaction cannot be committed.
+//! Every operation applies to the account of the transaction. Records of another account
+//! are treated as absent when read, and refused with `WrongAccount` when written. After
+//! any operation fails, the transaction cannot be committed.
+//!
+//! A new record with an ID or key that is already in use is a `Duplicate`; one that
+//! refers to something unknown is a `MissingReference`. An archived portfolio, and
+//! everything in it, is `NotWritable`.
 
 use async_trait::async_trait;
 use domain::{
@@ -35,7 +40,8 @@ pub struct StoredOrder {
 /// unrecorded.
 #[async_trait]
 pub trait OrderRepository: Send {
-    /// Looks for the order that already used this idempotency key.
+    /// Looks for the order that already used this idempotency key, in any portfolio of the
+    /// account.
     async fn find_by_client_order_id(
         &mut self,
         id: ClientOrderId,
@@ -49,7 +55,8 @@ pub trait OrderRepository: Send {
         details: &OrderDetails,
     ) -> Result<(), RepositoryError>;
 
-    /// Stores a change of state with its event.
+    /// Stores a change of state with its event. An order that is already filled or
+    /// rejected is `NotWritable`.
     async fn record_transition(
         &mut self,
         order: &Order,
@@ -75,7 +82,9 @@ pub trait TradeReader: Send {
 /// Write access to trades. Reachable only by settlement.
 #[async_trait]
 pub trait TradeRepository: Send {
-    /// Stores the trade with its seven charges. Trades are never changed or removed.
+    /// Stores the trade with its seven charges. Its order must be stored for the same
+    /// portfolio and listing, and the listing must belong to its security. Trades are
+    /// never changed or removed.
     async fn insert(&mut self, trade: &Trade) -> Result<(), RepositoryError>;
 }
 
@@ -84,7 +93,8 @@ pub trait TradeRepository: Send {
 pub trait LedgerRepository: Send {
     async fn append(&mut self, entries: &[LedgerEntry]) -> Result<(), RepositoryError>;
 
-    /// The sum of all entries, which must equal the portfolio's cash.
+    /// The sum of all entries, which must equal the portfolio's cash. `NotFound` if the
+    /// account has no such portfolio.
     async fn balance(&mut self, portfolio_id: PortfolioId) -> Result<Money, RepositoryError>;
 }
 
@@ -100,7 +110,8 @@ pub trait HoldingRepository: Send {
     /// Creates or replaces the holding of one security.
     async fn save(&mut self, holding: &Holding) -> Result<(), RepositoryError>;
 
-    /// Sets the final price of holdings that are still open, once.
+    /// Sets the final price of holdings that are still open. `NotFound` if one is not
+    /// open, `NotWritable` if its price is already set.
     async fn record_closing_quotes(
         &mut self,
         portfolio_id: PortfolioId,
@@ -110,6 +121,7 @@ pub trait HoldingRepository: Send {
 
 #[async_trait]
 pub trait PortfolioRepository: Send {
+    /// Stores a new portfolio. A second active one is a `Duplicate`.
     async fn insert(&mut self, portfolio: &Portfolio) -> Result<(), RepositoryError>;
 
     /// Replaces an active portfolio. Fails with `VersionConflict` unless the stored

@@ -7,6 +7,8 @@ mod capabilities;
 mod features;
 pub mod ports;
 mod settlement;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,
