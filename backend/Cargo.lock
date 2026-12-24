@@ -17,6 +17,7 @@ dependencies = [
  "async-trait",
  "domain",
  "futures-core",
+ "futures-util",
  "rust_decimal",
  "thiserror",
  "time",

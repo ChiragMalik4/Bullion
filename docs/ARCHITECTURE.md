@@ -731,7 +731,7 @@ Bullion/
 │   │   ├── infrastructure/      # Postgres, simulator adapters, paper, virtual, local, security
 │   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI
 │   │   └── server/              # binary: config, composition root, startup jobs
-│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below; check-ownership.mjs: enforces ADR-0008
+│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008
 │   └── migrations/              # SQLx migrations (from Phase 3)
 ├── mobile/                      # Expo app, an npm workspace (app/ routes; src/ features, api client, ui)
 ├── contracts/                   # npm workspace: openapi.json and its TypeScript types (Phase 2), WS message schema and shared WS test messages (Phase 6)
@@ -765,8 +765,9 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 |---|---|---|
 | Domain unit | Money arithmetic, WAC, gross/net/day P&L (including the worked example in API_SPECIFICATION §5.8), charges, state machine | `cargo test`; property-based tests (`proptest` candidate) for ledger and WAC invariants |
 | Application | Services with in-memory fake adapters, fixed `Clock`, seeded IDs | `cargo test` |
-| **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | Shared test modules, invoked per adapter |
+| **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | `application::test_support::contracts`, compiled only with the feature `test-support`. One macro per suite makes a test of every case, which fails if it does not finish in time. The in-memory fakes pass them; each real adapter must too. |
 | Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
+| **Persistence contract tests** | Transactions, the account lock, idempotency and the refusals of the repositories. The account part and the trading part are separate suites, for Phases 3 and 7. The fakes prove nothing about PostgreSQL ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). | The same module, run against the fakes now and against real Postgres later |
 | Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test` with ephemeral databases |
 | Concurrency | N parallel buys on one account never overdraw; N parallel requests with one key yield one order and N identical responses; rollback of the first attempt lets the duplicate proceed | Integration tests with real Postgres |
 | Simulator | Determinism (same seed → identical output, golden files), continuity at the history/live boundary, tick-size and band constraints | `cargo test` |

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24. Phase 2 in progress. |
-| **Last updated** | 2026-12-24 |
+| **Last updated** | 2026-12-25 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -67,7 +67,7 @@ flowchart LR
 - Domain value objects: `Money` and `Price` in whole paise with checked arithmetic and explicit rounding, `Quantity`, IDs; the order state machine.
 - Axum server: routing, request IDs, structured logging/tracing, problem-details error mapping, `/health`, `/ready`.
 - OpenAPI generation (utoipa) → `contracts/openapi.json`, with a CI drift check; TS type generation pipeline.
-- In-memory fake adapters for tests; a skeleton for adapter contract tests.
+- In-memory fake adapters for tests, and complete contract-test suites for the ports as they are now. Later adapters run the same suites; suites grow with their ports.
 
 **Milestones.** One at a time; each is tested and reviewed by the owner before the next starts.
 
@@ -76,7 +76,7 @@ flowchart LR
 | M1 | Domain values: `Money`, `Price`, `Quantity`, typed IDs, rounding |
 | M2 | Order state machine |
 | M3 | Ports and the domain types they need. The ownership design is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) (OQ-095). |
-| M4 | In-memory fakes and contract-test suites |
+| M4 | In-memory fakes and contract-test suites. What they prove, and what still needs PostgreSQL, is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove). |
 | M5 | Configuration, data-mode policy, stub adapters, composition root |
 | M6 | HTTP server |
 | M7 | Contract generation and CI drift check |

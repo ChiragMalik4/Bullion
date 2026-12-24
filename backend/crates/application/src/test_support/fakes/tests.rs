@@ -4,18 +4,23 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Freshness, InstrumentId};
+use domain::{Freshness, InstrumentId, RejectionCode, SecurityId, Side};
 
 use super::*;
 use crate::ports::{
-    AccountError, AccountPersistence as _, CommitError, IdGenerator as _, QuoteSource as _,
-    RepositoryError, UnitOfWorkError,
+    AccountError, AccountPersistence as _, CommitError, ExecutionContext, ExecutionError,
+    ExecutionOutcome, ExecutionProvider as _, HistoricalDataProvider as _, IdGenerator as _,
+    InstrumentProvider as _, MarketEvent, MarketSnapshot, OrderIntent, ProviderErrorKind,
+    QuoteSource as _, RepositoryError, UnitOfWorkError,
 };
 use crate::test_support::contracts::persistence::{
     PURCHASE_STEPS, assert_stored, begin_order, purchase_step, register, trader, write_purchase,
 };
-use crate::test_support::contracts::{self, PersistenceHarness as _};
-use crate::test_support::samples::{Samples, at, quote, quote_update, spend};
+use crate::test_support::contracts::{self, HistoricalHarness as _, PersistenceHarness as _};
+use crate::test_support::samples::{
+    ASK, BID, Samples, at, catalogue, minute_candles, price, quote, quote_update, quote_with, spend,
+};
+use crate::{Capability, UnavailableReason};
 
 const LOCK_LIMIT: Duration = Duration::from_secs(2);
 const CAPITAL: i64 = 1_000_000;
@@ -34,6 +39,56 @@ mod persistence_contract {
     use super::*;
     crate::account_persistence_contract!(run);
     crate::trading_persistence_contract!(run);
+}
+
+mod account_contract {
+    use super::*;
+    crate::account_provider_contract!(run);
+    crate::account_holdings_contract!(run);
+}
+
+mod instrument_contract {
+    use super::*;
+    crate::instrument_contract!(run);
+}
+
+mod historical_contract {
+    use super::*;
+    crate::historical_contract!(run);
+}
+
+mod live_contract {
+    use super::*;
+    crate::live_contract!(run);
+}
+
+mod execution_contract {
+    use super::*;
+    crate::execution_contract!(run);
+    crate::execution_failure_contract!(run);
+}
+
+mod unavailable_contract {
+    use super::*;
+
+    macro_rules! run_each {
+        ($suite:ident :: $case:ident) => {
+            #[tokio::test]
+            async fn $case() {
+                for reason in [
+                    UnavailableReason::NotImplemented,
+                    UnavailableReason::Disabled,
+                    UnavailableReason::NotSupported,
+                    UnavailableReason::Starting,
+                    UnavailableReason::DependencyUnavailable,
+                ] {
+                    let harness = UnavailableFakes::new(reason);
+                    contracts::in_time(contracts::$suite::$case(&harness)).await;
+                }
+            }
+        };
+    }
+    crate::unavailable_contract!(run_each);
 }
 
 /// A harness whose store the test can break.
@@ -165,6 +220,120 @@ async fn separate_stores_share_nothing_and_clones_share_everything() {
     let other = InMemoryStore::new(LOCK_LIMIT);
     let begun = other.begin_for_order(account.id).await;
     assert_eq!(begun.err(), Some(AccountError::NotFound));
+}
+
+/// What `OrderService` must do later: roll back and store nothing, above all no
+/// rejection, because the order may have been executed.
+#[tokio::test(start_paused = true)]
+async fn an_order_with_an_unknown_execution_is_rolled_back() {
+    for executed in [true, false] {
+        let (h, store) = breakable();
+        let samples = Samples::default();
+        let trader = trader(&h, &samples, CAPITAL).await;
+        let purchase = samples.purchase(&trader, &trader.portfolio, None, 3);
+        let execution = FakeExecutionProvider::default();
+        execution.plan(PlannedExecution::AnswerLost { executed });
+
+        let mut tx = begin_order(&store, trader.account.id).await;
+        purchase_step(&mut *tx, &purchase, 0).await.unwrap();
+        let context = ExecutionContext {
+            quote: quote(trader.instrument_id),
+            at: at(2),
+        };
+        let intent = OrderIntent::from(&purchase.received);
+        let result = execution.execute(intent, context).await;
+        let Err(ExecutionError::OutcomeUnknown(error)) = result else {
+            panic!("reported as known: {result:?}");
+        };
+        assert_eq!(error.kind, ProviderErrorKind::Timeout);
+        tx.rollback().await.unwrap();
+        assert_stored(&h, &purchase, false).await;
+        assert_eq!(execution.executions().len(), usize::from(executed));
+    }
+}
+
+#[tokio::test]
+async fn execution_fills_at_the_opposite_side_of_the_quote_or_as_planned() {
+    let samples = Samples::default();
+    let account = samples.account();
+    let trader = crate::test_support::samples::Trader {
+        account,
+        portfolio: samples.portfolio(account.id, CAPITAL),
+        instrument_id: samples.id(InstrumentId::from_uuid),
+        security_id: samples.id(SecurityId::from_uuid),
+    };
+    let id = trader.instrument_id;
+    let execution = FakeExecutionProvider::default();
+    let execute = |side, quote| {
+        let intent = OrderIntent::from(&samples.order(&trader, side, 2).0);
+        execution.execute(intent, ExecutionContext { quote, at: at(5) })
+    };
+    for (side, expected) in [(Side::Buy, ASK), (Side::Sell, BID)] {
+        let Ok(ExecutionOutcome::Filled(fill)) = execute(side, quote(id)).await else {
+            panic!("not filled");
+        };
+        assert_eq!(fill.price(), price(expected));
+    }
+    let unavailable = ExecutionOutcome::Rejected(RejectionCode::QuoteUnavailable);
+    let without_ask = quote_with(id, 0, true, false);
+    assert_eq!(execute(Side::Buy, without_ask).await, Ok(unavailable));
+    let without_bid = quote_with(id, 0, false, true);
+    assert_eq!(execute(Side::Sell, without_bid).await, Ok(unavailable));
+
+    let code = RejectionCode::InsufficientFunds;
+    execution.plan(PlannedExecution::Reject(code));
+    let rejected = execute(Side::Buy, quote(id)).await;
+    assert_eq!(rejected, Ok(ExecutionOutcome::Rejected(code)));
+    execution.set_mode(Mode::Failing(ProviderErrorKind::Timeout));
+    let failed = execute(Side::Buy, quote(id)).await;
+    assert!(matches!(failed, Err(ExecutionError::NotExecuted(_))));
+    assert_eq!(execution.executions().len(), 2);
+}
+
+#[tokio::test]
+async fn the_mode_changes_while_running() {
+    let provider = FakeInstrumentProvider::new(catalogue());
+    let is_available =
+        |p: &FakeInstrumentProvider| matches!(p.capabilities().features, Capability::Available(_));
+    provider.set_mode(Mode::Unavailable(UnavailableReason::Starting));
+    assert!(!is_available(&provider));
+    provider.set_mode(Mode::Failing(ProviderErrorKind::RateLimited));
+    assert!(is_available(&provider));
+    let error = provider.fetch_catalogue().await.unwrap_err();
+    assert_eq!(error.kind, ProviderErrorKind::RateLimited);
+    assert!(error.retryable);
+    provider.set_mode(Mode::Working);
+    assert!(provider.fetch_catalogue().await.is_ok());
+}
+
+/// The same provider serves several instruments without mixing them up.
+#[tokio::test]
+async fn history_belongs_to_its_instrument() {
+    let samples = Samples::default();
+    let [first, second] = [(); 2].map(|()| samples.id(InstrumentId::from_uuid));
+    let series = vec![minute_candles(first, 3), minute_candles(second, 5)];
+    let provider = FakeHistoricalProvider::new(series.clone());
+    for series in series {
+        let mut request = FakeHarness::new(LOCK_LIMIT).request();
+        request.instrument_id = series.instrument_id();
+        assert_eq!(provider.get_candles(request).await, Ok(series));
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_is_empty_until_something_is_published() {
+    use crate::ports::LiveMarketDataProvider as _;
+
+    let id = Samples::default().id(InstrumentId::from_uuid);
+    let provider = FakeLiveProvider::new([id]);
+    let empty = MarketSnapshot {
+        quote: None,
+        depth: None,
+    };
+    assert_eq!(provider.snapshot(id).await, Ok(empty));
+    let update = quote_update(id, at(3));
+    provider.publish(MarketEvent::Quote(update.clone()));
+    assert_eq!(provider.snapshot(id).await.unwrap().quote, Some(update));
 }
 
 #[test]

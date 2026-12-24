@@ -4,7 +4,7 @@
 
 **Phase 2 — backend foundations. In progress.** The project owner approved Phase 0 on 2026-12-23 and Phase 1 on 2026-12-24.
 
-- **Only Phase 2 work is authorised**, as defined in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md): configuration and the composition root, the data-mode policy, port traits, domain value objects and the order state machine, the Axum server with `/health` and `/ready`, contract generation, and in-memory fakes with the contract-test skeleton.
+- **Only Phase 2 work is authorised**, as defined in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md): configuration and the composition root, the data-mode policy, port traits, domain value objects and the order state machine, the Axum server with `/health` and `/ready`, contract generation, and in-memory fakes with the contract-test suites.
 - **Milestones M1 to M8 run one at a time.** Do not start the next one until the owner has reviewed the last. The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
 - Do **not** start Phase 3 or later. In particular: no authentication, no database connection, schema or migrations, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
@@ -68,7 +68,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 ## Testing expectations
 
 - Domain logic: unit tests and property tests for money, WAC, P&L and ledger invariants.
-- Every provider adapter must pass its port's shared contract-test suite.
+- Every provider and persistence adapter must pass the shared contract suites in `application::test_support::contracts`. Passing them with the in-memory fakes proves nothing about PostgreSQL. Only dev-dependencies may enable the `test-support` feature.
 - Repositories and constraints: integration tests against real Postgres (`sqlx::test`).
 - Concurrency (no overdraw) and idempotency tests are mandatory for trading changes.
 - Authentication: rotation, reuse detection and revocation follow [ADR-0006](docs/adr/0006-authentication-and-sessions.md) and are tested.
@@ -94,7 +94,7 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Start / stop local PostgreSQL | `npm run db:up` / `npm run db:down` |
 | Run the mobile app | `npm run mobile` |
 | Run the backend | `cargo run -p server` (in `backend/`) |
-| Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `cargo build --workspace --locked` |
+| Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo clippy --workspace --locked -- -D warnings` (normal build, without `test-support`), `cargo test --workspace --locked`, `cargo build --workspace --locked` |
 | Crate dependency rules | `npm run check:crates` |
 | Transaction and repository ownership rules | `npm run check:ownership` |
 | JavaScript checks | `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test` |

@@ -13,12 +13,13 @@ workspace = true
 [features]
 # In-memory fakes and the contract tests for adapters. Only dev-dependencies may enable
 # it, so that no fake can reach a release build (checked by check-crate-deps.mjs).
-test-support = ["dep:rust_decimal", "dep:tokio"]
+test-support = ["dep:futures-util", "dep:rust_decimal", "dep:tokio"]
 
 [dependencies]
 async-trait.workspace = true
 domain.workspace = true
 futures-core.workspace = true
+futures-util = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }
 thiserror.workspace = true
 time.workspace = true
@@ -26,5 +27,6 @@ tokio = { workspace = true, optional = true, features = ["rt", "sync", "time"] }
 uuid.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 rust_decimal.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }

@@ -2,24 +2,63 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::{InstrumentId, OrderId, OrderStatus, SecurityId, UserId};
+use domain::{InstrumentId, Interval, OrderId, OrderStatus, SecurityId, TimeRange, UserId};
 
-use super::InMemoryStore;
-use crate::ports::{AccountPersistence, RegistrationUnitOfWorkFactory};
-use crate::test_support::contracts::{PersistenceHarness, TradingHarness};
+use super::{
+    FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider,
+    FakeLiveProvider, FixedClock, InMemoryStore, Mode, PlannedExecution, SequentialIds,
+};
+use crate::UnavailableReason;
+use crate::ports::{
+    AccountPersistence, AccountProvider, CandleRequest, ExecutionProvider, HistoricalDataProvider,
+    IdGenerator as _, InstrumentProvider, LiveMarketDataProvider, MarketEvent, ProviderErrorKind,
+    RegistrationUnitOfWorkFactory,
+};
+use crate::test_support::contracts::{
+    AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
+    InstrumentHarness, LiveHarness, PersistenceHarness, TradingHarness, UnavailableHarness,
+};
+use crate::test_support::samples::{at, catalogue, depth_update, minute_candles, quote_update};
 
 /// Runs every contract suite against the fakes.
 pub struct FakeHarness {
     store: InMemoryStore,
+    accounts: Arc<FakeAccountProvider>,
+    instruments: Arc<FakeInstrumentProvider>,
+    history: Arc<FakeHistoricalProvider>,
+    live: Arc<FakeLiveProvider>,
+    execution: Arc<FakeExecutionProvider>,
+    known: [InstrumentId; 2],
+    unknown: InstrumentId,
 }
 
 impl FakeHarness {
     pub fn new(lock_limit: Duration) -> Self {
+        let ids = SequentialIds::new(u16::MAX);
+        let id = || InstrumentId::from_uuid(ids.new_id());
+        let known = [id(), id()];
+        let unknown = id();
         let store = InMemoryStore::new(lock_limit);
-        Self { store }
+        let accounts = FakeAccountProvider::new(
+            Arc::new(store.clone()),
+            Arc::new(ids),
+            Arc::new(FixedClock::new(at(0))),
+        );
+        Self {
+            store,
+            accounts: Arc::new(accounts),
+            instruments: Arc::new(FakeInstrumentProvider::new(catalogue())),
+            history: Arc::new(FakeHistoricalProvider::new(vec![minute_candles(
+                known[0], 10,
+            )])),
+            live: Arc::new(FakeLiveProvider::new(known)),
+            execution: Arc::default(),
+            known,
+            unknown,
+        }
     }
 
-    /// The store, to plan failures.
+    /// The store that the account provider uses, to plan failures.
     pub fn store(&self) -> &InMemoryStore {
         &self.store
     }
@@ -52,5 +91,131 @@ impl TradingHarness for FakeHarness {
 
     async fn order_history(&self, id: OrderId) -> Vec<(Option<OrderStatus>, OrderStatus)> {
         self.store.order_history(id)
+    }
+}
+
+impl AccountProviderHarness for FakeHarness {
+    fn provider(&self) -> Arc<dyn AccountProvider> {
+        self.accounts.clone()
+    }
+}
+
+impl InstrumentHarness for FakeHarness {
+    fn provider(&self) -> Arc<dyn InstrumentProvider> {
+        self.instruments.clone()
+    }
+}
+
+impl HistoricalHarness for FakeHarness {
+    fn provider(&self) -> Arc<dyn HistoricalDataProvider> {
+        self.history.clone()
+    }
+
+    fn request(&self) -> CandleRequest {
+        CandleRequest {
+            instrument_id: self.known[0],
+            interval: Interval::OneMinute,
+            range: TimeRange::new(at(0), at(300)).unwrap(),
+        }
+    }
+
+    fn empty_range(&self) -> TimeRange {
+        TimeRange::new(at(-300), at(0)).unwrap()
+    }
+
+    fn unknown_instrument(&self) -> InstrumentId {
+        self.unknown
+    }
+}
+
+#[async_trait]
+impl LiveHarness for FakeHarness {
+    fn provider(&self) -> Arc<dyn LiveMarketDataProvider> {
+        self.live.clone()
+    }
+
+    fn instruments(&self) -> [InstrumentId; 2] {
+        self.known
+    }
+
+    fn unknown_instrument(&self) -> InstrumentId {
+        self.unknown
+    }
+
+    async fn move_market(&self, id: InstrumentId) {
+        let quote = MarketEvent::Quote(quote_update(id, at(1)));
+        self.live.publish(quote);
+        let depth = MarketEvent::Depth(depth_update(id, at(1)));
+        self.live.publish(depth);
+    }
+
+    async fn lose_feed(&self) {
+        self.live.lose_feed();
+    }
+
+    async fn active_subscriptions(&self) -> usize {
+        self.live.active_subscriptions()
+    }
+}
+
+impl ExecutionHarness for FakeHarness {
+    fn provider(&self) -> Arc<dyn ExecutionProvider> {
+        self.execution.clone()
+    }
+}
+
+#[async_trait]
+impl FailingExecutionHarness for FakeHarness {
+    async fn lose_next_answer(&self, executed: bool) {
+        self.execution
+            .plan(PlannedExecution::AnswerLost { executed });
+    }
+
+    async fn refuse_next_order(&self) {
+        self.execution.plan(PlannedExecution::NotExecuted(
+            ProviderErrorKind::Unavailable,
+        ));
+    }
+
+    async fn executed_orders(&self) -> usize {
+        self.execution.executions().len()
+    }
+}
+
+/// The same fakes, all unavailable for one reason.
+pub struct UnavailableFakes(FakeHarness);
+
+impl UnavailableFakes {
+    pub fn new(reason: UnavailableReason) -> Self {
+        let fakes = FakeHarness::new(Duration::from_secs(1));
+        let mode = Mode::Unavailable(reason);
+        fakes.accounts.set_mode(mode);
+        fakes.instruments.set_mode(mode);
+        fakes.history.set_mode(mode);
+        fakes.live.set_mode(mode);
+        fakes.execution.set_mode(mode);
+        Self(fakes)
+    }
+}
+
+impl UnavailableHarness for UnavailableFakes {
+    fn instruments(&self) -> Arc<dyn InstrumentProvider> {
+        self.0.instruments.clone()
+    }
+
+    fn history(&self) -> Arc<dyn HistoricalDataProvider> {
+        self.0.history.clone()
+    }
+
+    fn live(&self) -> Arc<dyn LiveMarketDataProvider> {
+        self.0.live.clone()
+    }
+
+    fn execution(&self) -> Arc<dyn ExecutionProvider> {
+        self.0.execution.clone()
+    }
+
+    fn accounts(&self) -> Arc<dyn AccountProvider> {
+        self.0.accounts.clone()
     }
 }

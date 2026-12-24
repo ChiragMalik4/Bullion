@@ -35,6 +35,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Without the test-support feature, which --all-targets enables.
+      - name: Clippy for the normal build
+        run: cargo clippy --workspace --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
       - name: Build

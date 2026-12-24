@@ -30,6 +30,7 @@ api = { path = "crates/api" }
 async-trait = "0.1"
 # "alloc" provides BoxStream.
 futures-core = { version = "0.3", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1.12"
 rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
 thiserror = "2.0"

@@ -6,8 +6,9 @@
 
 use std::time::Duration;
 
+use application::UnavailableReason;
 use application::test_support::contracts;
-use application::test_support::fakes::FakeHarness;
+use application::test_support::fakes::{FakeHarness, UnavailableFakes};
 
 macro_rules! run {
     ($suite:ident :: $case:ident) => {
@@ -27,4 +28,46 @@ mod account_persistence {
 mod trading_persistence {
     use super::*;
     application::trading_persistence_contract!(run);
+}
+
+mod account_provider {
+    use super::*;
+    application::account_provider_contract!(run);
+    application::account_holdings_contract!(run);
+}
+
+mod instrument_provider {
+    use super::*;
+    application::instrument_contract!(run);
+}
+
+mod historical_provider {
+    use super::*;
+    application::historical_contract!(run);
+}
+
+mod live_provider {
+    use super::*;
+    application::live_contract!(run);
+}
+
+mod execution_provider {
+    use super::*;
+    application::execution_contract!(run);
+    application::execution_failure_contract!(run);
+}
+
+mod stub_providers {
+    use super::*;
+
+    macro_rules! run_stub {
+        ($suite:ident :: $case:ident) => {
+            #[tokio::test]
+            async fn $case() {
+                let harness = UnavailableFakes::new(UnavailableReason::NotImplemented);
+                contracts::in_time(contracts::$suite::$case(&harness)).await;
+            }
+        };
+    }
+    application::unavailable_contract!(run_stub);
 }

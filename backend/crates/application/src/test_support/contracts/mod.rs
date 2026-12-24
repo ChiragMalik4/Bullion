@@ -22,6 +22,14 @@
 //! |---|---|---|
 //! | `account_persistence_contract` | [`PersistenceHarness`] | Accounts, portfolios, ledger |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
+//! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
+//! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
+//! | `instrument_contract` | [`InstrumentHarness`] | |
+//! | `historical_contract` | [`HistoricalHarness`] | |
+//! | `live_contract` | [`LiveHarness`] | |
+//! | `execution_contract` | [`ExecutionHarness`] | |
+//! | `execution_failure_contract` | [`FailingExecutionHarness`] | A provider that can lose an answer |
+//! | `unavailable_contract` | [`UnavailableHarness`] | Providers that do not work, such as stubs |
 //!
 //! [`in_time`] makes a case fail that would otherwise wait forever for a broken adapter.
 //!
@@ -31,9 +39,15 @@
 use std::time::Duration;
 
 pub(crate) mod persistence;
+mod providers;
 
 pub use persistence::{
     PersistenceHarness, TradingHarness, accounts, idempotency, locking, trading,
+};
+pub use providers::{
+    AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
+    InstrumentHarness, LiveHarness, UnavailableHarness, account, execution, historical, holdings,
+    instrument, live, unavailable,
 };
 
 /// How long one case may take. A case needs far less, also with a real database.
@@ -101,6 +115,91 @@ macro_rules! trading_persistence_contract {
     };
 }
 
+#[macro_export]
+macro_rules! account_provider_contract {
+    ($run:ident) => {
+        $run!(account::capabilities_describe_a_paper_account);
+        $run!(account::opening_stores_a_funded_portfolio_once_committed);
+        $run!(account::a_failed_opening_leaves_nothing);
+        $run!(account::a_reset_archives_the_portfolio_and_opens_another);
+        $run!(account::a_repeated_reset_changes_nothing);
+        $run!(account::a_reset_is_not_committed_by_the_provider);
+        $run!(account::locks_are_exclusive_and_owned_by_the_caller);
+        $run!(account::a_check_compares_the_locked_cash);
+        $run!(account::a_check_reserves_nothing);
+        $run!(account::a_check_needs_the_active_portfolio_of_the_account);
+        $run!(account::queries_need_a_portfolio_of_the_account);
+    };
+}
+
+#[macro_export]
+macro_rules! account_holdings_contract {
+    ($run:ident) => {
+        $run!(holdings::a_sale_needs_enough_shares);
+        $run!(holdings::a_sale_may_not_leave_negative_cash);
+        $run!(holdings::a_reset_values_every_open_holding);
+        $run!(holdings::a_reset_without_every_price_is_refused);
+    };
+}
+
+#[macro_export]
+macro_rules! instrument_contract {
+    ($run:ident) => {
+        $run!(instrument::the_catalogue_matches_the_capabilities);
+        $run!(instrument::fetching_again_gives_the_same_records);
+    };
+}
+
+#[macro_export]
+macro_rules! historical_contract {
+    ($run:ident) => {
+        $run!(historical::candles_match_the_request_and_the_data_kind);
+        $run!(historical::the_range_excludes_its_end);
+        $run!(historical::a_range_without_candles_is_empty);
+        $run!(historical::unsupported_intervals_are_refused);
+        $run!(historical::an_unknown_instrument_is_not_found);
+    };
+}
+
+#[macro_export]
+macro_rules! live_contract {
+    ($run:ident) => {
+        $run!(live::a_stream_carries_only_what_was_requested);
+        $run!(live::events_match_the_declared_data_kind);
+        $run!(live::dropping_a_stream_ends_its_subscription_only);
+        $run!(live::a_lost_feed_ends_the_stream);
+        $run!(live::snapshots_match_the_capabilities);
+        $run!(live::an_unknown_instrument_is_not_found);
+    };
+}
+
+#[macro_export]
+macro_rules! execution_contract {
+    ($run:ident) => {
+        $run!(execution::a_fill_covers_the_order_at_the_supplied_quote_and_time);
+        $run!(execution::a_quote_without_bid_and_ask_is_a_rejection);
+    };
+}
+
+#[macro_export]
+macro_rules! execution_failure_contract {
+    ($run:ident) => {
+        $run!(execution::a_lost_answer_is_never_reported_as_a_result);
+        $run!(execution::a_definite_failure_is_reported_as_not_executed);
+    };
+}
+
+#[macro_export]
+macro_rules! unavailable_contract {
+    ($run:ident) => {
+        $run!(unavailable::the_instrument_provider_refuses);
+        $run!(unavailable::the_historical_provider_refuses);
+        $run!(unavailable::the_live_provider_refuses);
+        $run!(unavailable::the_execution_provider_refuses);
+        $run!(unavailable::the_account_provider_refuses);
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -122,12 +221,27 @@ mod tests {
         }
         crate::account_persistence_contract!(list);
         crate::trading_persistence_contract!(list);
+        crate::account_provider_contract!(list);
+        crate::account_holdings_contract!(list);
+        crate::instrument_contract!(list);
+        crate::historical_contract!(list);
+        crate::live_contract!(list);
+        crate::execution_contract!(list);
+        crate::execution_failure_contract!(list);
+        crate::unavailable_contract!(list);
 
         let sources = [
             ("accounts", include_str!("persistence/accounts.rs")),
             ("locking", include_str!("persistence/locking.rs")),
             ("trading", include_str!("persistence/trading.rs")),
             ("idempotency", include_str!("persistence/idempotency.rs")),
+            ("account", include_str!("providers/account.rs")),
+            ("holdings", include_str!("providers/holdings.rs")),
+            ("instrument", include_str!("providers/instrument.rs")),
+            ("historical", include_str!("providers/historical.rs")),
+            ("live", include_str!("providers/live.rs")),
+            ("execution", include_str!("providers/execution.rs")),
+            ("unavailable", include_str!("providers/unavailable.rs")),
         ];
         let written: BTreeSet<_> = sources
             .into_iter()
