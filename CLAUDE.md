@@ -31,7 +31,7 @@ Redis and TimescaleDB are optional and only allowed when justified by an ADR. Do
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 
 1. **Hexagonal layers:** domain (pure) ← application (services + port traits) ← infrastructure (adapters) / interface (Axum, WebSocket). Dependencies point inward. The domain never imports Tokio, Axum, SQLx or adapters, and never reads the wall clock or randomness directly. The backend has exactly six crates: `domain`, `application`, `simulator`, `infrastructure`, `api`, `server`, with the dependencies listed in [ARCHITECTURE §16](docs/ARCHITECTURE.md#16-repository-layout-confirmed-oq-060). Do not add a crate without approval.
-2. **Mandatory provider abstraction:** all market data and execution go through the five ports: `InstrumentProvider`, `HistoricalDataProvider`, `LiveMarketDataProvider`, `ExecutionProvider`, `AccountProvider`. Services depend on traits (`Arc<dyn Port>`); only the composition root names concrete adapters. Adapters are selected by the `*_PROVIDER` environment variables.
+2. **Mandatory provider abstraction:** all market data and execution go through the five ports: `InstrumentProvider`, `HistoricalDataProvider`, `LiveMarketDataProvider`, `ExecutionProvider`, `AccountProvider`. Services depend on traits (`Arc<dyn Port>`); only the composition root names concrete adapters. Adapters are selected by the `*_PROVIDER` environment variables, and only `backend/crates/server/src/composition.rs` constructs them. Never add another way to make `ApprovedProviders`, never make a fake selectable, and give the `api` crate services, never ports.
 3. **Canonical models only** above the adapter layer. Normalise vendor symbols, IDs, timestamps, errors and payloads inside adapters. Vendor identifiers live only in `provider_instrument_mappings`.
 4. **Internal UUIDs** for every company, security and instrument. A **company** (business) has **securities** (share classes, by ISIN), which have **listings** (each one instrument). Users trade instruments and hold securities: holdings use `security_id`, while orders and trades keep `instrument_id`.
 5. **Provenance** (`source_type`, `is_simulated`, `provider`, `as_of`, `freshness`) on every market-data and execution payload. Never present simulated data as real. Never combine real and simulated market data. The central data-mode policy decides which provider combinations may run ([ARCHITECTURE §7.5](docs/ARCHITECTURE.md#75-data-mode-policy)); do not scatter such checks through adapters, and add no override (OQ-075).
@@ -58,6 +58,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 
 ## Coding conventions
 
+- Only the `Clock` and `IdGenerator` adapters may read the clock or make IDs; `backend/clippy.toml` refuses it elsewhere.
 - Rust: `rustfmt`; `clippy` with warnings denied; `thiserror` for typed errors in the libraries; no `unwrap()`/`expect()` outside tests and startup; no `unsafe`.
 - TypeScript: `strict`; no `any` without justification; ESLint + Prettier; API types come from generated contracts, not hand-written duplicates.
 - Naming: the glossary in ARCHITECTURE §2 (company, security, listing, instrument, trade vs tick, virtual account vs user).

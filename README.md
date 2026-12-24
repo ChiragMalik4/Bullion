@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend starts and exits. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend checks its settings, reports that no provider works yet, and exits. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -106,7 +106,7 @@ Change the password in `.env` before starting the database for the first time. `
 npm run db:up
 npm run db:down           # stops it and keeps the data
 
-# Backend: for now it prints one line and exits
+# Backend: for now it checks its settings, prints a summary and exits
 cd backend
 cargo run -p server
 
@@ -115,6 +115,24 @@ npm run mobile
 ```
 
 Nothing connects to the database yet; that starts in Phase 3.
+
+### Backend settings
+
+The server reads environment variables only; `.env` is for Docker Compose. None is needed for local development.
+
+| Variable | Accepted | Default |
+|---|---|---|
+| `MARKET_DATA_MODE` | `simulated`; `real` is refused, because no real provider exists | `simulated` |
+| `INSTRUMENT_PROVIDER` | `local` | `local` |
+| `HISTORICAL_DATA_PROVIDER` | `synthetic`; `none` only in real mode | `synthetic` |
+| `LIVE_MARKET_DATA_PROVIDER` | `simulated`; `none` only in real mode | `simulated` |
+| `EXECUTION_PROVIDER` | `paper` | `paper` |
+| `ACCOUNT_PROVIDER` | `virtual` | `virtual` |
+| `HTTP_BIND_ADDR` | IP address and port; no effect yet | `127.0.0.1:8080` |
+| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace`; no effect yet | `info` |
+| `LOG_FORMAT` | `text`, `json`; no effect yet | `text` |
+
+An empty or unknown value stops the start with exit code 1. Details are in [Architecture §7](docs/ARCHITECTURE.md#7-provider-selection-and-dependency-injection).
 
 ### Checks
 

@@ -42,6 +42,15 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --workspace --release --locked
+      # Checks the program that would be deployed, which is built without the fakes.
+      - name: The release server refuses a fake provider
+        run: |
+          if output="$(EXECUTION_PROVIDER=fake-execution ./target/release/server 2>&1)"; then
+            echo "The server started with a fake provider."
+            exit 1
+          fi
+          echo "${output}"
+          grep -q 'EXECUTION_PROVIDER: unknown value' <<< "${output}"
 
   architecture:
     name: Architecture rules
