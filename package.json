@@ -18,7 +18,8 @@
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "check:crates": "node --test backend/scripts/check-crate-deps.test.mjs && node backend/scripts/check-crate-deps.mjs"
+    "check:crates": "node --test backend/scripts/check-crate-deps.test.mjs && node backend/scripts/check-crate-deps.mjs",
+    "check:ownership": "node --test backend/scripts/check-ownership.test.mjs && node backend/scripts/check-ownership.mjs"
   },
   "devDependencies": {
     "prettier": "3.10.3"

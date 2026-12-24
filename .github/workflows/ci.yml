@@ -41,7 +41,7 @@ jobs:
         run: cargo build --workspace --release --locked
 
   architecture:
-    name: Crate dependency rules
+    name: Architecture rules
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -57,6 +57,8 @@ jobs:
         run: rustup toolchain install
       - name: Verify the approved edges
         run: npm run check:crates
+      - name: Verify the ownership rules
+        run: npm run check:ownership
 
   mobile:
     name: Mobile

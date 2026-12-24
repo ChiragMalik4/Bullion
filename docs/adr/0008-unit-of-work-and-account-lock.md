@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-24 (OQ-091). The settlement design below follows the owner's correction; its details are presented for review before milestone M3, and nothing is implemented yet. |
-| **Date** | 2026-12-24 |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3; no adapter or service does yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25 |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -11,53 +11,156 @@ Placing an order changes rows owned by several components: the order, its events
 
 ## Decision
 
-### Two states, two types
-Both are port traits in `application`. No SQL type appears in them.
+### Three kinds of transaction
+Each use case gets a transaction type that offers only what it needs. All are port traits in `application`, and no SQL type appears in them.
 
-| Type | Obtained from | Offers |
-|---|---|---|
-| `UnitOfWork` | `UnitOfWorkFactory::begin()` | `lock_account`, `create_account`, `rollback`. **No financial repositories.** |
-| `LockedUnitOfWork` | Only from `lock_account` or `create_account`, which **consume** the `UnitOfWork` | The locked account's ID, the five financial repositories, `commit`, `rollback` |
+| Type | Obtained from | Held by | Offers |
+|---|---|---|---|
+| `OrderUnitOfWork` | `OrderAccountAccess::lock_for_order` | `OrderService` | Order persistence, read-only trades and account data, a sealed settlement handle, `commit`, `rollback` |
+| `AccountUnitOfWork` | `AccountManagement::lock_for_management` | The reset use case | Account data for writing, `commit`, `rollback` |
+| `RegistrationUnitOfWork` | `RegistrationUnitOfWorkFactory::begin` | The registration use case (Phase 3) | Creating a new account, `commit`, `rollback`. User operations are added in Phase 3. |
 
-The locked account is therefore not a separate token that could be kept too long or used with another transaction. It is the transaction itself, in its locked state. Code that has not taken the lock has no repository to write with, so the mistake does not compile.
+The first two exist only with the account already locked, so there is no unlocked state to misuse. The third has no access to existing accounts.
+
+```rust
+trait OrderUnitOfWork: Send {
+    fn account_id(&self) -> AccountId;
+    fn orders(&mut self) -> &mut dyn OrderRepository;
+    fn trade_history(&mut self) -> &mut dyn TradeReader;
+    fn account(&mut self) -> &mut dyn AccountReader;
+    fn settlement(&mut self) -> SettlementAccess<'_>;
+    async fn commit(self: Box<Self>) -> Result<(), CommitError>;
+    async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
+}
+trait AccountUnitOfWork: Send {
+    fn account_id(&self) -> AccountId;
+    fn store(&mut self) -> &mut dyn AccountStore;
+    async fn commit(self: Box<Self>) -> Result<(), CommitError>;
+    async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
+}
+trait RegistrationUnitOfWork: Send {
+    fn new_account(&mut self) -> &mut dyn NewAccountStore;
+    async fn commit(self: Box<Self>) -> Result<(), CommitError>;
+    async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
+}
+
+trait AccountReader: Send { /* find portfolio, active portfolio, find holding, open holdings */ }
+trait AccountStore: AccountReader {
+    fn portfolios(&mut self) -> &mut dyn PortfolioRepository;
+    fn ledger(&mut self) -> &mut dyn LedgerRepository;
+    fn holdings(&mut self) -> &mut dyn HoldingRepository;
+}
+trait SettlementStore: AccountStore {             // reachable only by SettlementService
+    fn trades(&mut self) -> &mut dyn TradeRepository;
+}
+trait NewAccountStore: Send {                     // the account data exists only after its row does
+    async fn insert_account(&mut self, account: NewAccount)
+        -> Result<&mut dyn AccountStore, RepositoryError>;
+}
+```
+
+`OrderUnitOfWork` deliberately does **not** extend `SettlementStore` or `AccountStore`, so it cannot be converted into either.
+
+**The sealed settlement handle.** `OrderService` must pass settlement access on without being able to use it. `SettlementAccess` is a struct with a private field, defined in the `settlement` module of `application`. The method that opens it is visible only inside that module (`pub(in crate::settlement)`), so `OrderService`, although it is in the same crate, can only hand it over. What `SettlementService` gets out of it has no `commit`, `rollback` or `orders`.
+
+### `AccountProvider` in three parts
+`AccountProvider` stays one of the five provider ports, with one adapter and one setting. Its operations are grouped into three narrower traits, and each service depends only on the part it needs.
+
+```rust
+trait AccountProvider: OrderAccountAccess + AccountManagement + AccountQueries {
+    fn capabilities(&self) -> AccountCapabilities;
+}
+trait OrderAccountAccess: Send + Sync {           // OrderService
+    async fn lock_for_order(&self, id: AccountId)
+        -> Result<Box<dyn OrderUnitOfWork>, AccountError>;
+    async fn check_order(&self, account: &mut dyn AccountReader, check: OrderCheck)
+        -> Result<FundsCheck, AccountError>;
+}
+trait AccountManagement: Send + Sync {            // registration and reset use cases
+    async fn open_account(&self, store: &mut dyn NewAccountStore, account: NewAccount, capital: Money)
+        -> Result<Portfolio, AccountError>;
+    async fn lock_for_management(&self, id: AccountId)
+        -> Result<Box<dyn AccountUnitOfWork>, AccountError>;
+    async fn reset_portfolio(&self, store: &mut dyn AccountStore, request: ResetRequest)
+        -> Result<Portfolio, AccountError>;
+}
+trait AccountQueries: Send + Sync {               // plain reads, no lock
+    async fn get_balances(&self, account: AccountId, portfolio: PortfolioId)
+        -> Result<Balances, AccountError>;
+    async fn get_holdings(&self, account: AccountId, portfolio: PortfolioId)
+        -> Result<Vec<Holding>, AccountError>;
+}
+```
+
+The composition root builds one `Arc<dyn AccountProvider>` and passes each service only its part. A part cannot be converted back into the whole provider or into another part.
 
 ### Acquiring and releasing the lock
+The account adapter gets its transactions from a persistence port that **no service receives**:
+
+```rust
+trait AccountPersistence: Send + Sync {           // given only to the account adapter
+    async fn begin_for_order(&self, id: AccountId)
+        -> Result<Box<dyn OrderUnitOfWork>, AccountError>;
+    async fn begin_for_management(&self, id: AccountId)
+        -> Result<Box<dyn AccountUnitOfWork>, AccountError>;
+    async fn read_balances(&self, account: AccountId, portfolio: PortfolioId)
+        -> Result<Balances, AccountError>;
+    async fn read_holdings(&self, account: AccountId, portfolio: PortfolioId)
+        -> Result<Vec<Holding>, AccountError>;
+}
+```
 
 | Step | Call | What the PostgreSQL adapter will do (Phase 3) |
 |---|---|---|
-| 1 | `begin()` | Take one connection and `BEGIN` at `READ COMMITTED` |
-| 2 | `lock_account(account_id)` | On the **same connection**, in the same transaction: set the lock timeout for this transaction (Proposed 3 s), then `SELECT … FROM accounts WHERE id = $1 FOR UPDATE` |
-| 3 | Repository calls, `SettlementService`, `AccountProvider` operations | Run on that connection only |
-| 4a | `commit()` | `COMMIT`. All changes become visible and the lock is released, together. |
-| 4b | `rollback()` | `ROLLBACK`. Nothing is stored and the lock is released. |
+| 1 | `lock_for_order(account_id)` or `lock_for_management(account_id)`, which call the matching `begin_…` operation | Take one connection, `BEGIN` at `READ COMMITTED`, set the lock timeout for this transaction (Proposed 3 s), then `SELECT … FROM accounts WHERE id = $1 FOR UPDATE` |
+| 2 | Repository calls, `SettlementService` and `AccountProvider` operations | Run on that connection only |
+| 3a | `commit()` | `COMMIT`. All changes become visible and the lock is released, together. |
+| 3b | `rollback()` | `ROLLBACK`. Nothing is stored and the lock is released. |
 
+- **`AccountProvider` is the only way for a service to lock an account.** The persistence port runs the SQL, because a row lock belongs to a database connection, but services never see that port.
+- **The caller owns the transaction it receives.** `AccountProvider` starts it and hands it over; only the caller commits or rolls back.
 - **There is no unlock operation.** PostgreSQL holds the row lock until the transaction ends, so the lock can never be released before the changes are committed.
-- `commit` and `rollback` consume the value, so nothing can be written afterwards.
-- **Every other ending rolls back.** An error, an early return, a panic, a cancelled request or a dropped object must never leave a transaction open or a lock held. Known failure paths call `rollback()` and wait for it. For the rest, the adapter must guarantee that a connection with an unfinished transaction is never reused: it is rolled back first, or closed, which makes PostgreSQL roll back. A database-side limit on idle transactions is the last resort if the process hangs.
-- **Repositories cannot outlive the transaction.** They are borrowed from the `LockedUnitOfWork`, and `commit` and `rollback` consume it. Keeping a repository afterwards does not compile (checked by compile-fail tests in M4).
-- **The wait for the lock is bounded.** When the limit passes, the caller gets the controlled error `AccountBusy`, which the API reports as `503 ACCOUNT_BUSY`.
-- If the lock times out, or the account does not exist, the transaction is rolled back and the caller gets `AccountBusy` or `NotFound`. No locked value is returned.
-- If the connection fails during `COMMIT`, the result is `CommitOutcomeUnknown`. It is never retried automatically; the client retries with the same idempotency key ([ARCHITECTURE §11.4](../ARCHITECTURE.md#114-idempotency-mvp-required)).
+- **The wait for the lock is bounded.** When the limit passes, the caller gets `AccountBusy`, which the API reports as `503 ACCOUNT_BUSY`.
+- If the lock times out, or the account does not exist, the transaction is rolled back and the caller gets `AccountBusy` or `NotFound`. No transaction is returned.
 - One unit of work locks exactly one account. Units of work are not nested, and no network call is made while one is open.
 
-**New accounts.** Registration has no row to lock yet. `create_account` inserts it and returns the locked state. This is safe because the uncommitted row is invisible to every other transaction, and its creator holds it until commit.
+### Creating an account
+A new account has no row to lock, and the user must be stored in the same transaction. The registration use case therefore starts the transaction itself.
+
+1. It calls `RegistrationUnitOfWorkFactory::begin()` and stores the user (operations added in Phase 3).
+2. It calls `AccountManagement::open_account` with the borrowed `NewAccountStore`. This inserts the account row, opens the active portfolio and appends the initial ledger credit. The ledger and portfolio repositories become reachable only after the account row is inserted.
+3. It commits, or rolls back. `AccountProvider` only borrows the store and can do neither.
+
+No lock is needed: the uncommitted row is invisible to every other transaction. If `open_account` fails, the use case must roll back, and the user is undone too.
+
+### Failure rules
+1. **A repository error makes the transaction uncommittable.** After any repository operation fails, `commit` must return `RolledBack` and store nothing, even if the caller ignored the error. This is needed because PostgreSQL answers `COMMIT` on a failed transaction by rolling back without reporting an error.
+2. **Every ending other than a commit rolls back and releases the lock:** an error, an early return, a panic, a cancelled request or a dropped object. Known failure paths call `rollback()` and wait for it. For the rest, the adapter must guarantee that a connection with an unfinished transaction is never reused: it is rolled back first, or closed, which makes PostgreSQL roll back. A database-side limit on idle transactions is the last resort if the process hangs.
+3. **A lock timeout returns `AccountBusy`**, already rolled back.
+4. **`commit` reports two different failures.** `CommitError::RolledBack` means nothing was stored. `CommitError::OutcomeUnknown` means the connection failed during `COMMIT` and the result is not known. The second is never retried automatically; the client retries with the same idempotency key ([ARCHITECTURE §11.4](../ARCHITECTURE.md#114-idempotency-mvp-required)).
+5. **An unknown execution outcome is never turned into a rejected order.** `ExecutionError::OutcomeUnknown` rolls the transaction back, so no order is stored. Only `ExecutionError::NotExecuted` may become a `REJECTED` order.
+6. **All financial changes and the order's transition to `FILLED` commit together** in one `commit` call. If settlement fails, `OrderService` must roll back.
+7. **Nothing survives the transaction.** Repositories and the settlement handle are borrowed from it, and `commit` and `rollback` consume it. Using one afterwards does not compile.
 
 ### Settlement
 An application-level **`SettlementService`** coordinates settlement. `AccountProvider` does not write trades and has no `settle` operation.
 
-Within one locked unit of work it:
-1. works on the account locked through the account-provider and unit-of-work mechanism;
-2. calculates and validates the settlement with pure domain functions, before writing anything;
-3. stores the trade with its seven charges through `TradeRepository`;
-4. stores the matching ledger entries through `LedgerRepository`;
-5. updates the holding and the portfolio through their repositories;
-6. leaves nothing behind on failure: everything commits together or is rolled back together.
+`OrderService` owns the unit of work it received from `lock_for_order` and alone decides how it ends. It passes `SettlementAccess` to `SettlementService`, which:
+1. calculates and validates the settlement with pure domain functions, before writing anything;
+2. stores the trade with its seven charges through `TradeRepository`;
+3. stores the matching ledger entries through `LedgerRepository`, after the trade because they refer to it;
+4. updates the holding and the portfolio through their repositories.
 
-**Order of writes.** The trade comes before the ledger entries, because they refer to it.
+### Who can reach what
 
-**One transaction, one ending (for review before M3).** The order row, its idempotency key and its events must commit with the settlement. `OrderService` therefore opens the unit of work, and `SettlementService` borrows the locked state. If settlement fails, its error reaches `OrderService`, which must roll back; since the borrowed state cannot be committed by `SettlementService`, a half-finished settlement can never be committed by it.
-
-### Who writes what
+| Capability | `OrderService` | `SettlementService` | `AccountProvider` |
+|---|---|---|---|
+| `OrderRepository` | **Read and write** | None | None |
+| `TradeRepository` (write) | None | **Only writer** | None |
+| `TradeReader` | Read | None | None |
+| `AccountReader` | Read | Read | Read |
+| Ledger, holding and portfolio repositories (write) | None in an order transaction | Write, for trades | Write, for opening and reset |
+| Commit | **Yes** | None | None on a borrowed store |
 
 | Repository | Tables (module) | Written by |
 |---|---|---|
@@ -67,40 +170,71 @@ Within one locked unit of work it:
 | `HoldingRepository` | `holdings` (`accounts`) | `SettlementService` for trades; `AccountProvider` for closing quotes at a reset |
 | `PortfolioRepository` | `portfolios` (`accounts`) | `SettlementService` for balances and totals; `AccountProvider` for opening and archiving |
 
-- **`AccountProvider`** is responsible for the account itself: opening it, locking it, resetting its portfolio, checking funds and holdings, and reading balances and holdings. It never touches `TradeRepository` or `OrderRepository`.
+**Enforced by the compiler**
+- `OrderService`, given `OrderAccountAccess`, cannot obtain an `AccountUnitOfWork`, open an account or reset a portfolio.
+- `OrderService` cannot write trades, the ledger, holdings or portfolios through its transaction, and cannot open the settlement handle.
+- `SettlementService` cannot commit, roll back or reach orders through the handle it receives. Nothing outside its module can open that handle, the account adapter included.
+- `AccountProvider` cannot reach orders, trades or `commit` through the `AccountReader`, `AccountStore` or `NewAccountStore` it borrows.
+- No access to an existing account's data for writing without its lock, and none to a new account's data before its row is inserted.
+- No use of a repository, and no second commit, after the transaction has ended.
+
+**Not enforced by the compiler; kept by tests and review**
+- **What each constructor asks for.** `OrderService` must take `OrderAccountAccess`, never `AccountManagement`, `AccountProvider` or `AccountPersistence`. Adding one of those is a visible change to its constructor and to the composition root. From Phase 7 the ownership check also covers the real services.
+- `AccountPersistence` goes only to the account adapter.
+- `into_store` keeps its visibility, and `OrderUnitOfWork` and `OrderAccountAccess` keep extending nothing. The ownership check fails if one of these is widened.
+- `lock_for_order` and `lock_for_management` pass a whole transaction through the account adapter. It must hand it over unused.
+- Persistence adapters roll back on drop and refuse to commit after an error (contract tests).
+- `OrderService` rolls back when settlement fails, and registration when `open_account` fails (service tests).
+- Both `SettlementService` and `AccountProvider` can call every operation of the three account repositories. Which of them uses which operation is a rule.
+
+**Other rules**
 - **Order events have no repository of their own.** `OrderRepository` has no operation that changes a status without also writing the event, so an order cannot change without its audit record.
 - **A trade and its seven charges are one record** and are written by one call.
-- `TradeRepository` and `LedgerRepository` can add and read, but not update or delete.
+- `TradeRepository` and `LedgerRepository` have no update or delete operation.
 - `ExecutionProvider` never receives the unit of work. It prices an order and performs no I/O.
-- `get_balances` and `get_holdings` are plain reads without a lock. They must not be used to decide whether an order may proceed.
+- `get_balances` and `get_holdings` are plain reads without a lock. They must not be used to decide whether an order may proceed; `check_order` does that, using the `AccountReader` of the locked transaction.
+
+**The ownership check.** `npm run check:ownership` copies the `application` crate, adds stand-ins with the dependencies each use case will have, and inserts every forbidden call. Each must be refused with the expected compiler error at its own line, and the unchanged stand-ins must compile. It proves what the interfaces allow, not how adapters behave: rollback, locking and concurrency are proven by the contract tests in M4 and against PostgreSQL in Phase 3.
 
 ### No circular dependencies
 
 ```text
-OrderService ──> SettlementService ──> repositories (from the locked unit of work), domain rules
-     │
-     ├──> AccountProvider ──> repositories (from the locked unit of work)
-     └──> ExecutionProvider, QuoteSource
+OrderService ──> OrderAccountAccess, SettlementService, ExecutionProvider, QuoteSource
+SettlementService ──> SettlementStore (through SettlementAccess), domain rules
+Reset use case ──> AccountManagement, AccountQueries, QuoteSource
+Registration use case ──> RegistrationUnitOfWorkFactory, AccountManagement
+Account adapter (virtual) ──> AccountPersistence
+Persistence adapter (PostgreSQL, or the in-memory fake) ──> implements AccountPersistence,
+                          RegistrationUnitOfWorkFactory, the units of work and the repositories
 ```
+
+Services also receive `Clock` and `IdGenerator` where they need them.
 
 `SettlementService` knows neither `OrderService` nor `ExecutionProvider`. `AccountProvider` knows none of the services. All of this is inside `application`, except the adapters, so no crate dependency changes.
 
 ### Scope by phase
-Phase 2 defines the traits, an in-memory fake with real locking and rollback, and tests. The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades and holdings are implemented in Phase 7.
+Phase 2 defines the traits (M3), then an in-memory fake with real locking and rollback, and its tests (M4). The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades and holdings are implemented in Phase 7.
 
 ## Consequences
 **Positive**
 - Writing financial data without the lock, looking up an idempotency key too early, or using the wrong transaction does not compile.
-- The virtual account adapter needs no SQL for its writes, so it can be tested with the in-memory fake.
+- `OrderService` can start settlement but cannot perform it, and `SettlementService` can perform it but cannot commit it.
+- Portfolio reset and order checks use only repository traits, so the account rules can be tested with the in-memory fake.
+- The virtual account adapter names no persistence type. The same adapter runs on PostgreSQL and on the in-memory fake.
 
 **Negative**
-- All financial writes must pass through one object, which makes the trait fairly wide.
+- More traits than a single wide unit of work: three transaction types, three parts of `AccountProvider` and one persistence port.
+- `lock_for_order` in the virtual adapter does little more than call the persistence port.
 - `SettlementService` writes tables of two modules. It is the only component that may ([ADR-0004](0004-modular-monolith.md)).
 - The trait is designed before its SQLx adapter exists. Phase 3 may show that details need changing; that would amend this ADR.
 
 ## Alternatives considered
+- **One locked unit of work that extends `SettlementStore`:** proposed on 2026-12-24 and rejected by the owner. It gave `OrderService` the trade repository.
+- **`lock_account` and `create_account` on a general `UnitOfWork` as well as on `AccountProvider`:** any service holding a unit of work could then lock or create an account without going through `AccountProvider`. Removed at the owner's request.
+- **A general `UnitOfWork: Any` that the account adapter converts back to its concrete type:** proposed on 2026-12-25 and replaced the same day. A wrong pairing was found only at run time, and the account adapter had to know the persistence type, so the fake would have needed its own copy of the locking code.
+- **Generic parameters or associated types instead of trait objects:** also type-safe, but the type parameter would spread to every service and to the composition root, against the approved `Arc<dyn Port>` rule.
 - **A separate lock token passed beside the transaction:** allows a token from one transaction to be used with another. Rejected.
 - **A closure (`run(|tx| …)`):** guarantees the ending, but is awkward with async trait objects and hides the difference between a business rejection, which commits, and an error, which rolls back. Rejected.
 - **Passing the SQLx transaction itself:** leaks infrastructure into `application`. Rejected.
 - **Letting `AccountProvider.settle` write trades:** proposed first and rejected by the owner. It gave an account component ownership of trading records.
-- **Letting `AccountProvider` open its own transaction:** the order and its settlement could then commit separately. Rejected.
+- **Letting `AccountProvider` open and commit its own transaction:** the order and its settlement could then commit separately. Still rejected. In the current design `AccountProvider` starts the order transaction but hands it to `OrderService`, which alone can end it, so there is still only one.

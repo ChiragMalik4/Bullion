@@ -134,15 +134,15 @@ Arrows show compile-time dependencies. The `server` crate may depend on all the 
 Bullion has two families of driven ports:
 
 1. **Provider ports** (the five mandatory ports, §5): sources of market data and execution that may be replaced by external vendors.
-2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), `UnitOfWork`, `Clock`, `IdGenerator`, `PasswordHasher`, `TokenIssuer`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter shows messages, including codes, to the developer locally and sends nothing. It must be impossible to select in a hosted deployment.
+2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), the units of work and `AccountPersistence` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)), `Clock`, `IdGenerator`, `PasswordHasher`, `TokenIssuer`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter shows messages, including codes, to the developer locally and sends nothing. It must be impossible to select in a hosted deployment.
 
 ## 5. Provider ports
 
-The port contracts below are described in prose and tables. The Rust signatures will be written in Phase 2 and must preserve these semantics. The first three are **market-data ports**, open to external vendors; the last two are implemented by **Bullion-owned components** (§7.4).
+The port contracts below are described in prose and tables. The Rust traits are in `backend/crates/application/src/ports/`. The first three are **market-data ports**, open to external vendors; the last two are implemented by **Bullion-owned components** (§7.4).
 
 ### 5.1 `InstrumentProvider`
 
-**Purpose:** supply reference data — companies, securities, listings, indices, index constituents and the provider's own identifiers for each.
+**Purpose:** supply reference data — companies, securities, listings, indices and the provider's own identifiers for each. Index constituents are added when OQ-090 is settled.
 
 | Operation | Input | Output |
 |---|---|---|
@@ -172,8 +172,7 @@ The port contracts below are described in prose and tables. The Rust signatures 
 
 | Operation | Input | Output |
 |---|---|---|
-| `subscribe` | Set of internal instrument IDs, channels (`quote`, `depth`) | An async stream of canonical `MarketEvent`s (`QuoteUpdate`, `DepthUpdate`, `ProviderStatus`). |
-| `unsubscribe` | Instrument IDs, channels | — |
+| `subscribe` | Set of internal instrument IDs, channels (`quote`, `depth`) | An async stream of canonical `MarketEvent`s (`QuoteUpdate`, `DepthUpdate`, `ProviderStatus`). Dropping the stream ends the subscription; there is no separate `unsubscribe`. |
 | `snapshot` | Instrument ID | Latest `Quote` and `Depth`, if the provider supports snapshots. |
 | `capabilities` | — | Channels supported, depth levels, update model (`TICK` / `SNAPSHOT_INTERVAL`), maximum subscriptions, delay (real-time vs delayed). |
 
@@ -187,7 +186,7 @@ The provider feeds a single in-process **MarketDataHub** (§8). Clients never su
 
 | Operation | Input | Output |
 |---|---|---|
-| `execute` | A validated `OrderIntent` (instrument, side, quantity, order type) and an `ExecutionContext` containing the reference quote. The quote is required. | `ExecutionOutcome`: `Filled { fills: [Fill{price, quantity, executed_at}] }` or `Rejected { reason }`; for asynchronous providers (future), `Pending { provider_order_ref }`. |
+| `execute` | A validated `OrderIntent` (instrument, side, quantity, order type) and an `ExecutionContext` containing the reference quote. The quote is required. | `ExecutionOutcome`: `Filled(Fill{price, quantity, executed_at})`, always one full fill in the MVP, or `Rejected(code)`. A failure is `NotExecuted` or `OutcomeUnknown`; the second never becomes a rejected order (§11.3). Partial fills and asynchronous providers would extend this (future). |
 | `capabilities` | — | Order types, products, partial-fill support, synchronous/asynchronous model. |
 
 **Initial adapter `paper`:**
@@ -199,16 +198,18 @@ The provider feeds a single in-process **MarketDataHub** (§8). Clients never su
 
 **Purpose:** own virtual cash, holdings and account state.
 
+It is one port made of three narrower traits, so that each service receives only the part it needs (Confirmed, OQ-095): `OrderAccountAccess` for `OrderService`, `AccountManagement` for registration and reset, and `AccountQueries` for plain reads.
+
 | Operation | Input | Output |
 |---|---|---|
-| `open_account` | The unit of work of a newly created account, initial capital | One active portfolio and its initial ledger credit. |
-| `reset_portfolio` | The locked unit of work, expected active portfolio ID, initial capital, closing quotes of the open holdings | The new active portfolio (§11.7). |
-| `get_balances` / `get_holdings` | Portfolio ID | Canonical `Balances`, `[Holding]`. |
-| `check_and_reserve` | The locked unit of work, portfolio ID, order intent, estimated cost | `Ok` or `InsufficientFunds` / `InsufficientHoldings`. Called with the account lock already held (§11.4). |
-| `lock_account` | An open unit of work, account ID | The locked unit of work, or `AccountBusy` / `NotFound` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). |
+| `open_account` (management) | The new-account store of an open registration transaction, the new account's IDs, initial capital | The active portfolio with its initial ledger credit, **not yet committed**. The caller commits. |
+| `reset_portfolio` (management) | The locked account's `AccountStore`, expected active portfolio ID, initial capital, closing quotes of the open holdings | The new active portfolio (§11.7). |
+| `get_balances` / `get_holdings` (queries) | Account ID and portfolio ID; both are needed to prove ownership | Canonical `Balances`, `[Holding]`. |
+| `check_order` (order access) | The locked account's read-only `AccountReader`, portfolio ID, order intent, estimated cost | `Sufficient`, `InsufficientFunds` or `InsufficientHoldings`. It reserves nothing. Called with the account lock already held (§11.4). |
+| `lock_for_order` (order access), `lock_for_management` (management) | Account ID | A new transaction with the account locked, owned by the caller, or `AccountBusy` / `NotFound`. These are the only ways for a service to lock an account ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). |
 | `capabilities` | — | `availability` (§6.5), `account_kind` (always `PAPER`), `currency` (`INR`), `max_active_portfolios` (1), and whether portfolio reset is supported. |
 
-**Initial adapter `virtual`:** Postgres-backed. It writes only through the locked unit of work it is given, so it can neither write without the account lock nor commit on its own ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
+**Initial adapter `virtual`:** Contains the account rules and no SQL. It obtains locked transactions from the `AccountPersistence` port, which PostgreSQL implements, hands them to the caller and never commits. Opening, reset and order checks receive only account data, with no access to orders, trades or `commit` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 
 **Settlement is not part of this port.** The application-level `SettlementService` stores the trade, ledger entries, holding and portfolio changes in one transaction. The account provider never writes trades.
 
@@ -276,7 +277,7 @@ The six data categories required in [COMPLIANCE_AND_DATA.md §2](COMPLIANCE_AND_
 - `provider` is a stable Bullion-assigned provider code, never a vendor's internal name for itself.
 - `as_of` is when the provider last confirmed the value, not when the price last changed. A quiet but healthy listing is `FRESH`.
 - `delay_seconds` is `0` for real-time and simulated data, and the provider's stated delay for delayed data.
-- `freshness` ∈ `FRESH` | `STALE` | `UNKNOWN` | `NOT_APPLICABLE`. `NOT_APPLICABLE` is used for records that cannot go stale: completed candles, reference data and executions. For quotes, depth and indices it is computed by the backend from `as_of`, the configured threshold and the market session (§12, item 4). Outside market hours a closing quote is `FRESH` but `MarketStatus.session = CLOSED`.
+- `freshness` ∈ `FRESH` | `STALE` | `UNKNOWN` | `NOT_APPLICABLE`. `NOT_APPLICABLE` is used for records that cannot go stale: completed candles, reference data and executions. `REAL_LIVE` and `SIMULATED_LIVE` records never use it, and every other `source_type` uses nothing else; `Provenance` refuses any other pair. For quotes, depth and indices it is computed by the backend from `as_of`, the configured threshold and the market session (§12, item 4). Outside market hours a closing quote is `FRESH` but `MarketStatus.session = CLOSED`.
 
 ### 6.5 Capability differences
 
@@ -528,9 +529,9 @@ sequenceDiagram
     App->>API: POST /orders + Idempotency-Key
     API->>API: authenticate, check verified email, validate shape, hash request
     API->>OS: place_order(user, cmd, key, hash)
-    OS->>DB: BEGIN
-    OS->>AC: lock account
-    AC->>DB: SELECT account FOR UPDATE
+    OS->>AC: lock_for_order(account)
+    AC->>DB: BEGIN, SELECT account FOR UPDATE
+    AC-->>OS: locked transaction, now owned by OrderService
     Note over OS,DB: a concurrent duplicate waits here
     OS->>DB: look up (account, key)
     alt key found, same hash
@@ -541,8 +542,9 @@ sequenceDiagram
         OS-->>App: 422 IDEMPOTENCY_KEY_REUSED
     else key not found
         OS->>DB: check named portfolio is active
-        OS->>DB: INSERT order (RECEIVED, key, hash) + event
-        OS->>MD: session, tradability, latest quote
+        OS->>MD: read market session
+        OS->>DB: INSERT order (RECEIVED, key, hash, session) + event
+        OS->>MD: tradability, latest quote
         OS->>EX: execute(intent, context with that quote)
         EX-->>OS: Filled(price, qty)
         OS->>OS: compute seven charges (domain)
@@ -559,7 +561,7 @@ sequenceDiagram
     end
 ```
 
-A business rejection (market closed, stale quote, insufficient funds) still persists the order as `REJECTED` with a reason code, so rejections appear in history and repeated submissions with the same key are idempotent. Errors in the request itself (malformed body, unknown instrument, unverified email, a portfolio that is no longer active) return `4xx` without creating an order or using up the key. The checks may stop before execution (for example when the market is closed); the diagram groups them for readability.
+A business rejection (market closed, stale quote, insufficient funds) still persists the order as `REJECTED` with a reason code, so rejections appear in history and repeated submissions with the same key are idempotent. Errors in the request itself (malformed body, unknown instrument, unverified email, a portfolio that is no longer active) return `4xx` without creating an order or using up the key. The session is read before the insert because the order row records it. The checks may stop before execution (for example when the market is closed); the diagram groups them for readability. If execution has an unknown outcome, or settlement or any repository call fails, everything is rolled back and no order is stored.
 
 ### 10.2 Market data to client
 
@@ -576,7 +578,7 @@ Provider → hub (seq, provenance, freshness) → cache + aggregator + broadcast
 - All money-moving work for an account, including portfolio reset, runs inside **one Postgres transaction** that begins with `SELECT … FROM accounts WHERE id = $1 FOR UPDATE`. Concurrent orders on the same account serialise on that row lock. Orders on different accounts proceed in parallel.
 - Funds are checked **after** the lock is acquired, against the locked balance.
 - Defence in depth: `CHECK (cash_balance_paise >= 0)` on `portfolios` and `CHECK (quantity >= 0)` on `holdings`. A logic bug produces a failed transaction, not a negative balance.
-- The lock is part of the unit of work's type: financial repositories exist only on a unit of work that has locked its account, and only commit or rollback releases the lock ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
+- The lock is part of the unit of work's type: financial repositories exist only on a unit of work whose account is locked or newly created, and the lock is released only when the transaction ends ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 - Transactions are short: no network I/O inside them. The quote comes from the in-memory cache, and paper execution is pure computation.
 - Isolation level: `READ COMMITTED` plus explicit row locks is sufficient and avoids serialisation-failure retries. `SERIALIZABLE` was considered and rejected as unnecessary for this access pattern.
 
@@ -620,7 +622,7 @@ Transitions are enforced by the domain state machine; any other transition is a 
 2. `BEGIN`, then lock the account row.
 3. **Look up the key while holding the lock.**
 4. Found with the same hash → roll back and return the stored order (`200`, `Idempotent-Replayed: true`). Found with a different hash → roll back and return `422 IDEMPOTENCY_KEY_REUSED`.
-5. Not found → check that the named portfolio is active (`409 PORTFOLIO_NOT_ACTIVE` if not, storing nothing), insert the order with its key and hash, then validate and process it.
+5. Not found → check that the named portfolio is active (`409 PORTFOLIO_NOT_ACTIVE` if not, storing nothing), read the market session, insert the order with its key, hash and session, then validate and process it.
 6. `COMMIT`. The key, the order and all its effects become visible together.
 
 **Why the lookup is inside the lock.** If it ran before, two identical requests could both see "no such key", and the second would carry that outdated answer past the lock. Inside the lock, the second request cannot look until the first has committed or rolled back. This relies on `READ COMMITTED`, where each statement sees data committed before it starts. Under `REPEATABLE READ` the snapshot could predate the first commit, so the isolation level must not be raised without revisiting this design. A lookup before the lock is allowed only as an optimisation that returns early on a hit; a miss there proves nothing.
@@ -729,7 +731,7 @@ Bullion/
 │   │   ├── infrastructure/      # Postgres, simulator adapters, paper, virtual, local, security
 │   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI
 │   │   └── server/              # binary: config, composition root, startup jobs
-│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below
+│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below; check-ownership.mjs: enforces ADR-0008
 │   └── migrations/              # SQLx migrations (from Phase 3)
 ├── mobile/                      # Expo app, an npm workspace (app/ routes; src/ features, api client, ui)
 ├── contracts/                   # npm workspace: openapi.json and its TypeScript types (Phase 2), WS message schema and shared WS test messages (Phase 6)
@@ -764,6 +766,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | Domain unit | Money arithmetic, WAC, gross/net/day P&L (including the worked example in API_SPECIFICATION §5.8), charges, state machine | `cargo test`; property-based tests (`proptest` candidate) for ledger and WAC invariants |
 | Application | Services with in-memory fake adapters, fixed `Clock`, seeded IDs | `cargo test` |
 | **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | Shared test modules, invoked per adapter |
+| Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
 | Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test` with ephemeral databases |
 | Concurrency | N parallel buys on one account never overdraw; N parallel requests with one key yield one order and N identical responses; rollback of the first attempt lets the duplicate proceed | Integration tests with real Postgres |
 | Simulator | Determinism (same seed → identical output, golden files), continuity at the history/live boundary, tick-size and band constraints | `cargo test` |

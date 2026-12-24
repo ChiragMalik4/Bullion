@@ -126,6 +126,7 @@ npm run lint
 npm run typecheck
 npm run test
 npm run check:crates                       # crate dependency rules
+npm run check:ownership                    # who may write what in a transaction
 npm run build:check --workspace mobile     # Android JavaScript bundle
 npm audit --audit-level=high
 cd mobile && npx expo install --check && npx --yes expo-doctor@1.21.9
