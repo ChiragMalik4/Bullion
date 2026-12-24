@@ -132,20 +132,18 @@ pub struct Provenance {
 }
 
 impl Provenance {
-    /// Data that is not live cannot be fresh or stale.
+    /// Live data always has a freshness, and no other data has one: exactly the source
+    /// types that are not live take `NotApplicable`.
     pub fn new(origin: Origin, freshness: Freshness) -> Result<Self, DomainError> {
-        if !origin.source_type.is_live() && freshness != Freshness::NotApplicable {
+        if origin.source_type.is_live() == (freshness == Freshness::NotApplicable) {
             return Err(DomainError::FreshnessMismatch { freshness });
         }
         Ok(Self { origin, freshness })
     }
 
-    /// For a record from a live feed, which always has a freshness.
+    /// For a record that must come from a live feed.
     pub(super) fn live(origin: Origin, freshness: Freshness) -> Result<Self, DomainError> {
         origin.ensure_live()?;
-        if freshness == Freshness::NotApplicable {
-            return Err(DomainError::FreshnessMismatch { freshness });
-        }
         Self::new(origin, freshness)
     }
 
@@ -204,15 +202,44 @@ mod tests {
         }
     }
 
+    const FRESHNESSES: [Freshness; 4] = [
+        Freshness::Fresh,
+        Freshness::Stale,
+        Freshness::Unknown,
+        Freshness::NotApplicable,
+    ];
+
+    /// All 24 combinations.
     #[test]
-    fn only_live_data_has_a_freshness() {
+    fn exactly_live_data_has_a_freshness() {
         for (source, simulated, live) in ALL {
-            for freshness in [Freshness::Fresh, Freshness::Stale, Freshness::Unknown] {
+            for freshness in FRESHNESSES {
                 let result = Provenance::new(origin(source), freshness);
-                assert_eq!(result.is_ok(), live, "{source:?} {freshness:?}");
+                if live == (freshness != Freshness::NotApplicable) {
+                    let provenance = result.unwrap();
+                    assert_eq!(provenance.freshness(), freshness);
+                    assert_eq!(provenance.is_simulated(), simulated);
+                } else {
+                    let refused = Err(DomainError::FreshnessMismatch { freshness });
+                    assert_eq!(result, refused, "{source:?}");
+                }
             }
-            let stated = Provenance::new(origin(source), Freshness::NotApplicable).unwrap();
-            assert_eq!(stated.is_simulated(), simulated);
+        }
+    }
+
+    #[test]
+    fn a_live_record_follows_the_same_rule_and_needs_a_live_source() {
+        for (source, _, live) in ALL {
+            for freshness in FRESHNESSES {
+                let expected = if live {
+                    Provenance::new(origin(source), freshness)
+                } else {
+                    Err(DomainError::NotLiveData {
+                        source_type: source,
+                    })
+                };
+                assert_eq!(Provenance::live(origin(source), freshness), expected);
+            }
         }
     }
 }

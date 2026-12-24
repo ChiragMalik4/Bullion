@@ -1,3 +1,4 @@
+use rust_decimal::Decimal;
 use thiserror::Error;
 
 use crate::{ChargeComponent, Freshness, OrderStatus, SourceType};
@@ -56,6 +57,8 @@ pub enum DomainError {
     MissingCharge { component: ChargeComponent },
     #[error("this amount must not be negative, got {paise} paise")]
     NegativeAmount { paise: i64 },
+    #[error("a rate must not be negative, got {rate}")]
+    NegativeRate { rate: Decimal },
     #[error("a sale needs a sale result, and a purchase must not have one")]
     SaleResultMismatch,
     #[error("the reference quote belongs to another instrument")]

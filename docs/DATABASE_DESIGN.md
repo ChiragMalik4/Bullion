@@ -449,8 +449,8 @@ Indexes: `(portfolio_id, executed_at DESC, id DESC)`; `(portfolio_id, security_i
 | `trade_id` | `uuid` | FK → `trades.id` |
 | `component` | `text` | As above |
 | `amount_paise` | `BIGINT` | `>= 0` |
-| `base_amount_paise` | `BIGINT` | The value the rate was applied to; NULL for flat charges |
-| `rate` | `NUMERIC(10,8)` | The rate applied; NULL for flat charges |
+| `base_amount_paise` | `BIGINT` | `>= 0`; the value the rate was applied to; NULL for flat charges |
+| `rate` | `NUMERIC(10,8)` | `>= 0`; the rate applied; NULL for flat charges |
 | PK | | `(trade_id, component)` |
 
 Every trade has all seven rows, including zeros. Amounts are copied, never recomputed, so historical trades do not change when a new schedule takes effect. The calculation rules are in [ARCHITECTURE.md §11.6](ARCHITECTURE.md#116-trading-charges).

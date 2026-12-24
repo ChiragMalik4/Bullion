@@ -277,7 +277,7 @@ The six data categories required in [COMPLIANCE_AND_DATA.md §2](COMPLIANCE_AND_
 - `provider` is a stable Bullion-assigned provider code, never a vendor's internal name for itself.
 - `as_of` is when the provider last confirmed the value, not when the price last changed. A quiet but healthy listing is `FRESH`.
 - `delay_seconds` is `0` for real-time and simulated data, and the provider's stated delay for delayed data.
-- `freshness` ∈ `FRESH` | `STALE` | `UNKNOWN` | `NOT_APPLICABLE`. `NOT_APPLICABLE` is used for records that cannot go stale: completed candles, reference data and executions. For quotes, depth and indices it is computed by the backend from `as_of`, the configured threshold and the market session (§12, item 4). Outside market hours a closing quote is `FRESH` but `MarketStatus.session = CLOSED`.
+- `freshness` ∈ `FRESH` | `STALE` | `UNKNOWN` | `NOT_APPLICABLE`. `NOT_APPLICABLE` is used for records that cannot go stale: completed candles, reference data and executions. `REAL_LIVE` and `SIMULATED_LIVE` records never use it, and every other `source_type` uses nothing else; `Provenance` refuses any other pair. For quotes, depth and indices it is computed by the backend from `as_of`, the configured threshold and the market session (§12, item 4). Outside market hours a closing quote is `FRESH` but `MarketStatus.session = CLOSED`.
 
 ### 6.5 Capability differences
 

@@ -29,11 +29,43 @@ impl ChargeComponent {
 }
 
 /// What a rate was applied to. A flat charge has none.
+///
+/// Neither part is ever negative. Both can be zero: a component that does not apply has
+/// a zero rate. The fields are private, so a [`ChargeBreakdown`] cannot contain a basis
+/// that was not checked:
+///
+/// ```compile_fail,E0451
+/// # use domain::{ChargeBasis, Money};
+/// let base = Money::from_paise(-1);
+/// let _ = ChargeBasis { base, rate: rust_decimal::Decimal::ZERO };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChargeBasis {
-    pub base: Money,
-    /// A fraction, not a percentage.
-    pub rate: Decimal,
+    base: Money,
+    rate: Decimal,
+}
+
+impl ChargeBasis {
+    /// `rate` is a fraction, not a percentage.
+    pub fn new(base: Money, rate: Decimal) -> Result<Self, DomainError> {
+        if base.is_negative() {
+            return Err(DomainError::NegativeAmount {
+                paise: base.paise(),
+            });
+        }
+        if rate < Decimal::ZERO {
+            return Err(DomainError::NegativeRate { rate });
+        }
+        Ok(Self { base, rate })
+    }
+
+    pub const fn base(&self) -> Money {
+        self.base
+    }
+
+    pub const fn rate(&self) -> Decimal {
+        self.rate
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,5 +168,35 @@ pub(super) mod tests {
             breakdown([i64::MAX, 1, 0, 0, 0, 0, 0]),
             Err(DomainError::Overflow)
         );
+    }
+
+    #[test]
+    fn a_basis_is_never_negative_but_may_be_zero() {
+        let basis = |paise, rate| ChargeBasis::new(Money::from_paise(paise), Decimal::new(rate, 3));
+        for (paise, rate) in [(672_000, 1), (672_000, 0), (0, 1), (0, 0)] {
+            let valid = basis(paise, rate).unwrap();
+            assert_eq!(valid.base(), Money::from_paise(paise));
+            assert_eq!(valid.rate(), Decimal::new(rate, 3));
+        }
+        for rate in [-1, 0, 1] {
+            assert_eq!(
+                basis(-1, rate),
+                Err(DomainError::NegativeAmount { paise: -1 })
+            );
+        }
+        for paise in [0, 1] {
+            let rate = Decimal::new(-1, 3);
+            assert_eq!(basis(paise, -1), Err(DomainError::NegativeRate { rate }));
+        }
+    }
+
+    #[test]
+    fn a_breakdown_keeps_the_basis_of_each_charge() {
+        let mut lines = *breakdown([0; 7]).unwrap().lines();
+        let basis = ChargeBasis::new(Money::from_paise(672_000), Decimal::new(1, 3));
+        lines[1].basis = Some(basis.unwrap());
+        let version = ChargeScheduleVersion::new("test-1").unwrap();
+        let charges = ChargeBreakdown::new(version, lines).unwrap();
+        assert_eq!(charges.lines(), &lines);
     }
 }
