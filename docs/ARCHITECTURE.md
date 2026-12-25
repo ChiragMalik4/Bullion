@@ -785,7 +785,7 @@ Bullion/
 │   │   ├── application/         # use cases + port traits
 │   │   ├── simulator/           # deterministic simulation engine (no I/O)
 │   │   ├── infrastructure/      # Postgres, simulator adapters, paper, virtual, local, security
-│   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI
+│   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI; examples/openapi.rs prints the document
 │   │   └── server/              # binary: config, composition root, startup jobs
 │   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008
 │   └── migrations/              # SQLx migrations (from Phase 3)
@@ -839,7 +839,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 2. Normal builds and IDE checks use `SQLX_OFFLINE=true`, so no database is needed.
 3. CI starts a Postgres service container, runs migrations, runs `cargo sqlx prepare --workspace --check` (which fails if the metadata is stale), and then runs the integration tests against that database.
 
-**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and starting the local PostgreSQL container. The Android check bundles the app's JavaScript; it does not build an APK. Further checks are added as the code they check appears: Rust formatting, linting and tests; TypeScript type checking, linting and tests; contract-drift checks; build verification of the backend image and the Android app.
+**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and starting the local PostgreSQL container. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Further checks are added as the code they check appears: Rust formatting, linting and tests; TypeScript type checking, linting and tests; drift checks for the WebSocket contract; build verification of the backend image and the Android app.
 
 ## 18. Environments and distribution
 

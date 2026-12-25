@@ -1,17 +1,23 @@
 use axum::Router;
 use axum::middleware::{from_fn, from_fn_with_state};
-use axum::routing::get;
 use tower_http::catch_panic::CatchPanicLayer;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::problem::{self, ProblemCode};
 use crate::{AppState, health, request_id, request_log};
 
 /// The complete HTTP interface.
 pub fn router(state: AppState) -> Router {
-    let routes = Router::new()
-        .route("/health", get(health::health))
-        .route("/ready", get(health::ready));
-    assemble(routes, state)
+    assemble(documented_routes().into(), state)
+}
+
+/// Every route together with its documentation. `routes!` takes path and method from the
+/// documentation of the handler, so the two cannot differ.
+pub(crate) fn documented_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(health::health))
+        .routes(routes!(health::ready))
 }
 
 /// Adds the fallbacks and the middleware that every route gets.

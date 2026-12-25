@@ -79,7 +79,7 @@ flowchart LR
 | M4 | In-memory fakes and contract-test suites. What they prove, and what still needs PostgreSQL, is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove). |
 | M5 | Configuration, data-mode policy, stub adapters, composition root. No provider supplies data yet, and `MARKET_DATA_MODE=real` always fails startup. |
 | M6 | HTTP server: `/health`, `/ready`, request IDs, structured logs, problem details, limits for slow clients, clean stop (OQ-096) |
-| M7 | Contract generation and CI drift check |
+| M7 | Contract generation and CI drift check: `contracts/openapi.json` and its TypeScript types (OQ-097) |
 | M8 | Documentation pass and clean-clone check |
 
 **Completion criteria**
@@ -87,7 +87,7 @@ flowchart LR
 - [x] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy, including both providers set to `none`.
 - [x] Stub adapters report themselves unavailable and return `Unsupported`; `/ready` reports server readiness and feature availability separately (tested).
 - [ ] Domain crate unit tests cover the money arithmetic and state-machine transitions.
-- [ ] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
+- [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
 **Gate:** OQ-019, OQ-044, OQ-065.

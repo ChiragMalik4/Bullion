@@ -5,6 +5,7 @@ mod body;
 mod client;
 mod health;
 mod log;
+mod openapi;
 mod problem;
 mod request_id;
 

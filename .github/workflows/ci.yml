@@ -85,6 +85,28 @@ jobs:
       - name: Verify the ownership rules
         run: npm run check:ownership
 
+  contracts:
+    name: API contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install the pinned toolchain
+        working-directory: backend
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - run: npm ci
+      - name: The committed contracts match the code
+        run: npm run check:contracts
+
   mobile:
     name: Mobile
     runs-on: ubuntu-24.04

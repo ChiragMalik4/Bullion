@@ -9,6 +9,7 @@
 )]
 mod body;
 mod health;
+mod openapi;
 mod problem;
 mod request_id;
 mod request_log;
@@ -22,5 +23,6 @@ mod tests;
 use domain as _;
 
 pub use health::{feature_name, reason_name};
+pub use openapi::openapi_json;
 pub use router::router;
 pub use state::AppState;

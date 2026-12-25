@@ -60,7 +60,8 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 
 - Only the `Clock` and `IdGenerator` adapters may read the clock or make IDs; `backend/clippy.toml` refuses it elsewhere.
 - Rust: `rustfmt`; `clippy` with warnings denied; `thiserror` for typed errors in the libraries; no `unwrap()`/`expect()` outside tests and startup; no `unsafe`.
-- TypeScript: `strict`; no `any` without justification; ESLint + Prettier; API types come from generated contracts, not hand-written duplicates.
+- TypeScript: `strict`; no `any` without justification; ESLint + Prettier; API types come from `@bullion/contracts` (`import type`), not hand-written duplicates.
+- Contracts: never edit `contracts/openapi.json` or `contracts/generated/` by hand; run `npm run contracts:generate`. The rules are in [API_SPECIFICATION §2.1](docs/API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097).
 - Naming: the glossary in ARCHITECTURE §2 (company, security, listing, instrument, trade vs tick, virtual account vs user).
 - API: follow [docs/API_SPECIFICATION.md](docs/API_SPECIFICATION.md): RFC 9457 errors with stable `code`s, cursor pagination, `snake_case`, `/api/v1`.
 - No secrets in code, logs, tests or fixtures. Use `.env.example` for placeholders.
@@ -98,5 +99,6 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo clippy --workspace --locked -- -D warnings` (normal build, without `test-support`), `cargo test --workspace --locked`, `cargo build --workspace --locked` |
 | Crate dependency rules | `npm run check:crates` |
 | Transaction and repository ownership rules; no ports in `api` | `npm run check:ownership` |
+| Generate / check the API contracts | `npm run contracts:generate` / `npm run check:contracts` |
 | JavaScript checks | `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test` |
 | Android bundle | `npm run build:check --workspace mobile` |

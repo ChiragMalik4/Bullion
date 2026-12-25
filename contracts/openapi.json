@@ -1,0 +1,352 @@
+{
+  "components": {
+    "headers": {
+      "RequestId": {
+        "description": "The ID of the client if it was usable, otherwise `req_` and a UUIDv7.",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RequestId"
+        }
+      }
+    },
+    "parameters": {
+      "RequestId": {
+        "description": "An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data.",
+        "in": "header",
+        "name": "X-Request-Id",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/RequestId"
+        }
+      }
+    },
+    "responses": {
+      "BareBadRequest": {
+        "description": "The request is not valid HTTP. No body and no `X-Request-Id`."
+      },
+      "BareHeadersTooLarge": {
+        "description": "The headers are too many or too large. No body and no `X-Request-Id`."
+      },
+      "BareUriTooLong": {
+        "description": "The address is too long. No body and no `X-Request-Id`."
+      },
+      "InternalError": {
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "description": "The server failed. The code is `INTERNAL_ERROR`.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CheckName": {
+        "description": "More checks will be added.",
+        "type": "string",
+        "x-extensible-enum": [
+          "PROVIDER_CONFIGURATION"
+        ]
+      },
+      "CheckStatus": {
+        "enum": [
+          "OK"
+        ],
+        "type": "string"
+      },
+      "FeatureName": {
+        "description": "More features will be added.",
+        "type": "string",
+        "x-extensible-enum": [
+          "INSTRUMENTS",
+          "HISTORICAL_DATA",
+          "LIVE_QUOTES",
+          "MARKET_DEPTH",
+          "TRADING"
+        ]
+      },
+      "FeatureState": {
+        "description": "Whether one feature works at this moment.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/FeatureName"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnavailableReason",
+            "description": "Present only if the feature is unavailable."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FeatureStatus"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "FeatureStatus": {
+        "enum": [
+          "AVAILABLE",
+          "UNAVAILABLE"
+        ],
+        "type": "string"
+      },
+      "Health": {
+        "description": "The process responds.",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "HealthStatus": {
+        "enum": [
+          "ok"
+        ],
+        "type": "string"
+      },
+      "Problem": {
+        "description": "An error as RFC 9457 problem details.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ProblemCode"
+          },
+          "detail": {
+            "description": "Missing for errors of the server.",
+            "type": "string"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RequestId"
+          },
+          "status": {
+            "description": "The HTTP status, repeated.",
+            "format": "int32",
+            "maximum": 599,
+            "minimum": 400,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "description": "Identifies the kind of problem. Not an address to open.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ProblemCode": {
+        "description": "What went wrong. More codes will be added; treat an unknown one by its HTTP status.",
+        "type": "string",
+        "x-extensible-enum": [
+          "MALFORMED_REQUEST",
+          "NOT_FOUND",
+          "METHOD_NOT_ALLOWED",
+          "REQUEST_TIMEOUT",
+          "PAYLOAD_TOO_LARGE",
+          "UNSUPPORTED_MEDIA_TYPE",
+          "INTERNAL_ERROR"
+        ]
+      },
+      "Readiness": {
+        "description": "Whether the server can answer requests, and separately which features work.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessCheck"
+            },
+            "type": "array"
+          },
+          "features": {
+            "description": "Always lists every feature.",
+            "items": {
+              "$ref": "#/components/schemas/FeatureState"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus",
+            "description": "About the server only. A feature that does not work never changes it."
+          }
+        },
+        "required": [
+          "status",
+          "checks",
+          "features"
+        ],
+        "type": "object"
+      },
+      "ReadinessCheck": {
+        "description": "Something the server needs to be ready.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/CheckName"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "RequestId": {
+        "description": "Identifies one request in responses and logs.",
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "type": "string"
+      },
+      "ServerStatus": {
+        "enum": [
+          "READY",
+          "NOT_READY"
+        ],
+        "type": "string"
+      },
+      "UnavailableReason": {
+        "description": "Why a feature does not work. More reasons will be added.",
+        "type": "string",
+        "x-extensible-enum": [
+          "NOT_IMPLEMENTED",
+          "DISABLED",
+          "NOT_SUPPORTED",
+          "STARTING",
+          "DEPENDENCY_UNAVAILABLE"
+        ]
+      }
+    }
+  },
+  "info": {
+    "description": "Paper trading with simulated Indian market data. No real money or orders.\n\n**Errors.** An unknown path is answered with `404` and an existing path with a wrong method with `405`, which has an `Allow` header. Both have a `Problem` body, the codes `NOT_FOUND` and `METHOD_NOT_ALLOWED`, and an `X-Request-Id`. They belong to no operation, so they are described only here.\n\n**Answers without a body.** `400`, `414` and `431` can also come from the HTTP layer, before the request reaches the application. They have no body and no `X-Request-Id`. Check the content type before reading an error.\n\n**Growing lists.** A string with `x-extensible-enum` can get new values at any time.",
+    "title": "Bullion API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "description": "Says nothing about features. Stays `ok` while the server stops.",
+        "operationId": "health",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "The process responds.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Whether the process responds",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "Both answers have the same body. `READY` never means that market data or trading works; that is in `features`.",
+        "operationId": "ready",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "description": "The server can answer requests.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "description": "The server cannot answer requests, for example while it stops. Not problem details.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "summary": "Whether the server can answer requests, and which features work",
+        "tags": [
+          "System"
+        ]
+      }
+    }
+  }
+}

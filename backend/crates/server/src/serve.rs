@@ -376,18 +376,32 @@ mod tests {
         assert_eq!(server.end().await, Stopped::Cleanly);
     }
 
+    /// As the OpenAPI document says: no body, no content type and no request ID.
+    fn assert_is_bare(reply: &str) {
+        assert!(reply.ends_with("\r\n\r\n"), "no body expected: {reply}");
+        let head = reply.to_ascii_lowercase();
+        assert!(!head.contains("content-type:"), "{reply}");
+        assert!(!head.contains("x-request-id:"), "{reply}");
+    }
+
     #[tokio::test]
     async fn something_else_than_http_is_refused() {
         let server = Program::start(LONG, LONG, quick()).await;
         for wrong in ["not http\r\n\r\n", "\u{16}\u{3}\u{1}\r\n\r\n"] {
             let reply = rest(server.send(wrong).await).await;
             assert!(reply.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{reply}");
-            assert!(reply.ends_with("\r\n\r\n"), "no body expected: {reply}");
+            assert_is_bare(&reply);
         }
         let many = "X: x\r\n".repeat(200);
         let request = format!("GET / HTTP/1.1\r\nHost: test\r\n{many}\r\n");
         let reply = rest(server.send(&request).await).await;
         assert!(reply.starts_with("HTTP/1.1 431 "), "{reply}");
+        assert_is_bare(&reply);
+        let long = "a".repeat(70_000);
+        let request = format!("GET /{long} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let reply = rest(server.send(&request).await).await;
+        assert!(reply.starts_with("HTTP/1.1 414 "), "{reply}");
+        assert_is_bare(&reply);
         assert!(server.is_working().await);
     }
 
