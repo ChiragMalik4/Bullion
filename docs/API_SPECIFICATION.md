@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**, unless marked otherwise. The generated OpenAPI document becomes the source of truth once Phase 2 starts. |
+| **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**, unless marked otherwise. For endpoints that exist, the generated [`contracts/openapi.json`](../contracts/openapi.json) is the source of truth; this document also describes those that are planned. |
 | **Last updated** | 2026-12-26 |
 | **Related** | [ARCHITECTURE](ARCHITECTURE.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
@@ -25,6 +25,19 @@ The WebSocket approach (OQ-089) and the REST approach (OQ-061), including `utoip
 | REST contract (Confirmed, OQ-061) | Generate OpenAPI 3.1 from Rust types and handlers with **`utoipa`**. Commit the output to `contracts/openapi.json`. CI regenerates it and fails on drift. | Hand-written OpenAPI (drifts from code); `aide` (less widely adopted). |
 | TypeScript client (generation Confirmed, OQ-061) | Generate types from `openapi.json` with **`openapi-typescript`** and wrap them in a thin typed fetch client. Regenerated in CI; drift fails the build. | Full generated SDK (`orval`, `openapi-generator`): heavier output, more opinions. |
 | WebSocket contract (Confirmed, OQ-089) | Message types are defined once, as Rust types in the `api` crate. A **JSON Schema is generated from them** into `contracts/ws.schema.json`, and TypeScript types are generated from the schema. CI regenerates both and fails on drift. Nobody edits the schema by hand. Candidate library: `schemars`. | AsyncAPI document; hand-written TS types (risk of drift). |
+
+### 2.1 Rules of the REST contract (Confirmed 2026-12-26, OQ-097)
+
+`npm run contracts:generate` writes `contracts/openapi.json` and `contracts/generated/openapi.ts`. `npm run check:contracts` fails if either differs from what the code generates, so an edit by hand cannot stay. The server does not serve the document.
+
+- **Only what exists.** Endpoints appear with their implementation. Comments on response types in the `api` crate are published, so they must not mention how the server works inside. `domain` and `application` types are never described directly.
+- **An optional field is left out when it has no value; it is never `null`.** A nullable field is always present, and `null` has a meaning. A field is never both.
+- **Enums that can grow** use `x-extensible-enum` instead of `enum`, for example feature names and error codes. In TypeScript they list the known values and accept any other string, so the app needs a default branch. Enums that cannot grow use `enum`.
+- **No floating-point numbers.** Every integer has a maximum that JavaScript can represent exactly.
+- **`X-Request-Id`** is an optional parameter of every operation and a required header of every response of the application.
+- **Shared responses.** Every operation lists `400`, `414` and `431` without a body (§3.5) and `500` as problem details. There is no `default` response, because it would also claim a body for the first three. When an operation takes a request body, its `400` can be either form, so its description must say that the body can be missing.
+- **`404` for an unknown path and `405`** belong to no operation. The introduction of the document describes them.
+- The document has its own version, which is not that of a crate.
 
 ## 3. Conventions
 
@@ -116,7 +129,7 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 - `REQUEST_TIMEOUT` is never used for slow work inside the backend or for a slow provider. `PROVIDER_UNAVAILABLE` (503) means a provider refused, failed or is switched off, rather than timed out.
 - **There is no general time limit that cuts off a running handler.** It could stop an order in the middle of its commit and report a failure for something that succeeded. Each slow step has its own limit and code instead: `ACCOUNT_BUSY` for the account lock, `COMMIT_OUTCOME_UNKNOWN` for a lost commit, `PROVIDER_TIMEOUT` for a provider.
 - If the headers do not arrive within 10 s, there is no request to answer and the connection is simply closed. An idle connection is closed after the same time.
-- **Two answers have no problem details and no request ID,** because they are given before a request exists: a bare `400` for something that is not valid HTTP, and a bare `431` for headers that are too large.
+- **Three answers have no problem details and no request ID,** because they are given before a request exists: a bare `400` for something that is not valid HTTP, a bare `414` for an address that is too long, and a bare `431` for headers that are too many or too large. Check the content type before reading an error.
 - Problem details are sent with `Cache-Control: no-store`.
 - A `504` without a problem-details body comes from a proxy in front of the backend, not from Bullion.
 

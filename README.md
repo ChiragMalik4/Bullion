@@ -54,7 +54,7 @@ flowchart LR
 ```text
 backend/            Rust workspace: domain, application, simulator, infrastructure, api, server
 mobile/             React Native + Expo app
-contracts/          shared REST and WebSocket contracts
+contracts/          OpenAPI document and TypeScript types, generated from the Rust code
 docker/             local infrastructure
 .github/workflows/  CI
 docs/               documentation
@@ -145,6 +145,7 @@ npm run typecheck
 npm run test
 npm run check:crates                       # crate dependency rules
 npm run check:ownership                    # transaction ownership; no ports in the api crate
+npm run check:contracts                    # openapi.json and its types match the Rust code
 npm run build:check --workspace mobile     # Android JavaScript bundle
 npm audit --audit-level=high
 cd mobile && npx expo install --check && npx --yes expo-doctor@1.21.9
@@ -159,6 +160,8 @@ cargo clippy --workspace --locked -- -D warnings  # normal build, without test-s
 cargo test --workspace --locked
 cargo build --workspace --locked
 ```
+
+After changing an endpoint or a response type, run `npm run contracts:generate` and commit the result.
 
 CI also runs `cargo deny check` and a secret scan with gitleaks.
 
