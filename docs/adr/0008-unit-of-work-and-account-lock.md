@@ -217,14 +217,14 @@ Since M4, `application` contains fakes and contract tests behind the Cargo featu
 | Promise | In-memory fake (M4) | Still needs PostgreSQL |
 |---|---|---|
 | The interfaces can be implemented, and the contract tests can be passed | Shown | – |
-| The contract tests detect a broken adapter | Shown with deliberately broken adapters | – |
+| The contract tests detect a broken adapter | Shown once, in the review of M4, with deliberately broken adapters. They are not in the repository, and CI does not repeat this. | – |
 | One transaction per account at a time, a bounded wait, no overdraw, no lost update | Shown for a Tokio lock | `FOR UPDATE`, `lock_timeout`, and connections and processes competing for one row |
 | Nothing is visible before the commit | Shown for a private copy of the data | `READ COMMITTED` isolation |
 | All or nothing; no commit after an error | Shown for replacing the data in one step | `COMMIT` of a failed transaction, constraint errors |
 | A dropped, cancelled or panicking caller rolls back and releases the lock | Shown for dropping a Rust value | A pooled connection that is dropped with an open transaction |
 | `OutcomeUnknown` is reported and can be resolved by the idempotency key | Shown by choosing the outcome in the test | A connection that really fails during `COMMIT` |
 
-The contract tests are written so that the PostgreSQL adapter can run them unchanged: the account part in Phase 3 and the trading part in Phase 7. Only then are the promises in the last column proven. Lost connections cannot be caused in a portable way, so that adapter needs tests of its own for them.
+The contract tests are written so that the PostgreSQL adapter can run them unchanged: the account part from Phase 3 and the trading part in Phase 7. Some cases of the account part also need orders, holdings or a reset; when those run is open (OQ-098). Only then are the promises in the last column proven. Lost connections cannot be caused in a portable way, so that adapter needs tests of its own for them.
 
 Every case has a time limit, provided that the adapter's test runs it through `contracts::in_time`. An adapter that never releases a lock, or waits for one forever, then fails its tests instead of blocking them. The limit cannot interrupt code that blocks a whole thread.
 
@@ -245,7 +245,7 @@ Services also receive `Clock` and `IdGenerator` where they need them.
 `SettlementService` knows neither `OrderService` nor `ExecutionProvider`. `AccountProvider` knows none of the services. All of this is inside `application`, except the adapters, so no crate dependency changes.
 
 ### Scope by phase
-Phase 2 defines the traits (M3), then an in-memory fake with its own lock and rollback, and the contract tests (M4). The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades and holdings are implemented in Phase 7.
+Phase 2 defines the traits (M3), then an in-memory fake with its own lock and rollback, and the contract tests (M4). The PostgreSQL adapter and SQLx come in Phase 3, with registration. Orders, trades, holdings, order checks and portfolio reset are implemented in Phase 7. How the account code works until then is OQ-098.
 
 ## Consequences
 **Positive**
