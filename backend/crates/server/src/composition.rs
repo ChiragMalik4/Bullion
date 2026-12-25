@@ -6,17 +6,29 @@
 use std::sync::Arc;
 
 use application::ports::{HistoricalDataProvider, LiveMarketDataProvider};
-use application::{ApprovalError, ApprovedProviders, Providers};
+use application::{
+    ApprovalError, ApprovedProviders, Providers, ReadinessService, RequestIdService,
+};
 use domain::DomainError;
 use infrastructure::{
     LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,
-    VirtualAccountAdapter,
+    UuidV7Generator, VirtualAccountAdapter,
 };
 
 use crate::config::{
     AccountChoice, Config, EXECUTION_PROVIDER, ExecutionChoice, HISTORICAL_DATA_PROVIDER,
     HistoricalChoice, INSTRUMENT_PROVIDER, InstrumentChoice, LIVE_MARKET_DATA_PROVIDER, LiveChoice,
 };
+
+/// The crates whose log lines follow LOG_LEVEL.
+pub const CRATES: [&str; 6] = [
+    "api",
+    "application",
+    "domain",
+    "infrastructure",
+    "server",
+    "simulator",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompositionError {
@@ -25,11 +37,21 @@ pub enum CompositionError {
     Refused(ApprovalError),
 }
 
-/// Makes the configured adapters and has them approved. There is no database yet that
-/// could have recorded a mode (Phase 3).
-pub fn compose(config: &Config) -> Result<ApprovedProviders, CompositionError> {
-    ApprovedProviders::approve(providers(config)?, config.mode.value, None)
-        .map_err(CompositionError::Refused)
+/// The services of a running server. The ports behind them stay hidden.
+pub struct Services {
+    pub readiness: Arc<ReadinessService>,
+    pub request_ids: RequestIdService,
+}
+
+/// Makes the configured adapters, has them approved and gives them to the services. There
+/// is no database yet that could have recorded a mode (Phase 3).
+pub fn compose(config: &Config) -> Result<Services, CompositionError> {
+    let approved = ApprovedProviders::approve(providers(config)?, config.mode.value, None)
+        .map_err(CompositionError::Refused)?;
+    Ok(Services {
+        readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
+        request_ids: RequestIdService::new(Arc::new(UuidV7Generator)),
+    })
 }
 
 fn providers(config: &Config) -> Result<Providers, CompositionError> {

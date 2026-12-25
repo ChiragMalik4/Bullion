@@ -1,28 +1,45 @@
-//! From the environment to approved providers, and what the operator reads about it.
+//! From the environment to services that are ready to run, and what the operator reads
+//! about it.
 
 use std::ffi::OsString;
 use std::fmt;
+use std::io;
+use std::net::SocketAddr;
 
+use api::{feature_name, reason_name};
 use application::{
-    ApprovalError, DataKind, DataModeViolation, Feature, FeatureReport, FeatureStatus, Feed,
+    ApprovalError, DataKind, DataModeViolation, FeatureReport, FeatureStatus, Feed,
     UnavailableReason,
 };
+use tracing::info;
 
-use crate::composition::{self, CompositionError};
+use crate::composition::{self, CompositionError, Services};
 use crate::config::{
     ACCOUNT_PROVIDER, Choice, Config, EXECUTION_PROVIDER, HISTORICAL_DATA_PROVIDER, HTTP_BIND_ADDR,
-    INSTRUMENT_PROVIDER, LIVE_MARKET_DATA_PROVIDER, LOG_FORMAT, LOG_LEVEL, MARKET_DATA_MODE,
-    Setting, SettingError,
+    INSTRUMENT_PROVIDER, LIVE_MARKET_DATA_PROVIDER, LOG_FORMAT, LOG_LEVEL, LogFormat,
+    MARKET_DATA_MODE, Setting, SettingError,
 };
 
 /// Everything before the server could serve anything. Any error stops the start: nothing
 /// is replaced by a default or by another provider.
-pub fn prepare(read: impl Fn(&str) -> Option<OsString>) -> Result<Summary, StartupError> {
+pub fn prepare(read: impl Fn(&str) -> Option<OsString>) -> Result<Prepared, StartupError> {
     let config = Config::load(read).map_err(StartupError::Settings)?;
-    let approved = composition::compose(&config)
+    let services = composition::compose(&config)
         .map_err(|error| StartupError::Composition(Box::new(config), error))?;
-    let features = approved.feature_report();
-    Ok(Summary { config, features })
+    let features = services.readiness.check().features;
+    let summary = Summary { config, features };
+    Ok(Prepared {
+        config,
+        services,
+        summary,
+    })
+}
+
+/// Passed every check that does not need the network.
+pub struct Prepared {
+    pub config: Config,
+    pub services: Services,
+    pub summary: Summary,
 }
 
 /// What was configured and what works.
@@ -32,10 +49,42 @@ pub struct Summary {
     features: FeatureReport,
 }
 
+impl Summary {
+    /// Tells the operator, as text or as one log line with the same facts. In the JSON
+    /// format, standard output contains nothing but JSON.
+    pub fn announce(&self) {
+        match self.config.log_format.value {
+            LogFormat::Text => println!("{self}\n"),
+            LogFormat::Json => {
+                let settings = settings(&self.config).map(|(name, value, is_default)| {
+                    let source = if is_default { " (default)" } else { "" };
+                    format!("{name}={value}{source}")
+                });
+                let features = self.features.entries().map(|(feature, status)| {
+                    let state = match status {
+                        FeatureStatus::Available => "AVAILABLE",
+                        FeatureStatus::Unavailable(reason) => reason_name(reason),
+                    };
+                    format!("{}={state}", feature_name(feature))
+                });
+                info!(
+                    settings = settings.join(", "),
+                    features = features.join(", "),
+                    "startup checks passed"
+                );
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum StartupError {
     Settings(Vec<SettingError>),
     Composition(Box<Config>, CompositionError),
+    /// The address cannot be used.
+    Bind(SocketAddr, io::ErrorKind),
+    /// The operating system refused something the server needs.
+    System(io::ErrorKind),
 }
 
 impl fmt::Display for Summary {
@@ -45,15 +94,20 @@ impl fmt::Display for Summary {
             let source = if is_default { "default" } else { "set" };
             writeln!(f, "  {name:<26} {value:<16} {source}")?;
         }
-        writeln!(f, "\nFeatures")?;
+        write!(f, "\nFeatures")?;
         for (feature, status) in self.features.entries() {
-            writeln!(f, "  {:<26} {}", feature_name(feature), describe(status))?;
+            let name = feature_name(feature);
+            match status {
+                FeatureStatus::Available => write!(f, "\n  {name:<26} available")?,
+                FeatureStatus::Unavailable(reason) => {
+                    write!(f, "\n  {name:<26} unavailable: {}", reason_name(reason))?;
+                    if reason == UnavailableReason::NotImplemented {
+                        write!(f, " (the provider is only a placeholder)")?;
+                    }
+                }
+            }
         }
-        write!(
-            f,
-            "\nThere is no HTTP server yet, so nothing is served. {HTTP_BIND_ADDR}, {LOG_LEVEL} and \
-             {LOG_FORMAT} were checked but have no effect."
-        )
+        Ok(())
     }
 }
 
@@ -86,6 +140,10 @@ impl fmt::Display for StartupError {
             Self::Composition(_, CompositionError::Adapter(setting, error)) => {
                 write!(f, "the provider of {setting} cannot be used: {error}")
             }
+            Self::Bind(address, kind) => {
+                write!(f, "{HTTP_BIND_ADDR}={address} cannot be used: {kind}.")
+            }
+            Self::System(kind) => write!(f, "the operating system refused: {kind}."),
         }
     }
 }
@@ -145,32 +203,6 @@ fn describe_violation(config: &Config, violation: DataModeViolation) -> String {
         DataModeViolation::OtherDatabaseMode(mode) => {
             format!("the database was created for {} data", mode.name())
         }
-    }
-}
-
-/// The names of `API_SPECIFICATION` §5.1.
-const fn feature_name(feature: Feature) -> &'static str {
-    match feature {
-        Feature::Instruments => "INSTRUMENTS",
-        Feature::HistoricalData => "HISTORICAL_DATA",
-        Feature::LiveQuotes => "LIVE_QUOTES",
-        Feature::MarketDepth => "MARKET_DEPTH",
-        Feature::Trading => "TRADING",
-    }
-}
-
-const fn describe(status: FeatureStatus) -> &'static str {
-    match status {
-        FeatureStatus::Available => "available",
-        FeatureStatus::Unavailable(reason) => match reason {
-            UnavailableReason::NotImplemented => {
-                "unavailable: NOT_IMPLEMENTED (the provider is only a placeholder)"
-            }
-            UnavailableReason::Disabled => "unavailable: DISABLED",
-            UnavailableReason::NotSupported => "unavailable: NOT_SUPPORTED",
-            UnavailableReason::Starting => "unavailable: STARTING",
-            UnavailableReason::DependencyUnavailable => "unavailable: DEPENDENCY_UNAVAILABLE",
-        },
     }
 }
 

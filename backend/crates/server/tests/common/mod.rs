@@ -1,0 +1,156 @@
+//! Runs the real program. Nothing waits forever, and no program outlives its test.
+#![allow(dead_code, reason = "each test file uses a part of this")]
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{SocketAddr, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const PROVIDERS: [&str; 5] = [
+    "INSTRUMENT_PROVIDER",
+    "HISTORICAL_DATA_PROVIDER",
+    "LIVE_MARKET_DATA_PROVIDER",
+    "EXECUTION_PROVIDER",
+    "ACCOUNT_PROVIDER",
+];
+pub const OTHERS: [&str; 4] = [
+    "MARKET_DATA_MODE",
+    "HTTP_BIND_ADDR",
+    "LOG_LEVEL",
+    "LOG_FORMAT",
+];
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The program with exactly these settings, on a free port unless they say otherwise.
+pub struct Running {
+    program: Child,
+    stdout: Receiver<String>,
+    stderr: Receiver<String>,
+    seen: String,
+    address: Option<SocketAddr>,
+}
+
+/// Passes on every line, so that the test can wait for one with a time limit.
+fn lines(output: impl std::io::Read + Send + 'static) -> Receiver<String> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    receive
+}
+
+/// Everything until the program closes the output.
+fn rest(output: &Receiver<String>) -> String {
+    let mut text = String::new();
+    loop {
+        match output.recv_timeout(PATIENCE) {
+            Ok(line) => text = text + &line + "\n",
+            Err(mpsc::RecvTimeoutError::Disconnected) => return text,
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("the output stays open: {text}"),
+        }
+    }
+}
+
+impl Running {
+    fn launch(settings: &[(&str, &str)]) -> Self {
+        let mut server = Command::new(env!("CARGO_BIN_EXE_server"));
+        for name in PROVIDERS.iter().chain(&OTHERS) {
+            server.env_remove(name);
+        }
+        server.env("HTTP_BIND_ADDR", "127.0.0.1:0");
+        server.envs(settings.iter().copied());
+        server.stdin(Stdio::null());
+        server.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut program = server.spawn().unwrap();
+        Self {
+            stdout: lines(program.stdout.take().unwrap()),
+            stderr: lines(program.stderr.take().unwrap()),
+            program,
+            seen: String::new(),
+            address: None,
+        }
+    }
+
+    /// Returns once the program accepts connections, which it must do.
+    pub fn start(settings: &[(&str, &str)]) -> Self {
+        let mut running = Self::launch(settings);
+        let line = running.wait_for("listening");
+        let address = line.split("127.0.0.1:").nth(1).unwrap();
+        let port: String = address.chars().take_while(char::is_ascii_digit).collect();
+        running.address = Some(([127, 0, 0, 1], port.parse().unwrap()).into());
+        running
+    }
+
+    /// The next line of standard output with this text.
+    pub fn wait_for(&mut self, text: &str) -> String {
+        loop {
+            let Ok(line) = self.stdout.recv_timeout(PATIENCE) else {
+                let seen = &self.seen;
+                panic!("{text:?} is missing in: {seen}");
+            };
+            self.seen = format!("{}{line}\n", self.seen);
+            if line.contains(text) {
+                return line;
+            }
+        }
+    }
+
+    /// Sends a request and returns the complete reply.
+    pub fn send(&self, first: &str, headers: &str) -> String {
+        let mut stream = TcpStream::connect(self.address.unwrap()).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let request =
+            format!("{first} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    pub fn id(&self) -> u32 {
+        self.program.id()
+    }
+
+    /// Waits until the program ends by itself. Returns exit code, output and errors.
+    pub fn wait(mut self) -> (Option<i32>, String, String) {
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = self.program.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the program does not end");
+            thread::sleep(Duration::from_millis(10));
+        };
+        let stdout = self.seen.clone() + &rest(&self.stdout);
+        (status.code(), stdout, rest(&self.stderr))
+    }
+
+    /// Ends the program and returns its output. It must not have reported an error.
+    pub fn kill(mut self) -> String {
+        assert_eq!(self.program.try_wait().unwrap(), None, "ended by itself");
+        self.program.kill().unwrap();
+        let (_, stdout, stderr) = self.wait();
+        assert_eq!(stderr, "");
+        stdout
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Fails only if the program has already ended.
+        let _ended = self.program.kill();
+        let _status = self.program.wait();
+    }
+}
+
+/// Runs the program with settings that must stop it.
+pub fn start(settings: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    Running::launch(settings).wait()
+}

@@ -45,12 +45,25 @@ jobs:
       # Checks the program that would be deployed, which is built without the fakes.
       - name: The release server refuses a fake provider
         run: |
-          if output="$(EXECUTION_PROVIDER=fake-execution ./target/release/server 2>&1)"; then
+          # Without the time limit, a server that wrongly starts would run on.
+          if output="$(EXECUTION_PROVIDER=fake-execution timeout 20 ./target/release/server 2>&1)"; then
             echo "The server started with a fake provider."
             exit 1
           fi
           echo "${output}"
           grep -q 'EXECUTION_PROVIDER: unknown value' <<< "${output}"
+      - name: The release server starts, answers and stops
+        run: |
+          LOG_FORMAT=json timeout --foreground 60 ./target/release/server > server.log &
+          server=$!
+          trap 'kill "${server}" 2> /dev/null || true; cat server.log' EXIT
+          get=(curl --silent --show-error --fail --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused)
+          "${get[@]}" http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
+          "${get[@]}" http://127.0.0.1:8080/ready | grep -q '^{"status":"READY",'
+          # Passed on by timeout. Any other exit code than 0 fails this step.
+          kill -TERM "${server}"
+          wait "${server}"
+          grep -q '"message":"stopped"' server.log
 
   architecture:
     name: Architecture rules

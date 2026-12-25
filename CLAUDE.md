@@ -97,6 +97,6 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Run the backend | `cargo run -p server` (in `backend/`) |
 | Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo clippy --workspace --locked -- -D warnings` (normal build, without `test-support`), `cargo test --workspace --locked`, `cargo build --workspace --locked` |
 | Crate dependency rules | `npm run check:crates` |
-| Transaction and repository ownership rules | `npm run check:ownership` |
+| Transaction and repository ownership rules; no ports in `api` | `npm run check:ownership` |
 | JavaScript checks | `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test` |
 | Android bundle | `npm run build:check --workspace mobile` |
