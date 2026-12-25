@@ -2,6 +2,10 @@
 backend/target/
 backend/crates/
 
+# Generated; compared character by character by `npm run check:contracts`.
+contracts/openapi.json
+contracts/generated/
+
 node_modules/
 package-lock.json
 dist/
