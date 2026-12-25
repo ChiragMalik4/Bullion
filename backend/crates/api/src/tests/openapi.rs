@@ -236,16 +236,17 @@ fn both_answers_of_ready_are_described() {
     }
 }
 
-/// Compares a value with a schema. A server must also send nothing that is not described,
-/// so it is stricter than JSON Schema: no unknown fields, no unknown values of open enums.
+/// Compares a value with a schema. Stricter than JSON Schema in one way: a field that is not
+/// described is refused. `x-extensible-enum` is open, so it only needs to be a string.
 fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) {
     if schema.get("$ref").is_some() {
         return assert_matches(document, resolve(document, schema), value, place);
     }
-    for list in ["enum", "x-extensible-enum"] {
-        if let Some(values) = schema[list].as_array() {
-            assert!(values.contains(value), "{place}: {value} is not described");
-        }
+    if let Some(values) = schema["enum"].as_array() {
+        assert!(values.contains(value), "{place}: {value} is not described");
+    }
+    if schema.get("x-extensible-enum").is_some() {
+        assert!(value.is_string(), "{place}: {value} is not a string");
     }
     match schema["type"].as_str().unwrap() {
         "object" => {
@@ -287,6 +288,36 @@ fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) 
         }
         other => panic!("{place}: teach this test the type {other}"),
     }
+}
+
+#[test]
+fn an_open_enum_accepts_any_string_and_a_closed_one_only_its_values() {
+    let document = document();
+    let is_accepted = |name: &str, value: Value| {
+        let schema = &document["components"]["schemas"][name];
+        std::panic::catch_unwind(|| assert_matches(&document, schema, &value, name)).is_ok()
+    };
+    for (name, known) in [
+        ("CheckName", "PROVIDER_CONFIGURATION"),
+        ("FeatureName", "TRADING"),
+        ("ProblemCode", "NOT_FOUND"),
+        ("UnavailableReason", "STARTING"),
+    ] {
+        assert!(is_accepted(name, json!(known)), "{name}");
+        assert!(is_accepted(name, json!("ADDED_LATER")), "{name}");
+        for wrong in [
+            json!(7),
+            json!(true),
+            json!(null),
+            json!([known]),
+            json!({}),
+        ] {
+            assert!(!is_accepted(name, wrong.clone()), "{name}: {wrong}");
+        }
+    }
+    assert!(is_accepted("ServerStatus", json!("READY")));
+    assert!(!is_accepted("ServerStatus", json!("ADDED_LATER")));
+    assert!(!is_accepted("ServerStatus", json!(7)));
 }
 
 /// Status, content type, header and body are those of the described response.
