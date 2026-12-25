@@ -86,14 +86,15 @@ flowchart LR
 - [x] An unknown provider value fails startup with a clear error (tested).
 - [x] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy, including both providers set to `none`.
 - [x] Stub adapters report themselves unavailable and return `Unsupported`; `/ready` reports server readiness and feature availability separately (tested).
-- [ ] Domain crate unit tests cover the money arithmetic and state-machine transitions.
+- [x] Domain crate unit tests cover the money arithmetic and state-machine transitions.
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Gate:** OQ-019, OQ-044, OQ-065.
+**Gate:** OQ-019, OQ-044, OQ-065, OQ-098.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit and `watchlists` tables (others arrive with their phases).
 - SQLx offline metadata (`.sqlx/`) and the CI strategy from ARCHITECTURE §17.
+- First part of the `virtual` AccountProvider with its PostgreSQL adapter: opening an account, reading it and locking it ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). Order checks, holdings and portfolio reset follow in Phase 7. What the account code does without the tables of Phase 7 is OQ-098.
 - Register (creating the virtual account, its first portfolio with a ₹10,00,000 ledger credit, and a default watchlist), email verification with a six-digit code, login, sliding 30-day sessions with refresh rotation and reuse detection, logout, session list and per-device revocation, password reset, `/me`, account deletion.
 - Ed25519 token signing with the private key held only by the backend.
 - `EmailSender` port with a development adapter that sends nothing. The real email service is deferred to Phase 10 (OQ-085).
@@ -114,7 +115,7 @@ flowchart LR
 - `local` InstrumentProvider adapter + reference data for 50 companies with NSE/BSE listings, verified against the official files, with source and date recorded.
 - Instrument sync job (idempotent; preserves UUIDs; sets primary listings).
 - APIs: instrument search, instrument detail, security detail, company detail.
-- InstrumentProvider contract-test suite.
+- The `local` adapter passes the InstrumentProvider contract tests, which exist since Phase 2 and are extended where needed.
 
 **Completion criteria**
 - [ ] 50 companies loaded; each listing has a unique UUID and a mapping for every configured provider.
@@ -162,8 +163,8 @@ flowchart LR
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
 - Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items.
-- `paper` ExecutionProvider (priced from the quote `OrderService` passes to it) and `virtual` AccountProvider.
-- OrderService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
+- `paper` ExecutionProvider (priced from the quote `OrderService` passes to it), and the rest of the `virtual` AccountProvider: order checks, holdings and portfolio reset.
+- OrderService and SettlementService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
 - Portfolio reset and the read-only Portfolio History endpoints.
 - APIs: order preview, place, get and list; trades; account; ledger; holdings; portfolio summary; watchlists; `account_event` notifications.
 

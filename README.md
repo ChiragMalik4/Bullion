@@ -2,9 +2,9 @@
 
 **An Android-first Indian stock-market tracking and paper-trading app, built as an engineering portfolio project.**
 
-Bullion covers 50 companies listed on NSE and BSE. It provides streaming quotes, five-level market depth, historical charts, watchlists, and paper trading with ₹10,00,000 of virtual capital, plus holdings and realised/unrealised P&L.
+The goal is an app that covers 50 companies listed on NSE and BSE, with streaming quotes, five-level market depth, historical charts, watchlists, and paper trading with ₹10,00,000 of virtual capital, plus holdings and realised/unrealised P&L. **None of these features exists yet**; see [Status](#status).
 
-Company and exchange listing reference information uses verified real-world reference data, subject to applicable access and usage terms. All stock prices, historical price series, charts, market depth and trading activity are simulated in the initial release. Simulated data is always clearly labelled.
+Company and exchange listing reference information will come from verified real-world reference data, subject to applicable access and usage terms. All stock prices, historical price series, charts, market depth and trading activity will be simulated in the initial release, and simulated data will always be clearly labelled.
 
 Market-data sources sit behind provider ports, so licensed providers can later replace the simulated ones without rewriting the app, the domain logic or the API contracts.
 
@@ -24,6 +24,8 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Technology
 
+The planned stack. SQLx and WebSockets are not used yet, and nothing connects to PostgreSQL.
+
 | Area | Stack |
 |---|---|
 | Mobile | React Native · Expo · TypeScript · Expo Router |
@@ -34,6 +36,8 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 | Architecture | Hexagonal (ports and adapters) · modular monolith · monorepo |
 
 ## Architecture at a glance
+
+The planned system. The ports exist; the adapters are placeholders until their phase.
 
 ```mermaid
 flowchart LR

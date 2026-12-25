@@ -112,6 +112,8 @@ flowchart TB
     simcrate --> Domain
 ```
 
+This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `PasswordHasher`, `TokenIssuer`, `EmailSender` and `MarketClock` do not exist yet, and the adapters of the five provider ports are stubs. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
+
 Arrows show compile-time dependencies. The `server` crate may depend on all the others; only its two main edges are drawn. The full list is in §16.
 
 | Layer | Contains | May depend on | Must not depend on |
@@ -725,8 +727,8 @@ The simulated adapters are in-process and need little of this. These rules bind 
 
 | Layer | Error type | Example |
 |---|---|---|
-| Domain | `DomainError` (typed enum) | `InsufficientFunds`, `InvalidQuantity`, `IllegalStateTransition` |
-| Application | `AppError` wrapping domain, repository and provider errors | `MarketClosed`, `QuoteStale`, `NotFound`, `Conflict` |
+| Domain | `DomainError` (typed enum) | `Overflow`, `InvalidQuantity`, `IllegalStateTransition`. Too little cash is not an error but a `FundsCheck` result, which becomes a rejection code. |
+| Application | `AppError` (planned, arrives with the first use-case services), wrapping domain, repository and provider errors | `MarketClosed`, `QuoteStale`, `NotFound`, `Conflict` |
 | Infrastructure | `RepositoryError`, `ProviderError` | Unique violation, connection lost, vendor timeout |
 | Interface | HTTP problem details ([API_SPECIFICATION.md §3.5](API_SPECIFICATION.md)) / WS `error` frame; order business rejections are `201` with a `rejection_code` | `422 IDEMPOTENCY_KEY_REUSED` |
 
@@ -813,13 +815,13 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 
 **Modules within the monolith** ([ADR-0004](adr/0004-modular-monolith.md)): `identity`, `reference_data` (instruments), `market_data` (hub, history, indices), `trading` (orders, execution), `accounts` (ledger, holdings, portfolio), `watchlists`, `simulation`. Each module owns its tables and exposes services; modules call each other only through application services, never through each other's repositories.
 
-**Mobile structure (Proposed):** Expo Router route groups `(auth)` and `(app)/(tabs)` with tabs Markets, Watchlist, Portfolio and Orders, plus `instrument/[id]`. A typed API client is generated from `contracts/openapi.json`. A single WebSocket manager handles reference-counted subscriptions shared across screens. Libraries for server-state caching and charts are selected in Phase 8 (OQ-050, OQ-051).
+**Mobile structure (Proposed):** Expo Router route groups `(auth)` and `(app)/(tabs)` with tabs Markets, Watchlist, Portfolio and Orders, plus `instrument/[id]`. A thin typed API client uses the types generated from `contracts/openapi.json`. A single WebSocket manager handles reference-counted subscriptions shared across screens. Libraries for server-state caching and charts are selected in Phase 8 (OQ-050, OQ-051).
 
 ## 17. Testing strategy
 
-| Level | Scope | Tooling (candidates confirmed in Phase 1/2) |
+| Level | Scope | Tooling |
 |---|---|---|
-| Domain unit | Money arithmetic, WAC, gross/net/day P&L (including the worked example in API_SPECIFICATION §5.8), charges, state machine | `cargo test`; property-based tests (`proptest` candidate) for ledger and WAC invariants |
+| Domain unit | Money arithmetic, WAC, gross/net/day P&L (including the worked example in API_SPECIFICATION §5.8), charges, state machine | `cargo test`; property-based tests with `proptest`: money and orders since Phase 2, ledger and WAC invariants from Phase 7 |
 | Application | Services with in-memory fake adapters, fixed `Clock`, seeded IDs | `cargo test` |
 | **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | `application::test_support::contracts`, compiled only with the feature `test-support`. One macro per suite makes a test of every case, which fails if it does not finish in time. The in-memory fakes pass them; each real adapter must too. |
 | Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
@@ -831,7 +833,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | **WebSocket contract** (Confirmed, OQ-062) | Message structure, required fields and types, valid and invalid messages, price updates, several instruments, disconnection, reconnection ([API_SPECIFICATION.md §7.7](API_SPECIFICATION.md#77-contract-tests)); slow-consumer eviction | The same shared messages, checked by Rust and TypeScript tests |
 | Authentication | Rotation, reuse detection, revocation, several sessions per user, algorithm restriction, trading blocked until the email is verified | Integration tests with real Postgres |
 | Reset and deletion | Reset keeps watchlists and old rows and is safe to repeat; deletion leaves no row of the user | Integration tests with real Postgres |
-| Mobile | Components and hooks; formatting (₹, IST, Indian digit grouping) | Jest + React Native Testing Library (candidate) |
+| Mobile | Components and hooks; formatting (₹, IST, Indian digit grouping) | Jest + React Native Testing Library |
 | End-to-end | Register → verify email → buy → sell → P&L on an Android emulator, plus manual checks on a real device | Deferred to Phase 9 (Maestro or Detox candidate) |
 
 **SQLx compile-time checking and CI.** `query!`/`query_as!` macros check SQL against a database at compile time. Strategy (Proposed):
@@ -839,7 +841,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 2. Normal builds and IDE checks use `SQLX_OFFLINE=true`, so no database is needed.
 3. CI starts a Postgres service container, runs migrations, runs `cargo sqlx prepare --workspace --check` (which fails if the metadata is stale), and then runs the integration tests against that database.
 
-**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and starting the local PostgreSQL container. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Further checks are added as the code they check appears: Rust formatting, linting and tests; TypeScript type checking, linting and tests; drift checks for the WebSocket contract; build verification of the backend image and the Android app.
+**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and starting the local PostgreSQL container. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Still to come, each with the code it checks: SQLx metadata and integration tests against PostgreSQL, drift checks for the WebSocket contract, and builds of the backend image and the APK.
 
 ## 18. Environments and distribution
 

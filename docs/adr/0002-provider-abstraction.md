@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (ports and rules confirmed by the project owner; operation-level contracts Proposed) |
+| **Status** | Accepted (ports, rules and the port details in items 13 and 14 confirmed by the project owner). Details that belong to an open question keep the status given in [OPEN_QUESTIONS](../OPEN_QUESTIONS.md). |
 | **Date** | 2026-12-18; replacement guarantees and source separation clarified 2026-12-23; quote source, `none` pairs and account capabilities amended 2026-12-24; port details amended, and approval of providers added, 2026-12-25 |
 | **Related** | [ARCHITECTURE §5–§7](../ARCHITECTURE.md#5-provider-ports) · [COMPLIANCE_AND_DATA §4](../COMPLIANCE_AND_DATA.md#4-market-data-licensing-and-redistribution) · [ADR-0001](0001-hexagonal-architecture.md) |
 
