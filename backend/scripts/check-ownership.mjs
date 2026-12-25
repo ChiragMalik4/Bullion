@@ -7,10 +7,14 @@
 //
 // The probes must sit inside `application`, because the services will: tests outside the
 // crate cannot show what code within it may do.
+//
+// Also verifies that `api` receives services only: its sources may not name a port, the
+// approved providers or the access to a transaction (ARCHITECTURE §7.2). The compiler cannot
+// refuse this, because the server needs the same types to be public.
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -260,16 +264,59 @@ export function checkOwnership(backend = BACKEND) {
   }
 }
 
+/** Public types outside `ports` that hold ports or give access to a transaction. */
+const HOLDS_PORTS = ['ApprovedProviders', 'Providers', 'SettlementAccess'];
+
+const rustFiles = (folder) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.rs'))
+    .map((entry) => join(entry.parentPath, entry.name));
+
+/** Everything an interface crate may not name: the module `ports` and all it defines. */
+export function forbiddenInApi(portSources) {
+  const defined = portSources.flatMap((source) =>
+    [...source.matchAll(/^\s*pub trait (\w+)/gm)].map(([, name]) => name),
+  );
+  if (defined.length === 0) throw new Error('found no port');
+  return ['ports', ...defined, ...HOLDS_PORTS];
+}
+
+/** Finds forbidden names in the code of a file, but not in its comments. */
+export function findPortsInApi(file, source, forbidden) {
+  const names = new RegExp(`\\b(${forbidden.join('|')})\\b`, 'g');
+  return source.split(/\r?\n/).flatMap((line, index) => {
+    const code = line.replace(/\/\/.*$/, '');
+    return [...code.matchAll(names)].map(([name]) => `${file}:${index + 1} names ${name}`);
+  });
+}
+
+/** Reads the real sources of `api`. Its tests build services from fakes, so they are left out. */
+export function checkApi(backend = BACKEND) {
+  const ports = join(backend, 'crates', 'application', 'src', 'ports');
+  const forbidden = forbiddenInApi(rustFiles(ports).map((file) => readFileSync(file, 'utf8')));
+  const api = join(backend, 'crates', 'api', 'src');
+  const problems = [];
+  if (!/^#\[cfg\(test\)\]\r?\nmod tests;$/m.test(readFileSync(join(api, 'lib.rs'), 'utf8'))) {
+    problems.push('src/tests of api is not limited to tests');
+  }
+  for (const file of rustFiles(api)) {
+    const name = relative(api, file).replaceAll('\\', '/');
+    if (name.startsWith('tests/')) continue;
+    problems.push(...findPortsInApi(`api/src/${name}`, readFileSync(file, 'utf8'), forbidden));
+  }
+  return problems;
+}
+
 function main() {
-  const problems = checkOwnership();
+  const problems = [...checkApi(), ...checkOwnership()];
   if (problems.length > 0) {
-    console.error('Ownership rules violated (docs/adr/0008-unit-of-work-and-account-lock.md):');
+    console.error('Ownership rules violated (ADR-0008, ARCHITECTURE §7.2):');
     for (const p of problems) console.error(`  - ${p}`);
     process.exit(1);
   }
   const count = PROBES.length + NORMAL_BUILD_PROBES.length;
   console.log(
-    `Ownership rules hold: ${count} forbidden uses are refused, ${PROBES.length} of them also with test-support.`,
+    `Ownership rules hold: ${count} forbidden uses are refused, ${PROBES.length} of them also with test-support. The api crate names no port.`,
   );
 }
 

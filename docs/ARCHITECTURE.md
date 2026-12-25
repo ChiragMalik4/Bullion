@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-25 |
+| **Last updated** | 2026-12-26 |
 | **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
@@ -333,7 +333,7 @@ Server settings (Confirmed, OQ-093). Every setting has a default suitable for lo
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_FORMAT` | `text` | `json` for hosted deployments |
 
-Until the HTTP server exists (Phase 2, M6), these three are checked but have no effect.
+`LOG_LEVEL` applies to the Bullion crates. Libraries never log below `warn`, because their detailed output can contain what a client sent. `RUST_LOG` has no effect.
 
 **Bind address.** The right value depends on where the process runs:
 
@@ -376,13 +376,26 @@ flowchart LR
 
 ### 7.3 Startup validation
 
-The order is: read the settings, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2). Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. Items 1, 2 and 5 exist since M5, without the database. The others arrive with the instrument master, the simulator and the API.
+The order is: read the settings, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2). Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. The last step is to open `HTTP_BIND_ADDR`; an address that cannot be used is reported in the same way. Only then is anything written to standard output. Items 1, 2 and 5 exist since M5, without the database. The others arrive with the instrument master, the simulator and the API.
 
 1. Each configured adapter constructs successfully (credentials present). If it must be reachable, that is checked after the data-mode policy, when it connects.
 2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`. If the live provider is `none` or reports `UNAVAILABLE`, the server starts and trading is reported as unavailable (§7.5, §7.6). A live provider that works but has no bid/ask is refused; charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
 3. Every listing in the instrument master has a mapping for every configured market-data provider. Listings without a mapping are marked `data_unavailable` and excluded from subscriptions, and a warning is logged.
 4. The configured session mode, seed and parameters match the database's active simulation run ([MARKET_SIMULATION.md §9.2](MARKET_SIMULATION.md#92-demo-mode-proposed-oq-073)).
 5. The data-mode policy accepts the configured providers and the database (§7.5).
+
+**After the start** (Confirmed, OQ-096), the summary of settings and features is printed. With `LOG_FORMAT=json` it is one log line instead, so that standard output contains only JSON. The address in the `listening` line is the real one, also when the setting ends in port 0.
+
+**Connections and stopping** (Confirmed, OQ-096). `server/src/serve.rs` accepts the connections itself instead of using `axum::serve`, which has no time limit for headers or for stopping.
+
+| Event | What happens |
+|---|---|
+| The headers of a request are not complete after 10 s, or a connection sends nothing for 10 s | The connection is closed without a response |
+| First Ctrl-C or `SIGTERM` (on Windows, Ctrl-C or Ctrl-Break) | `/ready` answers `NOT_READY`, new connections are refused at once, and running requests may finish |
+| No request is running any more | Exit code 0 |
+| 8 s have passed, or a second signal arrives | Whatever is left is ended; exit code 1 if a request was cut off. Docker ends a container after 10 s. |
+
+Because new connections are refused at once, only a request that is already on an open connection can still see `NOT_READY`. The number of connections is not limited yet; that belongs to the hosting work in Phase 10.
 
 ### 7.4 What can be replaced, and what cannot
 
@@ -718,6 +731,20 @@ The simulated adapters are in-process and need little of this. These rules bind 
 | Interface | HTTP problem details ([API_SPECIFICATION.md §3.5](API_SPECIFICATION.md)) / WS `error` frame; order business rejections are `201` with a `rejection_code` | `422 IDEMPOTENCY_KEY_REUSED` |
 
 Rules: map errors once at the interface boundary; use stable machine-readable `code` values; log at the boundary with the request ID; never leak SQL, stack traces or vendor payloads; `5xx` responses carry the standard problem fields and the request ID, but no `detail`.
+
+**At the HTTP boundary** (since M6), a request passes these layers in the `api` crate, from the outside to the inside:
+
+1. **Request ID:** accepts or makes the ID and returns it with every response.
+2. **Log:** one line per request with `request_id`, `request_id_source` (`client` or `server`), `method`, `route`, `status`, `duration_ms` and, for an error, `code`. `5xx` is logged as `error`, a request for `/health` or `/ready` as `debug`, everything else as `info`. A client that leaves early is logged as `request aborted`.
+3. **Problem details:** writes the body of every error, including those of Axum. A response with an error status keeps its own body only if it is marked as documented, like the `503` of `/ready`.
+4. **Panics:** become `500 INTERNAL_ERROR`. The log shows where the panic happened, but not its message.
+5. **Router**, with the answers for unknown paths and methods.
+
+Logs never contain a path, query, header, body, client address or rejected request ID (NFR-OBS-01). `route` is the template, such as `/api/v1/orders/{id}`, or `unmatched`. An accepted client ID is logged, so clients must not put personal data in it.
+
+A request body is read only through `JsonBody`, which applies the limits of [API_SPECIFICATION.md §3.5](API_SPECIFICATION.md#35-errors). No endpoint uses it before Phase 3.
+
+`check:ownership` also fails if the `api` crate names a port, `ApprovedProviders` or the access to a transaction (§7.2).
 
 ## 14. Security
 

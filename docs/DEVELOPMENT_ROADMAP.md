@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24. Phase 2 in progress. |
-| **Last updated** | 2026-12-25 |
+| **Last updated** | 2026-12-26 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -78,14 +78,14 @@ flowchart LR
 | M3 | Ports and the domain types they need. The ownership design is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) (OQ-095). |
 | M4 | In-memory fakes and contract-test suites. What they prove, and what still needs PostgreSQL, is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove). |
 | M5 | Configuration, data-mode policy, stub adapters, composition root. No provider supplies data yet, and `MARKET_DATA_MODE=real` always fails startup. |
-| M6 | HTTP server |
+| M6 | HTTP server: `/health`, `/ready`, request IDs, structured logs, problem details, limits for slow clients, clean stop (OQ-096) |
 | M7 | Contract generation and CI drift check |
 | M8 | Documentation pass and clean-clone check |
 
 **Completion criteria**
 - [x] An unknown provider value fails startup with a clear error (tested).
 - [x] Every row of the table in ARCHITECTURE §7.5 is covered by a unit test of the data-mode policy, including both providers set to `none`.
-- [ ] Stub adapters report themselves unavailable and return `Unsupported`; `/ready` reports server readiness and feature availability separately (tested).
+- [x] Stub adapters report themselves unavailable and return `Unsupported`; `/ready` reports server readiness and feature availability separately (tested).
 - [ ] Domain crate unit tests cover the money arithmetic and state-machine transitions.
 - [ ] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 

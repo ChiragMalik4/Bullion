@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PROBES, batches, findProblems, insertProbes } from './check-ownership.mjs';
+import {
+  PROBES,
+  batches,
+  checkApi,
+  findPortsInApi,
+  findProblems,
+  forbiddenInApi,
+  insertProbes,
+} from './check-ownership.mjs';
 
 const probe = { rule: 'a rule', place: 'HERE', code: 'forbidden();', error: 'E0599' };
 const expected = [{ ...probe, file: 'src/a.rs', line: 2 }];
@@ -42,4 +50,24 @@ test('every probe is compiled once, and move and borrow errors on their own', ()
 
 test('every rule has its own name', () => {
   assert.equal(new Set(PROBES.map((p) => p.rule)).size, PROBES.length);
+});
+
+test('api may not name a port, a repository, a transaction or the providers', () => {
+  const forbidden = forbiddenInApi(['pub trait OrderUnitOfWork: Send {', '  pub trait Clock {']);
+  const find = (code) => findPortsInApi('a.rs', code, forbidden);
+  for (const [code, name] of [
+    ['use application::ports;', 'ports'],
+    ['use application::{ports::X, Feature};', 'ports'],
+    ['fn f(tx: Box<dyn OrderUnitOfWork>) {}', 'OrderUnitOfWork'],
+    ['providers: Arc<ApprovedProviders>,', 'ApprovedProviders'],
+    ['fn f(access: SettlementAccess) {}', 'SettlementAccess'],
+  ]) {
+    assert.deepEqual(find(`\n${code}`), [`a.rs:2 names ${name}`]);
+  }
+  assert.deepEqual(find('use application::ReadinessService; // never ports'), []);
+  assert.throws(() => forbiddenInApi(['struct NoPort;']));
+});
+
+test('the ports of the application are found, and api names none', () => {
+  assert.deepEqual(checkApi(), []);
 });

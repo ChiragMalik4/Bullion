@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend checks its settings, reports that no provider works yet, and exits. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no provider works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -106,7 +106,7 @@ Change the password in `.env` before starting the database for the first time. `
 npm run db:up
 npm run db:down           # stops it and keeps the data
 
-# Backend: for now it checks its settings, prints a summary and exits
+# Backend, on http://127.0.0.1:8080. Try /health and /ready; Ctrl-C stops it.
 cd backend
 cargo run -p server
 
@@ -128,11 +128,11 @@ The server reads environment variables only; `.env` is for Docker Compose. None 
 | `LIVE_MARKET_DATA_PROVIDER` | `simulated`; `none` only in real mode | `simulated` |
 | `EXECUTION_PROVIDER` | `paper` | `paper` |
 | `ACCOUNT_PROVIDER` | `virtual` | `virtual` |
-| `HTTP_BIND_ADDR` | IP address and port; no effect yet | `127.0.0.1:8080` |
-| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace`; no effect yet | `info` |
-| `LOG_FORMAT` | `text`, `json`; no effect yet | `text` |
+| `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |
+| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` | `info` |
+| `LOG_FORMAT` | `text`, `json` | `text` |
 
-An empty or unknown value stops the start with exit code 1. Details are in [Architecture §7](docs/ARCHITECTURE.md#7-provider-selection-and-dependency-injection).
+An empty or unknown value, or an address that is in use, stops the start with exit code 1. Details are in [Architecture §7](docs/ARCHITECTURE.md#7-provider-selection-and-dependency-injection).
 
 ### Checks
 
@@ -144,7 +144,7 @@ npm run lint
 npm run typecheck
 npm run test
 npm run check:crates                       # crate dependency rules
-npm run check:ownership                    # who may write what in a transaction
+npm run check:ownership                    # transaction ownership; no ports in the api crate
 npm run build:check --workspace mobile     # Android JavaScript bundle
 npm audit --audit-level=high
 cd mobile && npx expo install --check && npx --yes expo-doctor@1.21.9
