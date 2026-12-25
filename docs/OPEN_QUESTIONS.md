@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0 and 1 approved by the owner; Phase 2 in progress |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; Phase 3 not started |
 | **Last updated** | 2026-12-26 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
@@ -178,3 +178,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-26 | Milestone M5 approved; M6 plan approved with nine decisions. Added and confirmed OQ-096. Seven transport-level error codes are Confirmed (API §3.5). The `api` crate gets IDs and readiness from two services, and a check refuses ports in it. |
 | 2026-12-26 | Milestone M6 approved; M7 plan approved with amendments A1 to A7. Added and confirmed OQ-097. |
 | 2026-12-26 | Milestone M7 approved; M8 plan approved. The roadmap now divides the `virtual` account provider between Phases 3 and 7. Added OQ-098 as Proposed. No other status changed. |
+| 2026-12-26 | Milestone M8 approved; Phase 2 approved by the owner as complete. Phase 3 is neither started nor approved. OQ-098 stays Proposed and is to be settled during the planning of Phase 3. No decision status changed. |
