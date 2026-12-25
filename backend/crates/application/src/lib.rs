@@ -8,6 +8,8 @@ mod data_mode;
 mod features;
 pub mod ports;
 mod providers;
+mod readiness;
+mod request_ids;
 mod settlement;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -22,4 +24,6 @@ pub use capabilities::{
 pub use data_mode::{DataModeViolation, DataSources, Feed, MarketDataMode, check_data_mode};
 pub use features::{Feature, FeatureReport, FeatureStatus, ProviderCapabilities, feature_report};
 pub use providers::{ApprovalError, ApprovedProviders, Providers};
+pub use readiness::{Readiness, ReadinessService};
+pub use request_ids::RequestIdService;
 pub use settlement::SettlementAccess;

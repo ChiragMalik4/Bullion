@@ -28,16 +28,25 @@ api = { path = "crates/api" }
 
 # Third-party crates approved for Phase 2, added when first used.
 async-trait = "0.1"
+# HTTP/1.1 only. No "query", "form" or "macros" until something needs them.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 # "alloc" provides BoxStream.
 futures-core = { version = "0.3", default-features = false, features = ["alloc"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1.12"
 rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 thiserror = "2.0"
 # Default features stay off: they include reading the system clock, which only the Clock
 # adapter may do (see clippy.toml).
 time = { version = "0.3", default-features = false }
 tokio = { version = "1.55", default-features = false }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.6", default-features = false, features = ["catch-panic"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# No "env-filter": LOG_LEVEL is the only setting, and RUST_LOG must not override it.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "registry", "std"] }
 # No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).
 uuid = "1.30"
 
