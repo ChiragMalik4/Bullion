@@ -1,0 +1,360 @@
+//! The document follows its rules, and the server does what the document says.
+
+use std::collections::BTreeSet;
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::get;
+use serde_json::{Value, json};
+
+use super::client::{Reply, Server};
+use super::{Fixture, with_routes};
+
+const OPEN: [&str; 4] = [
+    "CheckName",
+    "FeatureName",
+    "ProblemCode",
+    "UnavailableReason",
+];
+const BARE: [(&str, &str); 3] = [
+    ("400", "BareBadRequest"),
+    ("414", "BareUriTooLong"),
+    ("431", "BareHeadersTooLarge"),
+];
+/// The largest whole number that JavaScript represents exactly.
+const MAX_SAFE: u64 = (1 << 53) - 1;
+
+fn document() -> Value {
+    serde_json::from_str(&crate::openapi_json().unwrap()).unwrap()
+}
+
+fn keys(value: &Value) -> Vec<&str> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+fn operations(document: &Value) -> Vec<(String, &Value)> {
+    let mut found = Vec::new();
+    for (path, methods) in document["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            found.push((format!("{method} {path}"), operation));
+        }
+    }
+    found
+}
+
+/// Follows a reference into the components.
+fn resolve<'a>(document: &'a Value, value: &'a Value) -> &'a Value {
+    let Some(target) = value.get("$ref") else {
+        return value;
+    };
+    let pointer = target.as_str().unwrap().strip_prefix('#').unwrap();
+    document
+        .pointer(pointer)
+        .unwrap_or_else(|| panic!("{pointer} is missing"))
+}
+
+/// Calls `check` with every object in the document and the place where it is.
+fn visit(value: &Value, place: &str, check: &mut impl FnMut(&str, &Value)) {
+    match value {
+        Value::Object(members) => {
+            check(place, value);
+            for (name, member) in members {
+                visit(member, &format!("{place}/{name}"), check);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                visit(item, place, check);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Anything new must be added here on purpose.
+#[test]
+fn nothing_becomes_public_by_accident() {
+    let document = document();
+    let found = operations(&document);
+    let names: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["get /health", "get /ready"]);
+    let schemas = [
+        "CheckName",
+        "CheckStatus",
+        "FeatureName",
+        "FeatureState",
+        "FeatureStatus",
+        "Health",
+        "HealthStatus",
+        "Problem",
+        "ProblemCode",
+        "Readiness",
+        "ReadinessCheck",
+        "RequestId",
+        "ServerStatus",
+        "UnavailableReason",
+    ];
+    assert_eq!(keys(&document["components"]["schemas"]), schemas);
+    assert_eq!(keys(&document["info"]), ["description", "title", "version"]);
+    assert_eq!(document["info"]["version"], "1.0.0");
+}
+
+#[test]
+fn values_are_safe_for_javascript_and_never_optional_and_nullable() {
+    let document = document();
+    let is_nullable = |schema: &Value| {
+        let text = schema.to_string();
+        text.contains(r#""null""#)
+    };
+    visit(&document, "", &mut |place, value| {
+        let kind = &value["type"];
+        assert_ne!(kind, "number", "{place} is a floating-point number");
+        if kind == "integer" {
+            let max = value["maximum"].as_u64();
+            assert!(
+                max.is_some_and(|max| max <= MAX_SAFE),
+                "{place} has no safe maximum"
+            );
+            assert!(value["minimum"].is_i64(), "{place} has no minimum");
+        }
+        if kind == "object" {
+            let required = value["required"].as_array().cloned().unwrap_or_default();
+            for (name, property) in value["properties"].as_object().unwrap() {
+                let is_optional = !required.contains(&json!(name));
+                let is_both = is_optional && is_nullable(property);
+                assert!(!is_both, "{place}/{name} is optional and nullable");
+            }
+        }
+    });
+}
+
+#[test]
+fn enums_that_can_grow_are_open_and_no_others() {
+    let document = document();
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    let mut open = Vec::new();
+    for (name, schema) in schemas {
+        if schema.get("x-extensible-enum").is_some() {
+            assert!(schema.get("enum").is_none(), "{name} is open and closed");
+            assert_eq!(schema["type"], "string");
+            open.push(name.as_str());
+        }
+    }
+    assert_eq!(open, OPEN);
+}
+
+/// The server prints these names, too.
+#[test]
+fn features_and_reasons_have_one_name_everywhere() {
+    use application::{Feature, UnavailableReason as Reason};
+    let document = document();
+    let values = |name: &str| document["components"]["schemas"][name]["x-extensible-enum"].clone();
+    let features = [
+        Feature::Instruments,
+        Feature::HistoricalData,
+        Feature::LiveQuotes,
+        Feature::MarketDepth,
+        Feature::Trading,
+    ];
+    let reasons = [
+        Reason::NotImplemented,
+        Reason::Disabled,
+        Reason::NotSupported,
+        Reason::Starting,
+        Reason::DependencyUnavailable,
+    ];
+    assert_eq!(
+        json!(features.map(crate::feature_name)),
+        values("FeatureName")
+    );
+    assert_eq!(
+        json!(reasons.map(crate::reason_name)),
+        values("UnavailableReason")
+    );
+}
+
+#[test]
+fn every_operation_describes_the_shared_parts() {
+    let document = document();
+    let parameter = json!([{ "$ref": "#/components/parameters/RequestId" }]);
+    let header = json!({ "X-Request-Id": { "$ref": "#/components/headers/RequestId" } });
+    let mut ids = BTreeSet::new();
+    for (name, operation) in operations(&document) {
+        assert!(
+            ids.insert(operation["operationId"].as_str().unwrap()),
+            "{name}"
+        );
+        assert_eq!(operation["parameters"], parameter, "{name}");
+        let responses = &operation["responses"];
+        assert!(responses.get("default").is_none(), "{name}");
+        for (status, component) in BARE {
+            let expected = json!({ "$ref": format!("#/components/responses/{component}") });
+            assert_eq!(responses[status], expected, "{name}");
+            let bare = resolve(&document, &responses[status]);
+            assert_eq!(keys(bare), ["description"], "{name} {status}");
+        }
+        for (status, response) in responses.as_object().unwrap() {
+            if BARE.iter().any(|(bare, _)| bare == status) {
+                continue;
+            }
+            let response = resolve(&document, response);
+            assert_eq!(response["headers"], header, "{name} {status}");
+            let problem = json!({ "$ref": "#/components/schemas/Problem" });
+            for (content_type, content) in response["content"].as_object().unwrap() {
+                let is_problem = content["schema"] == problem;
+                let is_declared = content_type == "application/problem+json";
+                assert_eq!(is_problem, is_declared, "{name} {status}");
+            }
+        }
+        let internal = json!({ "$ref": "#/components/responses/InternalError" });
+        assert_eq!(responses["500"], internal, "{name}");
+    }
+    let components = &document["components"];
+    assert_eq!(components["headers"]["RequestId"]["required"], true);
+    let parameter = &components["parameters"]["RequestId"];
+    assert_eq!(
+        (&parameter["required"], &parameter["in"]),
+        (&json!(false), &json!("header"))
+    );
+}
+
+#[test]
+fn both_answers_of_ready_are_described() {
+    let document = document();
+    let responses = &document["paths"]["/ready"]["get"]["responses"];
+    assert_eq!(keys(responses), ["200", "400", "414", "431", "500", "503"]);
+    let body = json!({ "application/json": {
+        "schema": { "$ref": "#/components/schemas/Readiness" }
+    }});
+    for status in ["200", "503"] {
+        assert_eq!(responses[status]["content"], body, "{status}");
+    }
+}
+
+/// Compares a value with a schema. A server must also send nothing that is not described,
+/// so it is stricter than JSON Schema: no unknown fields, no unknown values of open enums.
+fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) {
+    if schema.get("$ref").is_some() {
+        return assert_matches(document, resolve(document, schema), value, place);
+    }
+    for list in ["enum", "x-extensible-enum"] {
+        if let Some(values) = schema[list].as_array() {
+            assert!(values.contains(value), "{place}: {value} is not described");
+        }
+    }
+    match schema["type"].as_str().unwrap() {
+        "object" => {
+            let properties = schema["properties"].as_object().unwrap();
+            for name in schema["required"].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert!(value.get(name).is_some(), "{place}/{name} is missing");
+            }
+            for (name, member) in value.as_object().unwrap() {
+                let place = format!("{place}/{name}");
+                let property = properties.get(name);
+                let property = property.unwrap_or_else(|| panic!("{place} is not described"));
+                assert_matches(document, property, member, &place);
+            }
+        }
+        "array" => {
+            for item in value.as_array().unwrap() {
+                assert_matches(document, &schema["items"], item, place);
+            }
+        }
+        "string" => {
+            let text = value.as_str().unwrap_or_else(|| panic!("{place}: {value}"));
+            if let Some(pattern) = schema["pattern"].as_str() {
+                assert_eq!(
+                    pattern, "^[A-Za-z0-9_-]{1,64}$",
+                    "teach this test the pattern"
+                );
+                let is_allowed = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
+                assert!((1..=64).contains(&text.len()) && text.chars().all(is_allowed));
+            }
+        }
+        "integer" => {
+            let number = value.as_u64().unwrap_or_else(|| panic!("{place}: {value}"));
+            let limits = [&schema["minimum"], &schema["maximum"]].map(|l| l.as_u64().unwrap());
+            assert!(
+                (limits[0]..=limits[1]).contains(&number),
+                "{place}: {number}"
+            );
+        }
+        other => panic!("{place}: teach this test the type {other}"),
+    }
+}
+
+/// Status, content type, header and body are those of the described response.
+fn assert_described(document: &Value, response: &Value, reply: &Reply) {
+    let response = resolve(document, response);
+    let content = response["content"].as_object().unwrap();
+    let content_type = reply.header("content-type").unwrap();
+    let schema = content.get(content_type);
+    let schema = &schema.unwrap_or_else(|| panic!("{content_type} is not described"))["schema"];
+    assert_matches(document, schema, &reply.json(), "");
+    let header = resolve(document, &response["headers"]["X-Request-Id"]);
+    assert_matches(
+        document,
+        &header["schema"],
+        &json!(reply.request_id()),
+        "X-Request-Id",
+    );
+}
+
+#[tokio::test]
+async fn the_server_answers_as_described() {
+    let document = document();
+    let fixture = Fixture::new();
+    let server = fixture.serve().await;
+    let get = async |path: &str, status: u16| {
+        let reply = server.get(path).await;
+        assert_eq!(reply.status, status);
+        let responses = &document["paths"][path]["get"]["responses"];
+        assert_described(&document, &responses[status.to_string()], &reply);
+    };
+    get("/health", 200).await;
+    get("/ready", 200).await;
+    // An optional field appears.
+    let mode = application::test_support::fakes::Mode::Unavailable(
+        application::UnavailableReason::Starting,
+    );
+    fixture.execution.set_mode(mode);
+    get("/ready", 200).await;
+    fixture.readiness.begin_shutdown();
+    get("/ready", 503).await;
+    get("/health", 200).await;
+}
+
+/// The errors have the described body, also where no operation can mention them.
+#[tokio::test]
+async fn problems_are_as_described() {
+    let document = document();
+    let internal = json!({ "$ref": "#/components/responses/InternalError" });
+    let fails = async || StatusCode::INTERNAL_SERVER_ERROR;
+    let app = with_routes(Router::new().route("/fails", get(fails)));
+    let server = Server::start(app).await;
+    let reply = server.get("/fails").await;
+    assert_eq!(reply.status, 500);
+    assert_described(&document, &internal, &reply);
+
+    let server = Fixture::new().serve().await;
+    for (request, status, code) in [
+        ("GET /unknown", 404, "NOT_FOUND"),
+        ("POST /ready", 405, "METHOD_NOT_ALLOWED"),
+    ] {
+        let reply = server.send(request, &[], "").await;
+        assert_eq!(
+            (reply.status, &reply.json()["code"]),
+            (status, &json!(code))
+        );
+        assert_described(&document, &internal, &reply);
+        let text = document["info"]["description"].as_str().unwrap();
+        assert!(text.contains(&status.to_string()) && text.contains(code));
+        assert_eq!(reply.header("allow").is_some(), status == 405);
+    }
+}

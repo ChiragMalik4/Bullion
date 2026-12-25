@@ -11,10 +11,15 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, IntoResponseParts, Response, ResponseParts};
 use serde::Serialize;
+use utoipa::ToSchema;
 
-use crate::request_id::RequestId;
+use crate::request_id::{RequestId, RequestIdText};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// The comments on the types below with `ToSchema` are published in the contract.
+
+/// What went wrong. More codes will be added; treat an unknown one by its HTTP status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum ProblemCode {
     MalformedRequest,
     NotFound,
@@ -22,6 +27,7 @@ pub(crate) enum ProblemCode {
     RequestTimeout,
     PayloadTooLarge,
     UnsupportedMediaType,
+    #[serde(rename = "INTERNAL_ERROR")]
     Internal,
 }
 
@@ -30,15 +36,22 @@ pub(crate) enum ProblemCode {
 #[derive(Clone, Copy)]
 pub(crate) struct NotAProblem;
 
-#[derive(Serialize)]
-struct Problem<'a> {
+/// An error as RFC 9457 problem details.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct Problem<'a> {
+    /// Identifies the kind of problem. Not an address to open.
+    #[schema(format = "uri")]
     r#type: String,
     title: &'static str,
+    /// The HTTP status, repeated.
+    #[schema(minimum = 400, maximum = 599)]
     status: u16,
-    code: &'static str,
+    code: ProblemCode,
+    /// Missing for errors of the server.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     detail: Option<&'static str>,
-    request_id: &'a str,
+    request_id: RequestIdText<'a>,
 }
 
 impl ProblemCode {
@@ -144,9 +157,9 @@ pub(crate) async fn render(
         ),
         title: code.title(),
         status: code.status().as_u16(),
-        code: code.code(),
+        code,
         detail: code.detail(),
-        request_id: id.as_str(),
+        request_id: id.as_text(),
     };
     let mut rendered = (code.status(), Extension(code), Json(problem)).into_response();
     let headers = rendered.headers_mut();

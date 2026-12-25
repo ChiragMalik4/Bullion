@@ -6,11 +6,18 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::AppState;
 
 pub(crate) const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_LENGTH: usize = 64;
+
+/// Identifies one request in responses and logs.
+#[derive(Serialize, ToSchema)]
+#[schema(as = RequestId, min_length = 1, max_length = 64, pattern = "^[A-Za-z0-9_-]{1,64}$")]
+pub(crate) struct RequestIdText<'a>(&'a str);
 
 #[derive(Clone)]
 pub(crate) struct RequestId {
@@ -21,6 +28,10 @@ pub(crate) struct RequestId {
 impl RequestId {
     pub(crate) fn as_str(&self) -> &str {
         &self.value
+    }
+
+    pub(crate) fn as_text(&self) -> RequestIdText<'_> {
+        RequestIdText(&self.value)
     }
 
     /// The ID sent by the client, if it sent exactly one and it is acceptable.
