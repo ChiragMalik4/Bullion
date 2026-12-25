@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use super::client::{Reply, Server};
 use super::{Fixture, with_routes};
+use crate::health::CheckName;
+use crate::problem::ProblemCode;
 
 const OPEN: [&str; 4] = [
     "CheckName",
@@ -176,6 +178,86 @@ fn features_and_reasons_have_one_name_everywhere() {
         json!(reasons.map(crate::reason_name)),
         values("UnavailableReason")
     );
+}
+
+/// The document lists exactly the values of the server. [`assert_matches`] cannot check this,
+/// because it must accept values that are not documented yet.
+fn assert_lists_exactly(document: &Value, name: &str, server: &[Value]) {
+    let documented = document["components"]["schemas"][name]["x-extensible-enum"]
+        .as_array()
+        .unwrap();
+    for value in server {
+        assert!(documented.contains(value), "{name}: {value} is missing");
+    }
+    for value in documented {
+        assert!(server.contains(value), "{name}: {value} does not exist");
+    }
+    assert_eq!(documented.len(), server.len(), "{name} has a value twice");
+}
+
+/// Goes through every code. A new one does not compile until it is added here, and one that
+/// no other leads to is reported as documented without existing.
+fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
+    use ProblemCode as Code;
+    match last {
+        None => Some(Code::MalformedRequest),
+        Some(Code::MalformedRequest) => Some(Code::NotFound),
+        Some(Code::NotFound) => Some(Code::MethodNotAllowed),
+        Some(Code::MethodNotAllowed) => Some(Code::RequestTimeout),
+        Some(Code::RequestTimeout) => Some(Code::PayloadTooLarge),
+        Some(Code::PayloadTooLarge) => Some(Code::UnsupportedMediaType),
+        Some(Code::UnsupportedMediaType) => Some(Code::Internal),
+        Some(Code::Internal) => None,
+    }
+}
+
+/// As [`code_after`], for the checks of `/ready`.
+fn check_after(last: Option<&CheckName>) -> Option<CheckName> {
+    match last {
+        None => Some(CheckName::ProviderConfiguration),
+        Some(CheckName::ProviderConfiguration) => None,
+    }
+}
+
+/// The codes are read from real responses. The log uses the same names.
+#[tokio::test]
+async fn the_document_lists_exactly_the_problem_codes_of_the_server() {
+    let codes: Vec<_> =
+        std::iter::successors(code_after(None), |last| code_after(Some(last))).collect();
+    let mut routes = Router::new();
+    for &code in &codes {
+        routes = routes.route(&format!("/{}", code.code()), get(async move || code));
+    }
+    let server = Server::start(with_routes(routes)).await;
+    let mut sent = Vec::new();
+    for code in codes {
+        let reply = server.get(&format!("/{}", code.code())).await;
+        let name = reply.json()["code"].clone();
+        assert_eq!(name, code.code());
+        sent.push(name);
+    }
+    assert_lists_exactly(&document(), "ProblemCode", &sent);
+}
+
+#[tokio::test]
+async fn the_document_lists_exactly_the_check_names_of_the_server() {
+    let names: Vec<_> = std::iter::successors(check_after(None), |last| check_after(Some(last)))
+        .map(|name| json!(name))
+        .collect();
+    assert_lists_exactly(&document(), "CheckName", &names);
+
+    let fixture = Fixture::new();
+    let server = fixture.serve().await;
+    for status in [200, 503] {
+        let reply = server.get("/ready").await;
+        assert_eq!(reply.status, status);
+        let checks = reply.json()["checks"].as_array().unwrap().clone();
+        assert!(!checks.is_empty());
+        for check in checks {
+            assert!(names.contains(&check["name"]), "{check} is not described");
+        }
+        fixture.readiness.begin_shutdown();
+    }
 }
 
 #[test]
