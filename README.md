@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, in progress.** Phase 1 is complete: the repository contains the project skeleton, tooling and CI. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no provider works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26; Phase 3 has not started. The repository contains the project skeleton, tooling, CI and the backend foundations. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no provider works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 

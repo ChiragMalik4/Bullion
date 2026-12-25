@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24. Phase 2 in progress. |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 has not started. |
 | **Last updated** | 2026-12-26 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
@@ -59,7 +59,7 @@ flowchart LR
 - [x] Crate dependency direction is enforced (only the edges allowed in ARCHITECTURE §16; checked by a CI script).
 - [x] README development instructions updated.
 
-## Phase 2 — Backend foundations *(current)*
+## Phase 2 — Backend foundations *(approved 2026-12-26)*
 **Gate:** OQ-061, OQ-063 and OQ-064, all Confirmed on 2026-12-24. The owner approved the Phase 2 plan on 2026-12-24.
 **Deliverables**
 - Configuration loading and validation; composition root with provider selection by environment variables (each adapter can be a stub that reports itself unavailable); the central data-mode policy; feature availability.
