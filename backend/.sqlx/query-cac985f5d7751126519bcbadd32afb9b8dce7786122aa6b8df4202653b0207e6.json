@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO market_data_mode (mode, set_at) VALUES ($1, $2)\n             ON CONFLICT (only_row) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cac985f5d7751126519bcbadd32afb9b8dce7786122aa6b8df4202653b0207e6"
+}
