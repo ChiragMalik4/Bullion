@@ -146,7 +146,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 
 #### M4 — Registration and `/me`
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
-- **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
+- **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
 - **Limitation:** no verification email is sent until M6, where users registered earlier can request a code.
 - **Modules:** `application` (`AuthService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
 - **Tests:** a failure at each step stores nothing; parallel registrations with one email, also in other letter case, create one user; a missing declaration is refused; the ledger invariant; a token of an unknown user is refused safely.
@@ -245,7 +245,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
 
 ## Phase 7 — Paper trading and ledger
-**Gate:** OQ-014, OQ-017, OQ-022, OQ-103. (OQ-099, on watchlist entries and the default watchlist, was Confirmed on 2026-12-27.)
+**Gate:** OQ-014, OQ-017, OQ-022. (OQ-099 and OQ-103, on watchlist entries and the default watchlist, were Confirmed on 2026-12-27.)
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
 - Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (a listing with its security, OQ-099); the foreign key from ledger entries to trades.
@@ -265,6 +265,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Archived portfolios are readable, absent from the normal lists, unchanged by later price moves, and cannot be modified (tested).
 - [ ] An unverified user cannot place an order (tested).
 - [ ] Two devices signed in to one account see the same state after an order from either (tested).
+- [ ] Watchlist rules hold, also under parallel requests: exactly one default per user, chosen by the user or promoted by display order after a deletion; the last list cannot be deleted; a security appears once per list, whichever exchange was selected (tested).
 - [ ] All order rejection codes covered by tests.
 - [ ] Every contract test postponed in Phase 3 runs on PostgreSQL, and the list of postponed cases is empty ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7)).
 

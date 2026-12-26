@@ -94,11 +94,12 @@ Authentication (identity) is separate from the virtual account (money and holdin
 
 | ID | Requirement | Scope | Status |
 |---|---|---|---|
-| FR-WL-01 | Users must be able to create, rename, reorder and delete watchlists. Deleting one deletes no security and no holding. The default watchlist can be renamed. It can be deleted if another watchlist exists, and another existing one then becomes the default. The last remaining watchlist cannot be deleted. | MVP | Confirmed (OQ-019, OQ-099) / Proposed (reordering; which one becomes the default, OQ-103) |
+| FR-WL-01 | Users must be able to create, rename, reorder and delete watchlists. Deleting one deletes no security and no holding. The default watchlist can be renamed. It can be deleted if another watchlist exists; the first remaining one in the saved display order then becomes the default automatically, without a selection dialog. The last remaining watchlist cannot be deleted. | MVP | Confirmed (OQ-019, OQ-099, OQ-103) / Proposed (reordering) |
 | FR-WL-02 | Users must be able to add, remove and reorder entries in a watchlist. An entry is a listing that the user selects, on NSE or BSE, and belongs to its security (ISIN). A watchlist must not contain the same security twice, not even through different listings. Different watchlists may contain the same security. | MVP | Confirmed (OQ-019, OQ-099) / Proposed (reordering) |
 | FR-WL-03 | Limits: 10 watchlists per user, 50 securities per watchlist. | MVP | Confirmed (OQ-019) |
 | FR-WL-04 | A new user receives one empty watchlist named `Watchlist`, which is their default. | MVP | Confirmed (OQ-019) |
 | FR-WL-05 | Watchlist rows show live quotes via WebSocket subscription. | MVP | Confirmed |
+| FR-WL-06 | A user has exactly one default watchlist and must be able to make any of their existing watchlists the default. | MVP | Confirmed (OQ-103) |
 
 ## 8. Paper orders (ORD)
 

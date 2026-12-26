@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099. |
+| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099 and OQ-103. |
 | **Last updated** | 2026-12-27 |
 | **Related** | [ADR-0003](adr/0003-postgresql-database.md) · [ARCHITECTURE §11](ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
@@ -277,7 +277,7 @@ Session times (09:15–15:30 IST and so on) are configuration, not table data, i
 
 ### 4.3 Watchlists module
 
-**`watchlists`**: `id uuid PK`, `user_id uuid FK → users ON DELETE CASCADE`, `name text NOT NULL CHECK (length(name) BETWEEN 1 AND 40)`, `position int NOT NULL`, `is_default boolean NOT NULL`, timestamps. `UNIQUE (user_id, lower(name))`; `UNIQUE (user_id) WHERE is_default`: at most one default per user.
+**`watchlists`**: `id uuid PK`, `user_id uuid FK → users ON DELETE CASCADE`, `name text NOT NULL CHECK (length(name) BETWEEN 1 AND 40)`, `position int NOT NULL`, `is_default boolean NOT NULL`, timestamps. `UNIQUE (user_id, lower(name))`; `UNIQUE (user_id) WHERE is_default`: at most one default per user. `UNIQUE (user_id, position)`, checked at the commit so that lists can change places: the display order is never ambiguous.
 
 **`watchlist_items`**: `watchlist_id uuid FK → watchlists ON DELETE CASCADE`, `instrument_id uuid NOT NULL` (the selected listing), `security_id uuid NOT NULL` (its security), `position int NOT NULL`, `added_at timestamptz`. PK `(watchlist_id, security_id)`. Composite FK `(instrument_id, security_id)` → `instruments (id, security_id)`. Created in Phase 7.
 
@@ -288,7 +288,12 @@ The limits of 10 lists and 50 entries (Confirmed, OQ-019) are enforced in the ap
 - The composite foreign key makes it impossible for the listing and the security to disagree, as for `trades` (§4.5).
 - An index has no security, so it cannot be an entry.
 
-**Default list (Confirmed, OQ-099).** The list created at registration is the default. It can be renamed. It can be deleted if the user has another list, which then becomes the default in the same transaction. The last remaining list cannot be deleted, except together with the user (§4.8). The application enforces these rules while it holds the lock on the user's row, so two parallel deletions cannot remove the last list. Which list becomes the default is OQ-103. The columns and keys in this section are the Proposed way to enforce the confirmed rules.
+**Default list (Confirmed, OQ-099, OQ-103).** A user has exactly one default list.
+- The list created at registration is the default at first. The user can make any other of their lists the default, which does not change the display order.
+- The default list can be renamed, and deleted if the user has another one. The remaining list with the lowest `position` then becomes the default in the same transaction.
+- The last remaining list cannot be deleted, except together with the user (§4.8).
+
+The index guarantees at most one default; the application guarantees that there is always one. It creates, deletes, reorders and changes the default while it holds the lock on the user's row, so parallel requests can neither remove the last list nor leave the user without a default. The columns and keys in this section are the Proposed way to enforce the confirmed rules.
 
 ### 4.4 Accounts module
 
