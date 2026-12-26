@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards. |
-| **Last updated** | 2026-12-23 |
+| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11. |
+| **Last updated** | 2026-12-27 |
 | **Related** | [ADR-0003](adr/0003-postgresql-database.md) · [ARCHITECTURE §11](ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 The column lists below are design specifications, not migration code.
@@ -72,7 +72,7 @@ Rounding happens only at the points listed here. Everywhere else, amounts are in
 
 Paise are an internal unit. **Users always see rupees** (Confirmed, OQ-088).
 
-JSON carries rupee amounts as **decimal strings** such as `"2450.05"` (Proposed, OQ-065; [API_SPECIFICATION.md §3.3](API_SPECIFICATION.md#33-data-formats)). Converting between whole paise and a 2 dp string moves the decimal point and nothing else, so it is exact in both directions. Input with more than two decimal places is rejected, not rounded. Formulas and a worked example are in [API_SPECIFICATION.md §5.8](API_SPECIFICATION.md#58-holdings-and-portfolio).
+JSON carries rupee amounts as **decimal strings** such as `"2450.05"` (Confirmed, OQ-065; [API_SPECIFICATION.md §3.3](API_SPECIFICATION.md#33-data-formats)). Converting between whole paise and a 2 dp string moves the decimal point and nothing else, so it is exact in both directions. Input with more than two decimal places is rejected, not rounded. Formulas and a worked example are in [API_SPECIFICATION.md §5.8](API_SPECIFICATION.md#58-holdings-and-portfolio).
 
 ## 3. Identifiers and conventions
 
@@ -117,6 +117,8 @@ Consequences:
 | `last_login_at` | `timestamptz` | NULL |
 
 Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A user may be signed in on several devices at once; nothing here ties an account to a device.
+
+**Declaration and notice (Confirmed: OQ-044, P3-D10).** Registration stores that the user declared to be 18 or older, the version of the accepted notice, and the time of acceptance. No date of birth is stored. Whether these are columns of `users` or a table of their own is settled in the plan of M4. Account deletion removes them, unless legal review requires otherwise (§4.8).
 
 **`auth_sessions`** (one row per login, so one per device)
 
@@ -279,7 +281,9 @@ Session times (09:15–15:30 IST and so on) are configuration, not table data, i
 
 **`watchlist_items`**: `watchlist_id uuid FK → watchlists ON DELETE CASCADE`, `instrument_id uuid FK → instruments`, `position int NOT NULL`, `added_at timestamptz`. PK `(watchlist_id, instrument_id)`.
 
-The limits of 10 lists and 50 items (Proposed, OQ-019) are enforced in the application, inside a transaction that locks the parent row.
+The limits of 10 lists and 50 entries (Confirmed, OQ-019) are enforced in the application, inside a transaction that locks the parent row. Registration creates one list named `Watchlist`. Deleting a list deletes its entries, never a security or a holding.
+
+**Open (OQ-099).** The primary key above prevents the same *listing* twice in a list, but not the same *security* through its NSE and BSE listings, which OQ-019 forbids. The table is created in Phase 7, after that question is decided.
 
 ### 4.4 Accounts module
 
@@ -324,11 +328,11 @@ Constraints: `UNIQUE (account_id) WHERE status = 'ACTIVE'`; `UNIQUE (id, account
 | `entry_type` | `text` | `INITIAL_CREDIT` \| `BUY_DEBIT` \| `SELL_CREDIT` \| `CHARGES_DEBIT` |
 | `amount_paise` | `BIGINT` | Signed; `CHECK (amount_paise <> 0)` |
 | `balance_after_paise` | `BIGINT` | `CHECK (balance_after_paise >= 0)` |
-| `trade_id` | `uuid` | NULL; FK → `trades.id` |
+| `trade_id` | `uuid` | NULL; FK → `trades.id`. The foreign key is added in Phase 7, together with `trades` (OQ-098). |
 | `description` | `text` | |
 | `created_at` | `timestamptz` | |
 
-Indexes: `(portfolio_id, created_at DESC, id DESC)` for paginated history. Entries are never edited, and never deleted one by one: the application database role has no `UPDATE` or `DELETE` on this table (Proposed). The single exception is deletion of the whole account (§4.8). Invariant: `portfolios.cash_balance_paise = SUM(amount_paise)` per portfolio.
+Indexes: `(portfolio_id, created_at DESC, id DESC)` for paginated history. Entries are never edited, and never deleted one by one: the application database role has no `UPDATE` or `DELETE` on this table (separate roles are Confirmed, P3-D6; the exact rights are Proposed). The single exception is deletion of the whole account (§4.8). Invariant: `portfolios.cash_balance_paise = SUM(amount_paise)` per portfolio.
 
 A trade posts one gross entry (`BUY_DEBIT` or `SELL_CREDIT`) and, if its charges are above zero, one `CHARGES_DEBIT`. The seven-way breakdown lives in `trade_charges`, not in the ledger.
 
@@ -476,7 +480,7 @@ A database holds simulated market data or real market data, never both (Confirme
 
 Volume estimate, exchange mode: ~100 listings × 375 one-minute candles/day ≈ 37,500 rows/day; 30 trading days ≈ 1.1 M rows; 2 years of daily candles ≈ 50,000 rows. Demo mode runs 1,440 minutes a day, so the same window is ≈ 4.3 M rows. Plain Postgres with the composite primary key handles both, so TimescaleDB is not justified (OQ-067). Retention for `1m` is configurable (Proposed: the most recent 30 trading days; `1d` is kept indefinitely).
 
-**`market_data_mode`** (one row; Proposed implementation of OQ-075): `mode text` (`SIMULATED` \| `REAL`), `set_at timestamptz`. Written when the database is first used and never changed. The data-mode policy reads it at startup ([ARCHITECTURE.md §7.5](ARCHITECTURE.md#75-data-mode-policy)). Replacing a provider with another of the same kind does not affect it. Portfolios are covered too, because one built on simulated prices must not later be valued at real ones.
+**`market_data_mode`** (one row; storing the mode in Phase 3 is Confirmed, P3-D7; the columns are Proposed): `mode text` (`SIMULATED` \| `REAL`), `set_at timestamptz`. Written when the database is first used and never changed. The data-mode policy reads it at startup ([ARCHITECTURE.md §7.5](ARCHITECTURE.md#75-data-mode-policy)). Replacing a provider with another of the same kind does not affect it. Portfolios are covered too, because one built on simulated prices must not later be valued at real ones.
 
 **`simulation_runs`** (Proposed; what the stored simulated data was generated with)
 
@@ -527,7 +531,7 @@ No server-side table for app preferences exists yet. Display settings can live o
 
 **Deletion** runs in one transaction under the account lock and removes, in foreign-key order: ledger entries, trade charges, trades, order events, orders, holdings, portfolios (archived ones included), the account, watchlists, codes, tokens, sessions and the user.
 - "Append-only" therefore means that no entry can be altered or singled out. It does not mean that data outlives its owner.
-- The application role cannot delete from append-only tables. A single narrowly scoped database function, callable only for a whole account, does it (Proposed).
+- The application role cannot delete from append-only tables. A single narrowly scoped database function, callable only for a whole account, does it (the narrow operation is Confirmed, P3-D5; the function and its interface are Proposed, OQ-102).
 - Foreign keys from trading tables to `accounts` and `users` do **not** cascade, so deleting a user row by mistake fails instead of erasing a history.
 - In `audit_log`, the user's ID is cleared and identifying metadata removed. A deletion event without identity remains.
 - Backups still contain the data until they expire. The backup period must be stated in the privacy notice.
@@ -583,7 +587,7 @@ If a check fails, the order is updated to `REJECTED` with its code and **committ
 
 ## 7. Migrations
 
-- SQLx migrations in `backend/migrations/`, forward-only, applied at deploy time (not automatically by every instance at startup in production; Proposed).
+- SQLx migrations in `backend/migrations/`, forward-only, applied by a separate, explicit command and never by the server, which refuses to start with an outdated schema (Confirmed, P3-D2). They run under their own database role (Confirmed, P3-D6). See [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md).
 - Reference data (exchanges, the 50 companies, OQ-082) is loaded by the instrument sync job from the `local` provider, not by migrations, so it stays provider-driven.
 - Seed data for development (demo users) lives separately from migrations.
 

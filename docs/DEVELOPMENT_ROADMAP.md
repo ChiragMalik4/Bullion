@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 has not started. |
-| **Last updated** | 2026-12-26 |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is being planned and has not started. |
+| **Last updated** | 2026-12-27 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -90,15 +90,96 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Gate:** OQ-019, OQ-044, OQ-065, OQ-098.
+**Status:** in planning. Not started and not approved to start.
+**Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). Still needed before the start: the owner's approval of the milestones below and of the plan of M1.
 **Deliverables**
-- SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit and `watchlists` tables (others arrive with their phases).
+- SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
 - SQLx offline metadata (`.sqlx/`) and the CI strategy from ARCHITECTURE §17.
-- First part of the `virtual` AccountProvider with its PostgreSQL adapter: opening an account, reading it and locking it ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). Order checks, holdings and portfolio reset follow in Phase 7. What the account code does without the tables of Phase 7 is OQ-098.
-- Register (creating the virtual account, its first portfolio with a ₹10,00,000 ledger credit, and a default watchlist), email verification with a six-digit code, login, sliding 30-day sessions with refresh rotation and reuse detection, logout, session list and per-device revocation, password reset, `/me`, account deletion.
+- PostgreSQL startup check, separate migration command and separate database roles ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).
+- First part of the `virtual` AccountProvider with its PostgreSQL adapter: opening an account, reading it and locking it ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). Order checks, holdings and portfolio reset follow in Phase 7. No table of Phase 7 is created (OQ-098).
+- Register (creating the virtual account, its first portfolio with a ₹10,00,000 ledger credit, the watchlist `Watchlist` and the first session, with the 18+ declaration and the accepted notice version), email verification with a six-digit code, login, sliding 30-day sessions with refresh rotation and reuse detection, logout, session list and per-device revocation, password reset, `/me`, account deletion.
 - Ed25519 token signing with the private key held only by the backend.
-- `EmailSender` port with a development adapter that sends nothing. The real email service is deferred to Phase 10 (OQ-085).
+- `EmailSender` port with a development adapter that sends nothing and writes codes to a local file that Git ignores (P3-D9). The real email service is deferred to Phase 10 (OQ-085).
 - Rate limiting on auth endpoints; audit events.
+
+**Not in this phase:** watchlist and account endpoints, orders, holdings and portfolio reset (Phase 7); mobile screens and token storage on the device (Phase 8); a real email service and any public release (Phase 10).
+
+### Milestones of Phase 3
+**Proposed** on 2026-12-27; the owner approves the sequence, and then the plan of each milestone. One at a time, following the workflow in [CLAUDE.md](../CLAUDE.md#current-phase). The decisions they cite are Confirmed. The modules, tests and criteria listed here are proposals that the plan of each milestone refines.
+
+Every milestone also needs all existing checks to pass, documents and contracts that match the code, and, if it adds a library, that library's review and approval (P3-D8).
+
+| # | Milestone | Depends on | Must be decided first |
+|---|---|---|---|
+| M1 | Database foundation | Start of Phase 3 | SQLx and its tools (P3-D8); open details of ADR-0009 |
+| M2 | Accounts on PostgreSQL | M1 | Errors of operations without a table |
+| M3 | Security building blocks | M1 | **OQ-100 (security numbers) and OQ-101**; security libraries (P3-D8) |
+| M4 | Registration and `/me` | M2, M3 | Traits of the wider registration transaction; draft notice; request fields |
+| M5 | Login and sessions | M4 | – |
+| M6 | Email codes and password reset | M5 | – (limits come from OQ-100) |
+| M7 | Account deletion and clean-up | M6 | **OQ-102** (amends ADR-0008) |
+| M8 | Closeout | M7 | – |
+
+**Why this order.** M1 and M2 come first because they test the riskiest assumption: that the transaction and lock design of Phase 2 holds on PostgreSQL. M3 can then be reviewed without HTTP or users. Registration, sessions and codes each need the one before. Deletion comes last, because it must cover every table that the phase adds.
+
+#### M1 — Database foundation
+- **Objective:** a server that starts only with a reachable, current PostgreSQL database.
+- **Scope:** SQLx and the connection pool; the database setting, treated as a secret; the first migration with `market_data_mode`; the migration command; both roles; schema and mode checks at startup (P3-D1, P3-D2, P3-D6, P3-D7); a database check in `/ready`; `.sqlx/` and PostgreSQL tests in CI.
+- **Modules:** `backend/migrations`, `infrastructure`, `server` (config, startup, composition), `application` (readiness), `api` (health), `contracts`, `docker`, CI, README.
+- **Tests:** migrating an empty database; start refused when the database is missing, outdated or of another mode; database lost and restored while running; rights of the application role; the password appears in no output.
+- **Done when:** a clean clone can migrate and start by following the README; `/ready` gives `503` while the database is away and `200` once it is back; `cargo sqlx prepare --check` runs in CI; the application role is refused a schema change.
+
+#### M2 — Accounts on PostgreSQL
+- **Objective:** prove the promises of ADR-0008 on a real database.
+- **Scope:** `users` (only what the foreign key needs), `accounts`, `portfolios` and `cash_ledger_entries`; the PostgreSQL units of work and `AccountPersistence`; opening, locking and reading balances in the `virtual` adapter; partial availability (P3-D3). No table of Phase 7.
+- **Modules:** `infrastructure` (persistence, `virtual` adapter), migrations, contract-test wiring, `server` (composition).
+- **Tests:** the 25 persistence and 5 provider cases listed in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7); each refused operation; a connection dropped with an open transaction; the ledger invariant; no `UPDATE` or `DELETE` on the ledger by the application role.
+- **Done when:** all 30 cases pass on PostgreSQL in CI; the postponed cases are in one list by name; `portfolio_reset` is `false`; `/ready` still reports `TRADING` as unavailable.
+
+#### M3 — Security building blocks
+- **Objective:** reviewed cryptography and limits before any endpoint uses them.
+- **Gate:** the plan of M3 proposes exact values for password rules, Argon2id parameters, rate limits, code expiry, resend cooldown, sending limits and attempt limits (OQ-100), and the way production is kept from the development email adapter (OQ-101). **No implementation before the owner approves them.**
+- **Scope:** ports and adapters for password hashing, access tokens with `kid`, secure random values, keyed hashes of codes, and `EmailSender` with the development adapter; the rate limiter; domain types for email, password and sessions; the key settings. No endpoint.
+- **Modules:** `domain`, `application` (ports, rate limiter), `infrastructure` (security), `server` (config, composition), `.env.example`, `.gitignore`.
+- **Tests:** expired and altered tokens, another algorithm and an unknown `kid` are refused; codes keep leading zeros; limits at their exact edges with a fixed clock; secrets appear in no debug output or log; the development adapter cannot be activated in a production build.
+- **Done when:** every approved number is in one place and tested; hashing does not block the async threads; the release build contains no way to write codes to a file.
+
+#### M4 — Registration and `/me`
+- **Objective:** the first complete use case, from HTTP to PostgreSQL.
+- **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
+- **Limitation:** no verification email is sent until M6, where users registered earlier can request a code.
+- **Modules:** `application` (`AuthService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
+- **Tests:** a failure at each step stores nothing; parallel registrations with one email, also in other letter case, create one user; a missing declaration is refused; the ledger invariant; a token of an unknown user is refused safely.
+- **Done when:** a registration stores all records or none; cash equals the ledger sum of ₹10,00,000; the notice version and time are stored; the ownership check covers the new access.
+
+#### M5 — Login and sessions
+- **Objective:** several devices with independent sessions.
+- **Scope:** login, refresh with rotation and reuse detection, logout, session list, revocation of one device, limits on failed logins.
+- **Modules:** `application`, `infrastructure`, `api`, `contracts`.
+- **Tests:** a reused token; two refreshes at once; a session that moves forward and one unused for 30 days; two devices; the session of another user is `404`; unknown email and wrong password give the same answer.
+- **Done when:** reuse revokes the session, and the revocation is stored although the request fails; ending one session leaves the others working.
+
+#### M6 — Email codes and password reset
+- **Objective:** verified addresses, and a way back into an account.
+- **Scope:** `email_codes`; verify, resend, forgot and reset; sending only after the commit.
+- **Modules:** `application`, `infrastructure`, `api`, `contracts`, migrations.
+- **Tests:** expiry, cooldown, sending limits and attempts at the approved values, also under parallel guesses; a code works once and only for its purpose; `forgot` answers the same for unknown addresses; no code in a log or response.
+- **Done when:** parallel guesses cannot pass the attempt limit; a reset ends every session; a code is never sent for a transaction that was rolled back.
+
+#### M7 — Account deletion and clean-up
+- **Objective:** a deleted user leaves nothing behind.
+- **Gate:** OQ-102, with the amendment of ADR-0008.
+- **Scope:** `DELETE /me` with the password (P3-D5); removal of the identity from `audit_log`; the periodic removal of expired sessions, tokens and codes.
+- **Modules:** migrations, `application`, `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, ADR-0007, ADR-0008.
+- **Tests:** a search of every table for the user; deletion while another transaction holds the account; a wrong password deletes nothing; other users are untouched; the application role still cannot delete single ledger entries.
+- **Done when:** no row belongs to the deleted user, and the test fails if a new table with user data is not covered.
+
+#### M8 — Closeout
+- **Objective:** the evidence for the owner's decision on Phase 3.
+- **Scope:** documentation corrections only.
+- **Modules:** `docs`, README, CLAUDE.md.
+- **Tests:** the full suite; a clean clone that follows the README; a review of the logs for secrets and personal data.
+- **Done when:** every criterion below has evidence, and postponed or open items are listed.
 
 **Completion criteria**
 - [ ] Integration tests against real Postgres for every auth flow, including refresh-token reuse, the session moving forward on refresh and expiring after 30 unused days, code expiry, cooldown and attempt limits (also under parallel guesses), two devices with separate sessions, and password reset signing out every device.
@@ -106,6 +187,11 @@ flowchart LR
 - [ ] The ledger invariant (cash balance = sum of entries) holds after registration (tested).
 - [ ] `cargo sqlx prepare --check` passes in CI.
 - [ ] No secrets or personal data in logs (verified by test or review checklist).
+- [ ] The account contract tests of Phase 3 pass on PostgreSQL, and those that wait for Phase 7 are listed by name (OQ-098).
+- [ ] The server refuses to start without a reachable, current database, and `/ready` answers `503` if it is lost later (P3-D1, P3-D2; tested).
+- [ ] Production cannot activate the development email adapter (P3-D9; tested).
+
+**Not a criterion of this phase, but outstanding:** legal review of the 18+ declaration, the privacy notice and the retention obligations. It is mandatory before any public release (OQ-042, Phase 10).
 
 ## Phase 4 — Instrument master
 **Gate:** OQ-003, OQ-004, OQ-006, OQ-074.
@@ -159,10 +245,10 @@ flowchart LR
 - [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
 
 ## Phase 7 — Paper trading and ledger
-**Gate:** OQ-014, OQ-017, OQ-022.
+**Gate:** OQ-014, OQ-017, OQ-022, OQ-099.
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
-- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items.
+- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (after OQ-099); the foreign key from ledger entries to trades.
 - `paper` ExecutionProvider (priced from the quote `OrderService` passes to it), and the rest of the `virtual` AccountProvider: order checks, holdings and portfolio reset.
 - OrderService and SettlementService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
 - Portfolio reset and the read-only Portfolio History endpoints.
@@ -180,6 +266,7 @@ flowchart LR
 - [ ] An unverified user cannot place an order (tested).
 - [ ] Two devices signed in to one account see the same state after an order from either (tested).
 - [ ] All order rejection codes covered by tests.
+- [ ] Every contract test postponed in Phase 3 runs on PostgreSQL, and the list of postponed cases is empty ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7)).
 
 ## Phase 8 — Mobile frontend
 **Gate:** OQ-034, OQ-052.
@@ -216,7 +303,7 @@ flowchart LR
 - [ ] Updating an installed app to a newer APK keeps the user signed in and works as documented.
 - [ ] Backups and restore have been tested once.
 - [ ] Disclosures, privacy notice and attributions are present.
-- [ ] Legal and licensing review items (OQ-042) addressed or explicitly accepted as risks by the owner.
+- [ ] The mandatory legal review (OQ-042) has taken place, including the 18+ self-declaration, the privacy notice and retention, and the notice is final. Its findings are addressed or explicitly accepted as risks by the owner.
 
 ## Not scheduled
 

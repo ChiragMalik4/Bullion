@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-23 |
+| **Last updated** | 2026-12-27 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [COMPLIANCE_AND_DATA](COMPLIANCE_AND_DATA.md) |
 
 Statements in this document are labelled **Confirmed** (approved by the project owner) or **Proposed** (a default awaiting confirmation; tracked in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)). Unlabelled scope statements in §5 follow the labels given there.
@@ -55,12 +55,13 @@ Bullion is a **portfolio and educational project**. It exists to demonstrate ski
 - Two original simulated indices, Bullion 50 and Bullion 30, unconnected to any official index.
 - Weighted-average cost excluding charges, with P&L shown gross and net. Amounts are stored in whole paise and shown in rupees.
 - Email and password accounts, email verified with a six-digit code before trading, password reset, and use on several Android devices.
+- Adults (18+) only, by self-declaration at registration; legal review of this is mandatory before a public release.
 - Account deletion removes the user's trading data.
 - Distribution as a direct APK download; Google Play is outside the initial scope.
 - Features: authentication and user accounts, instrument listing/search/details, historical charts, simulated live quotes, simulated market depth, watchlists, portfolio and holdings, realised/unrealised P&L, order and trade history.
 
 ### Proposed MVP defaults (see [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md))
-Equities only; indices displayed but not tradable; no F&O; delivery-style holdings; no short selling; immediate virtual settlement; a demo mode for testing outside market hours, off by default; no corporate actions; paper orders do not move prices; buys fill at best ask, sells at best bid; adults (18+) only.
+Equities only; indices displayed but not tradable; no F&O; delivery-style holdings; no short selling; immediate virtual settlement; a demo mode for testing outside market hours, off by default; no corporate actions; paper orders do not move prices; buys fill at best ask, sells at best bid.
 
 ## 5. Key features (MVP)
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-23 (regulatory sources checked on this date; see §11) |
+| **Last updated** | 2026-12-27 (regulatory sources checked on 2026-12-23; see §11) |
 | **Related** | [PROJECT_BRIEF](PROJECT_BRIEF.md) · [ARCHITECTURE §6](ARCHITECTURE.md#6-canonical-models-and-normalisation) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 > **Not legal advice.** This document records engineering intent and the author's current understanding. It makes no claim that any approach is lawful or compliant. Items marked **⚖ Review** require review by a qualified legal or licensing professional before they are relied upon, and always before any public release that uses real market data.
@@ -128,7 +128,7 @@ The outcome is recorded as an ADR, plus a row in the table above.
 |---|---|---|
 | Email | Login, verification, password reset | Until account deletion |
 | Password hash | Authentication | Until account deletion |
-| Consent record (notice version, time) | Evidence of consent | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
+| Consent record (notice version, time) and the 18+ declaration | Evidence of consent and of the declaration (Confirmed, P3-D10, OQ-044) | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
 | Display name (optional) | UI | Until account deletion |
 | Sessions and refresh token hashes, optional device label | Session management across devices | Until expiry + 7 days, or account deletion. Used refresh token hashes: 30 days. |
 | Email verification and reset codes (hashed) | Verification, password reset | Until used or expired + 7 days, or account deletion |
@@ -165,7 +165,11 @@ As of this document's date, the main obligations are therefore published but not
 | Security safeguards | Rule 6: including access control, logging, backups, and keeping the logs and personal data needed to detect and investigate unauthorised access **for one year** | [ARCHITECTURE.md §14](ARCHITECTURE.md#14-security); log retention subject to review (§8.4) |
 | Breach intimation | Rule 7: affected users and the Board without delay; detailed report to the Board within 72 hours | Documented incident process before public release |
 | Retention | Rule 8(3): personal data, associated traffic data and processing logs kept **at least one year** from processing, for the purposes in the Seventh Schedule, then erased. An illustration applies this even where a user deletes their account. | Whether this applies to Bullion is **not established**. No blanket one-year retention is assumed (§8.4). ⚖ Review |
-| Children | Act: a child is anyone under 18; verifiable parental consent is required | Proposed: 18+ only, with age confirmation at registration (OQ-044). ⚖ Review whether self-declaration is enough. |
+| Children | Act: a child is anyone under 18; verifiable parental consent is required | 18+ only, with an explicit self-declaration at registration and no date of birth (Confirmed, OQ-044). ⚖ Review whether self-declaration is enough: mandatory before a public release. |
+
+**Outstanding before any public release (Confirmed 2026-12-27).** None of this has been done. Development may continue meanwhile, but no build may be given to the public.
+- Legal review (OQ-042), including the 18+ self-declaration, the consent record and the retention obligations.
+- A final privacy notice. Until then, registration records the version of a **draft** notice, which is not suitable for a public release.
 
 ### 8.3 Other considerations (⚖ Review)
 - IT Act, 2000 and associated rules on reasonable security practices.
