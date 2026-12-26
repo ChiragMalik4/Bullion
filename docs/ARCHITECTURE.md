@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-26 |
-| **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
+| **Last updated** | 2026-12-27 |
+| **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
 
@@ -136,7 +136,7 @@ Arrows show compile-time dependencies. The `server` crate may depend on all the 
 Bullion has two families of driven ports:
 
 1. **Provider ports** (the five mandatory ports, §5): sources of market data and execution that may be replaced by external vendors.
-2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), the units of work and `AccountPersistence` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)), `Clock`, `IdGenerator`, `PasswordHasher`, `TokenIssuer`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter shows messages, including codes, to the developer locally and sends nothing. It must be impossible to select in a hosted deployment.
+2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), the units of work and `AccountPersistence` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)), `Clock`, `IdGenerator`, `PasswordHasher`, `TokenIssuer`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter sends nothing and writes codes to a local file that Git ignores, never to a log (Confirmed, P3-D9). It must be impossible to select in a hosted deployment.
 
 ## 5. Provider ports
 
@@ -209,7 +209,7 @@ It is one port made of three narrower traits, so that each service receives only
 | `get_balances` / `get_holdings` (queries) | Account ID and portfolio ID; both are needed to prove ownership | Canonical `Balances`, `[Holding]`. |
 | `check_order` (order access) | The locked account's read-only `AccountReader`, portfolio ID, order intent, estimated cost | `Sufficient`, `InsufficientFunds` or `InsufficientHoldings`. It reserves nothing. Called with the account lock already held (§11.4). |
 | `lock_for_order` (order access), `lock_for_management` (management) | Account ID | A new transaction with the account locked, owned by the caller, or `AccountBusy` / `NotFound`. These are the only ways for a service to lock an account ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). |
-| `capabilities` | — | `availability` (§6.5), `account_kind` (always `PAPER`), `currency` (`INR`), `max_active_portfolios` (1), and whether portfolio reset is supported. |
+| `capabilities` | — | `availability` (§6.5), `account_kind` (always `PAPER`), `currency` (`INR`), `max_active_portfolios` (1), and whether portfolio reset is supported. From Phase 3 to Phase 7 the provider is partly available: `portfolio_reset` is `false`, and order checks, holdings and reset are refused (Confirmed, P3-D3, OQ-098). |
 
 **Initial adapter `virtual`:** Contains the account rules and no SQL. It obtains locked transactions from the `AccountPersistence` port, which PostgreSQL implements, hands them to the caller and never commits. Opening, reset and order checks receive only account data, with no access to orders, trades or `commit` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 
@@ -370,7 +370,7 @@ flowchart LR
 - The root matches each configuration value to a constructor. The match has no wildcard, so the compiler points out a value without an adapter. Unknown values abort startup with a clear error. `HISTORICAL_DATA_PROVIDER` and `LIVE_MARKET_DATA_PROVIDER` also accept `none` in `REAL` mode (§7.5).
 - `EXECUTION_PROVIDER` and `ACCOUNT_PROVIDER` accept only `paper` and `virtual`. The settings exist so that the wiring is uniform, not as a route to real trading.
 - **Fakes are never selectable.** No setting names one, and the server is built without them ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). Tests inject them in code.
-- **Constructors perform no I/O.** An adapter that must connect does so later, because the data-mode policy runs only after all adapters are made.
+- **Constructors perform no I/O.** An adapter that must connect does so later, because the data-mode policy runs only after all adapters are made. Reading the recorded data mode does not break this rule: the composition root connects to the database itself, before it makes any provider adapter ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).
 - **`ApprovedProviders` is the only form in which providers can be used** (Confirmed 2026-12-25). Its one constructor applies the data-mode policy (§7.5), and its contents are private, so nobody can skip the policy or exchange a provider afterwards. Whatever uses a provider must take it from there, never as a separate parameter from the composition root.
 - **The interface layer receives services, never ports** (Confirmed 2026-12-25). A handler with an `AccountProvider` could lock an account without the responsible service, against [ADR-0008](adr/0008-unit-of-work-and-account-lock.md).
 - Adapters that share a provider (such as `synthetic` + `simulated`, or a future vendor's three adapters) are built from one shared provider client or core.
@@ -379,6 +379,8 @@ flowchart LR
 ### 7.3 Startup validation
 
 The order is: read the settings, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2). Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. The last step is to open `HTTP_BIND_ADDR`; an address that cannot be used is reported in the same way. Only then is anything written to standard output. Items 1, 2 and 5 exist since M5, without the database. The others arrive with the instrument master, the simulator and the API.
+
+**With the database (Confirmed 2026-12-27, P3-D1, P3-D2, P3-D7; built in M1 of Phase 3).** After reading the settings, the server connects to PostgreSQL, checks that the schema is current and reads the recorded data mode, and only then makes and approves the providers. It does not start if the database is unavailable or the schema is outdated, and it never applies migrations itself. If the database is lost later, `/ready` answers `503`. From then on a database setting is needed to start the server, unlike the settings in §7.1. See [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md).
 
 1. Each configured adapter constructs successfully (credentials present). If it must be reachable, that is checked after the data-mode policy, when it connects.
 2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`. If the live provider is `none` or reports `UNAVAILABLE`, the server starts and trading is reported as unavailable (§7.5, §7.6). A live provider that works but has no bid/ask is refused; charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
@@ -508,13 +510,13 @@ The hub is in-process. Running more than one backend instance would require cros
 
 ## 9. Authentication boundaries
 
-Decision record: [ADR-0006](adr/0006-authentication-and-sessions.md). Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012).
+Decision record: [ADR-0006](adr/0006-authentication-and-sessions.md). Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012, P3-D11).
 
 - **Identity** (`users`, credentials, sessions) is handled by `AuthService` and is unrelated to `AccountProvider`.
-- **Registration** uses email and password. Passwords are hashed with Argon2id.
+- **Registration** uses email and password. Passwords are hashed with Argon2id. The user must declare that they are 18 or older; no date of birth is collected (OQ-044, ⚖ Review). The version of the accepted notice and the time are recorded (P3-D10).
 - **Email verification** is required before a user can place paper trades. The user types a **six-digit code** sent to their address (Confirmed, OQ-086; rules in §9.2). An unverified user can sign in, browse, use watchlists and preview orders; `POST /orders` returns `403 EMAIL_NOT_VERIFIED` and stores nothing.
 - **Password reset** goes through the registered email, with a code handled in the same way†. A successful reset revokes every session.
-- **Access token:** a JWT signed with **EdDSA (Ed25519)**, valid for **15 minutes**, with `sub` (user), `sid` (session), `iat`, `exp`, `jti`, and `kid`† in its header for key rotation. The verifier accepts only `EdDSA` and ignores whatever algorithm a token claims.
+- **Access token:** a JWT signed with **EdDSA (Ed25519)**, valid for **15 minutes**, with `sub` (user), `sid` (session), `iat`, `exp`, `jti`, and `kid` in its header for key rotation. The verifier accepts only `EdDSA` and ignores whatever algorithm a token claims.
 - **Signing key:** the private key exists only on the backend, from the secret store. It is never in the mobile app, the repository or a build artefact. The app treats tokens as opaque and needs no key.
 - **Session (sliding):** each login creates one. It expires 30 days after the login or the **last successful refresh**, whichever is later. A device used at least once every 30 days stays signed in; one left unused for longer must sign in again.
 - **Refresh token:** a 256-bit random opaque value, stored only as a SHA-256 hash and **replaced on every use**. Presenting one that was already used is treated as theft: the whole session is revoked and an audit event written.
@@ -539,7 +541,7 @@ The backend holds the only authoritative copy of the account, portfolio, orders 
 
 ### 9.2 Email codes
 
-Six digits give only a million possibilities, so the limits around the code provide the security. The limits are Confirmed as requirements; the numbers are Proposed.
+Six digits give only a million possibilities, so the limits around the code provide the security. The limits are Confirmed as requirements; the numbers are Proposed and are approved with the plan of M3 of Phase 3 (OQ-100).
 
 | Rule | Value |
 |---|---|
@@ -553,6 +555,7 @@ Six digits give only a million possibilities, so the limits around the code prov
 - Only a keyed hash (HMAC) is stored. It covers the user and the purpose, so a verification code cannot be used to reset a password. Comparison takes constant time.
 - Each wrong attempt is counted and committed before the reply is sent, so parallel guesses cannot get around the limit.
 - Codes never appear in logs, error messages, audit entries or API responses. The HMAC key is a backend secret.
+- **Development only (Confirmed, P3-D9):** an `EmailSender` adapter may write the codes to a local file that Git ignores, so that a developer can verify an address by hand. Production must not be able to activate it; how that is guaranteed is OQ-101.
 
 ## 10. Data flows
 
@@ -751,10 +754,11 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 ## 14. Security
 
 - TLS everywhere outside local development. HSTS is set at the reverse proxy.
-- Argon2id with parameters tuned to roughly 50–100 ms on the target host. Unknown-email and wrong-password failures take the same time and return the same error.
+- Argon2id with parameters tuned to roughly 50–100 ms on the target host (exact parameters: OQ-100). Unknown-email and wrong-password failures take the same time and return the same error.
 - Email codes follow the limits in §9.2. Password-reset requests give the same answer whether or not the email is registered.
 - Rate limiting on auth endpoints (in-process for one instance; Redis-backed if scaled).
 - Input validation at the interface layer; parameterised SQL only (SQLx).
+- The application's database role cannot change the schema or alter ledger entries; migrations use another role (Confirmed, P3-D6, [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).
 - CORS is not needed for the mobile app. If a web client is added later, use an explicit allow-list.
 - Secrets come from the environment or a secret store; nothing secret is committed; the mobile bundle contains no secrets (the app's only configuration is the backend base URL).
 - Dependency auditing in CI (`cargo audit` / `cargo deny`; `npm audit`).

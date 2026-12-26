@@ -15,7 +15,7 @@ Balances, charges and P&L must add up to the paisa. Floating point cannot repres
 - The total cost of a holding is stored. The average is derived for display, so its rounding never enters a balance or P&L.
 - When part of a pool is released, the remainder is found by subtraction, so the parts always add up to the original.
 - Index values are points, not money. They have their own type.
-- Users always see rupees. JSON carries decimal rupee strings; the conversion is exact (JSON format Proposed, OQ-065).
+- Users always see rupees. JSON carries decimal rupee strings; the conversion is exact (JSON format Confirmed, OQ-065).
 - The simulator's internal state may use floating point (OQ-088). It is not an amount. Every price is rounded to a tick and converted to paise before it leaves the simulator.
 
 ## Consequences

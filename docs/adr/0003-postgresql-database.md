@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted (PostgreSQL confirmed by the project owner; schema Proposed) |
-| **Date** | 2026-12-18; financial types updated 2026-12-23 by ADR-0005 |
+| **Date** | 2026-12-18; financial types updated 2026-12-23 by ADR-0005; startup, migrations and roles added 2026-12-27 by [ADR-0009](0009-postgresql-startup-migrations-and-roles.md) |
 | **Related** | [DATABASE_DESIGN](../DATABASE_DESIGN.md) · [ARCHITECTURE §11, §15](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) |
 
 ## Context

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**, unless marked otherwise. For endpoints that exist, the generated [`contracts/openapi.json`](../contracts/openapi.json) is the source of truth; this document also describes those that are planned. |
-| **Last updated** | 2026-12-26 |
+| **Last updated** | 2026-12-27 |
 | **Related** | [ARCHITECTURE](ARCHITECTURE.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 ---
@@ -58,7 +58,7 @@ The WebSocket approach (OQ-089) and the REST approach (OQ-061), including `utoip
 | Kind | Format | Example |
 |---|---|---|
 | IDs | UUID string | `"0193f2a4-…"` |
-| Money, price | Decimal string in rupees, exactly 2 dp. More decimals in a request are rejected, never rounded. (Proposed, OQ-065) | `"2450.05"` |
+| Money, price | Decimal string in rupees, exactly 2 dp. More decimals in a request are rejected, never rounded. (Confirmed, OQ-065) | `"2450.05"` |
 | Average cost | Decimal string, 4 dp; derived for display | `"103.5000"` |
 | Index value | Decimal string, 2 dp, in points, not rupees | `"10234.50"` |
 | Percent | Decimal string, 2 dp, in percent units | `"-1.37"` |
@@ -68,7 +68,7 @@ The WebSocket approach (OQ-089) and the REST approach (OQ-061), including `utoip
 | Enums | `UPPER_SNAKE_CASE` strings | `"FILLED"` |
 | Field names | `snake_case` | |
 
-The server never formats for display (no `₹`, no lakh/crore grouping, no IST conversion); the app does that. All amounts are shown to users in rupees; paise as an internal unit never appear in the API or the app.
+The server never formats for display (no `₹`, no lakh/crore grouping, no IST conversion); the app does that. All amounts are shown to users in rupees; paise as an internal unit never appear in the API or the app. The app calculates with these strings only through exact decimal arithmetic, never as a JavaScript `number` (Confirmed, OQ-065).
 
 ### 3.4 Pagination
 Cursor-based for all lists that can grow (orders, trades, ledger, search):
@@ -139,6 +139,8 @@ Order business rejections are **not** HTTP errors: they return `201` with `statu
 Validated at the interface layer before reaching services: UUID formats, enum membership, positive integer quantities, string lengths, time ranges (`from < to`, maximum span per interval), `limit` bounds. All violations are reported together in `errors[]`.
 
 ### 3.7 Rate limits (Proposed)
+The numbers for the auth endpoints and emails are starting points; the exact ones are approved with the plan of M3 of Phase 3 (OQ-100).
+
 Auth endpoints: 10 requests/min per IP and 5 failed logins per email per 15 min. Verification and reset emails: one per 60 s, 3 per hour and 10 per day for each address. Order placement: 30/min per user. Everything else: 300/min per user. Responses include `RateLimit-*` headers.
 
 ## 4. Shared schemas
@@ -248,13 +250,14 @@ Candle arrays use short keys because series can be large; this is the only excep
 
 `tokens = { "access_token": "…", "access_expires_at": "…", "refresh_token": "…", "refresh_expires_at": "…", "token_type": "Bearer" }`. Access tokens last 15 minutes. `refresh_expires_at` is 30 days ahead and moves forward with every successful refresh.
 
+- **Registration also needs** the declaration that the user is 18 or older (OQ-044) and the version of the notice they accepted (P3-D10), both Confirmed. Without the declaration, nothing is stored. The names of the fields are settled in the plan of M4, so the table does not show them.
 - **Unverified email:** everything works except placing orders, which returns `403 EMAIL_NOT_VERIFIED`.
 - **Refresh:** presenting a refresh token that was already used revokes the session, and the user must sign in again. The app must never send two refreshes at once ([ARCHITECTURE.md §9](ARCHITECTURE.md#9-authentication-boundaries)).
-- **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes, work once, and are void after 5 wrong attempts. All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
+- **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes, work once, and are void after 5 wrong attempts (numbers Proposed, OQ-100). All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
 - **`password/forgot` always returns `202`,** even during the cooldown or for an unknown address, so it reveals nothing. No email is sent in those cases.
 - **Registration reveals** whether an email is already registered (`409`). This is accepted for clarity and limited by rate limiting; login and password reset do not reveal it.
 
-Password policy (Proposed): 10–128 characters, checked against a small built-in list of common passwords; no composition rules (in line with NIST SP 800-63B guidance). Registration creates the virtual account, its first portfolio and a default watchlist in the same transaction.
+Password policy (Proposed, OQ-100): 10–128 characters, checked against a small built-in list of common passwords; no composition rules (in line with NIST SP 800-63B guidance). Registration creates the user, the virtual account, its first portfolio with the initial credit, the watchlist `Watchlist` and the first session in one transaction (Confirmed, P3-D4).
 
 ### 5.3 Instruments and companies
 | Method | Path | Description |
@@ -318,13 +321,22 @@ Snapshots are for initial render and polling fallback; live updates come over th
 A server runs in one mode, and all its history was generated in that mode, so one response never contains both. The rule is the same in each: candles are returned for the mode's trading day and nothing else.
 
 ### 5.6 Watchlists
+The rules are Confirmed (OQ-019, OQ-099, OQ-103). The endpoints, their fields and status codes are Proposed and arrive in Phase 7.
+
+- At most 10 lists per user and 50 securities per list.
+- An entry is the listing that the user selected, on NSE or BSE, and carries its security. `instrument_id` names the listing; the server finds the security itself and never takes it from the client.
+- A list never contains the same security twice, not even through its other listing. Different lists may.
+- Exactly one list is the default. The user can make any of their lists the default, and can rename it.
+- The default list can be deleted if another list exists. The first remaining list in the saved display order then becomes the default automatically; the app shows no selection dialog and refetches the lists. The last remaining list cannot be deleted.
+- Deleting a list deletes no security and no holding.
+
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/v1/watchlists` | Lists with items (`instrument` summaries, positions) |
+| GET | `/api/v1/watchlists` | Lists with `is_default` and their items (`instrument` summaries with exchange and security, positions) |
 | POST | `/api/v1/watchlists` | `{name}` → `201` |
-| PATCH | `/api/v1/watchlists/{id}` | `{name?, position?}` |
-| DELETE | `/api/v1/watchlists/{id}` | `204` |
-| POST | `/api/v1/watchlists/{id}/items` | `{instrument_id}` → `201`; idempotent if already present (`200`) |
+| PATCH | `/api/v1/watchlists/{id}` | `{name?, position?, is_default?}`. `is_default: true` makes this list the default and ends that of the previous one; `false` is refused with `422 VALIDATION_FAILED`, because there must always be a default. |
+| DELETE | `/api/v1/watchlists/{id}` | `204`; `409 CONFLICT` for the last remaining list |
+| POST | `/api/v1/watchlists/{id}/items` | `{instrument_id}` → `201`; `200` if this listing is already in the list; `409 CONFLICT` if the list has the same security through another listing. To change the exchange, remove the entry and add the other listing. |
 | DELETE | `/api/v1/watchlists/{id}/items/{instrument_id}` | `204` |
 | PUT | `/api/v1/watchlists/{id}/items/order` | `{instrument_ids: [...]}`, the full new order |
 

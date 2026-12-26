@@ -4,7 +4,7 @@
 
 **Phase 2 — backend foundations. Complete.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 has not started and is not approved.
 
-- **No phase is authorised at the moment.** No new phase may start without the explicit approval of the project owner. The open questions in the Phase 3 gate in [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md), including OQ-098, are settled during the planning of Phase 3.
+- **No phase is authorised at the moment.** No new phase may start without the explicit approval of the project owner. Phase 3 is being planned: its gate questions and the decisions P3-D1 to P3-D11 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of its eight milestones on 2026-12-27 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no milestone plan and is no permission to implement anything: the plan of M1 needs its own review and explicit approval first.
 - All future phases must be developed through individually planned and approved milestones, one at a time. Each milestone follows planning, review, approval, implementation, source review, pull request, CI validation and merge before proceeding to the next milestone.
 - The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
 - Do **not** start Phase 3 or later. In particular: no authentication, no database connection, schema or migrations, no instrument master or real company listings, no market simulation, no trading implementation.

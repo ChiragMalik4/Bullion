@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-23 |
+| **Last updated** | 2026-12-27 |
 | **Related** | [PROJECT_BRIEF](PROJECT_BRIEF.md) · [ARCHITECTURE](ARCHITECTURE.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 ## 1. Conventions
@@ -26,12 +26,14 @@
 | FR-AUTH-06 | Email addresses must be unique case-insensitively. | MVP | Proposed |
 | FR-AUTH-07 | Login and registration must be rate-limited per IP and per email. | MVP | Proposed |
 | FR-AUTH-08 | Users must be able to delete their account. This permanently deletes portfolios, orders, trades, holdings, the cash ledger and associated data, except records that a legal or security obligation independently requires. No blanket retention period is assumed ([COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion)). | MVP | Confirmed (OQ-041); applicable obligations need legal review |
-| FR-AUTH-09 | Registration must create one virtual account with one active portfolio credited with ₹10,00,000. | MVP | Confirmed (OQ-016) |
+| FR-AUTH-09 | Registration must create one virtual account with one active portfolio credited with ₹10,00,000, together with the user, the default watchlist and the first session, in one transaction. | MVP | Confirmed (OQ-016, P3-D4) |
 | FR-AUTH-10 | Users must verify their email address with a six-digit code before they can place paper trades. | MVP | Confirmed (OQ-012, OQ-086); email service deferred (OQ-085) |
 | FR-AUTH-15 | Email codes must expire, be single-use, and have a resend cooldown and an attempt limit. They must be stored only as keyed hashes and never logged. | MVP | Confirmed (OQ-086) / Proposed (numeric limits) |
-| FR-AUTH-12 | Users must be able to reset a forgotten password through their registered email. A reset signs out every device. | MVP | Confirmed (OQ-012) / Proposed (sign-out of every device) |
+| FR-AUTH-12 | Users must be able to reset a forgotten password through their registered email. A reset signs out every device. | MVP | Confirmed (OQ-012, P3-D11) |
 | FR-AUTH-13 | Tokens must be kept in Android's secure storage. | MVP | Confirmed (OQ-011) |
 | FR-AUTH-14 | Users must be able to use the same account on several Android devices, with the same portfolio, orders and watchlists on each. All account data lives on the backend, so no data depends on one phone. | MVP | Confirmed |
+| FR-AUTH-16 | Registration must require an explicit declaration that the user is 18 or older. No date of birth is collected. | MVP | Confirmed (OQ-044). ⚖ Legal review is mandatory before a public release. |
+| FR-AUTH-17 | Registration must record which version of the notice was accepted, and when. | MVP | Confirmed (P3-D10). A draft notice is not suitable for a public release. |
 | FR-AUTH-11 | Phone OTP login. | Future | Proposed: not required initially |
 
 Authentication (identity) is separate from the virtual account (money and holdings). See [ARCHITECTURE.md §9](ARCHITECTURE.md#9-authentication-boundaries).
@@ -92,11 +94,12 @@ Authentication (identity) is separate from the virtual account (money and holdin
 
 | ID | Requirement | Scope | Status |
 |---|---|---|---|
-| FR-WL-01 | Users must be able to create, rename, reorder and delete watchlists. | MVP | Confirmed (watchlists) / Proposed (operations) |
-| FR-WL-02 | Users must be able to add, remove and reorder instruments in a watchlist. | MVP | Proposed |
-| FR-WL-03 | Limits: 10 watchlists per user, 50 instruments per watchlist. | MVP | Proposed (OQ-019) |
-| FR-WL-04 | A new user receives one default, empty watchlist. | MVP | Proposed |
+| FR-WL-01 | Users must be able to create, rename, reorder and delete watchlists. Deleting one deletes no security and no holding. The default watchlist can be renamed. It can be deleted if another watchlist exists; the first remaining one in the saved display order then becomes the default automatically, without a selection dialog. The last remaining watchlist cannot be deleted. | MVP | Confirmed (OQ-019, OQ-099, OQ-103) / Proposed (reordering) |
+| FR-WL-02 | Users must be able to add, remove and reorder entries in a watchlist. An entry is a listing that the user selects, on NSE or BSE, and belongs to its security (ISIN). A watchlist must not contain the same security twice, not even through different listings. Different watchlists may contain the same security. | MVP | Confirmed (OQ-019, OQ-099) / Proposed (reordering) |
+| FR-WL-03 | Limits: 10 watchlists per user, 50 securities per watchlist. | MVP | Confirmed (OQ-019) |
+| FR-WL-04 | A new user receives one empty watchlist named `Watchlist`, which is their default. | MVP | Confirmed (OQ-019) |
 | FR-WL-05 | Watchlist rows show live quotes via WebSocket subscription. | MVP | Confirmed |
+| FR-WL-06 | A user has exactly one default watchlist and must be able to make any of their existing watchlists the default. | MVP | Confirmed (OQ-103) |
 
 ## 8. Paper orders (ORD)
 
