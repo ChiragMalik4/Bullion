@@ -12,8 +12,14 @@
   },
   "scripts": {
     "mobile": "npm run start --workspace mobile",
+    "backend": "node --env-file=.env backend/scripts/dev.mjs server",
     "db:up": "docker compose --env-file .env -f docker/compose.yml up -d --wait",
     "db:down": "docker compose --env-file .env -f docker/compose.yml down",
+    "db:roles": "node --env-file=.env docker/postgres/roles.mjs",
+    "db:roles:test": "node --env-file=.env --test docker/postgres/roles.container.mjs",
+    "db:migrate": "node --env-file=.env backend/scripts/dev.mjs migrate",
+    "db:prepare": "node --env-file=.env backend/scripts/dev.mjs prepare",
+    "db:test": "node --env-file=.env backend/scripts/dev.mjs test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "npm run lint --workspaces --if-present",
@@ -22,6 +28,7 @@
     "contracts:generate": "node contracts/scripts/contracts.mjs generate",
     "check:contracts": "node --test contracts/scripts/contracts.test.mjs && node contracts/scripts/contracts.mjs check",
     "check:crates": "node --test backend/scripts/check-crate-deps.test.mjs && node backend/scripts/check-crate-deps.mjs",
+    "check:scripts": "node --test backend/scripts/dev.test.mjs docker/postgres/roles.test.mjs",
     "check:ownership": "node --test backend/scripts/check-ownership.test.mjs && node backend/scripts/check-ownership.mjs"
   },
   "devDependencies": {

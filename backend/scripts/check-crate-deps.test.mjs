@@ -50,6 +50,11 @@ test('rejects every edge that is not approved', () => {
   assert.equal(checked, 18);
 });
 
+test('rejects a database library in the interface', () => {
+  const found = findViolations(metadata({ external: { api: ['sqlx'] } }));
+  assert.deepEqual(found, ['api must not reach sqlx']);
+});
+
 test('rejects a forbidden edge hidden in dev- or build-dependencies', () => {
   const edges = { ...ALLOWED, domain: ['application'] };
   for (const kind of ['dev', 'build']) {
@@ -71,6 +76,8 @@ test('rejects a seventh crate and a missing crate', () => {
 test('rejects databases and HTTP frameworks in the inner crates, also indirectly', () => {
   assert.deepEqual(findViolations(metadata({ external: { application: ['sqlx'] } })), [
     'application must not reach sqlx',
+    // Through `application`.
+    'api must not reach sqlx',
   ]);
   const indirect = findViolations(metadata({ external: { domain: ['helper'], helper: ['axum'] } }));
   assert.ok(indirect.includes('domain must not reach axum'));
