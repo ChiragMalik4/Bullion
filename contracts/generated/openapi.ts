@@ -46,9 +46,9 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @description More checks will be added. */
-        CheckName: "PROVIDER_CONFIGURATION" | (string & {});
+        CheckName: "PROVIDER_CONFIGURATION" | "DATABASE" | (string & {});
         /** @enum {string} */
-        CheckStatus: "OK";
+        CheckStatus: "OK" | "FAILED";
         /** @description More features will be added. */
         FeatureName: "INSTRUMENTS" | "HISTORICAL_DATA" | "LIVE_QUOTES" | "MARKET_DEPTH" | "TRADING" | (string & {});
         /** @description Whether one feature works at this moment. */
@@ -226,7 +226,7 @@ export interface operations {
             414: components["responses"]["BareUriTooLong"];
             431: components["responses"]["BareHeadersTooLarge"];
             500: components["responses"]["InternalError"];
-            /** @description The server cannot answer requests, for example while it stops. Not problem details. */
+            /** @description The server cannot answer requests, for example while it stops or its database is away. Not problem details. */
             503: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];

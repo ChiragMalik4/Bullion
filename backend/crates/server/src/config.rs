@@ -1,14 +1,11 @@
-//! The settings, read from environment variables (`ARCHITECTURE` §7.1).
-//!
-//! Only a variable that is not set gets its default. Anything else must be an accepted
-//! value, exactly as written: nothing is trimmed, corrected or replaced. All problems are
-//! reported together, and never with the value, which may be a misplaced secret.
+//! The settings of the server (`ARCHITECTURE` §7.1). How they are read is in `settings`.
 
 use std::ffi::OsString;
-use std::fmt;
 use std::net::SocketAddr;
 
 use application::MarketDataMode;
+
+use crate::settings::{DatabaseSettings, Reader, Setting, SettingError};
 
 pub const MARKET_DATA_MODE: &str = "MARKET_DATA_MODE";
 pub const INSTRUMENT_PROVIDER: &str = "INSTRUMENT_PROVIDER";
@@ -16,6 +13,7 @@ pub const HISTORICAL_DATA_PROVIDER: &str = "HISTORICAL_DATA_PROVIDER";
 pub const LIVE_MARKET_DATA_PROVIDER: &str = "LIVE_MARKET_DATA_PROVIDER";
 pub const EXECUTION_PROVIDER: &str = "EXECUTION_PROVIDER";
 pub const ACCOUNT_PROVIDER: &str = "ACCOUNT_PROVIDER";
+pub const DATABASE_PASSWORD: &str = "DATABASE_PASSWORD";
 pub const HTTP_BIND_ADDR: &str = "HTTP_BIND_ADDR";
 pub const LOG_LEVEL: &str = "LOG_LEVEL";
 pub const LOG_FORMAT: &str = "LOG_FORMAT";
@@ -100,16 +98,9 @@ choice!(AccountChoice { Virtual = "virtual" });
 choice!(LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" });
 choice!(LogFormat { Text = "text", Json = "json" });
 
-/// A valid value, and whether it was set or is the default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Setting<T> {
-    pub value: T,
-    pub is_default: bool,
-}
-
 /// Every setting, valid on its own. Whether the providers fit together is decided by the
 /// data-mode policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub mode: Setting<MarketDataMode>,
     pub instruments: Setting<InstrumentChoice>,
@@ -117,54 +108,23 @@ pub struct Config {
     pub live: Setting<LiveChoice>,
     pub execution: Setting<ExecutionChoice>,
     pub account: Setting<AccountChoice>,
+    pub database: DatabaseSettings,
     pub http_bind_addr: Setting<SocketAddr>,
     pub log_level: Setting<LogLevel>,
     pub log_format: Setting<LogFormat>,
 }
 
-/// One setting that cannot be used. Does not contain the value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettingError {
-    pub setting: &'static str,
-    pub problem: Problem,
-    /// What would be accepted, in words.
-    pub accepted: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Problem {
-    Empty,
-    NotUnicode,
-    Unknown,
-}
-
-impl fmt::Display for SettingError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let problem = match self.problem {
-            Problem::Empty => "set, but empty",
-            Problem::NotUnicode => "not valid text",
-            Problem::Unknown => "unknown value",
-        };
-        let Self {
-            setting, accepted, ..
-        } = self;
-        write!(f, "{setting}: {problem}. Accepted: {accepted}")
-    }
-}
-
 impl Config {
     /// `read` returns the value of an environment variable, or `None` if it is not set.
     pub fn load(read: impl Fn(&str) -> Option<OsString>) -> Result<Self, Vec<SettingError>> {
-        let mut reader = Reader {
-            read,
-            errors: Vec::new(),
-        };
+        let mut reader = Reader::new(read);
         let mode = reader.choice(MARKET_DATA_MODE, MarketDataMode::Simulated);
         let instruments = reader.choice(INSTRUMENT_PROVIDER, InstrumentChoice::Local);
         let historical = reader.choice(HISTORICAL_DATA_PROVIDER, HistoricalChoice::Synthetic);
         let live = reader.choice(LIVE_MARKET_DATA_PROVIDER, LiveChoice::Simulated);
         let execution = reader.choice(EXECUTION_PROVIDER, ExecutionChoice::Paper);
         let account = reader.choice(ACCOUNT_PROVIDER, AccountChoice::Virtual);
+        let database = reader.database(DATABASE_PASSWORD);
         let http_bind_addr = reader.address(HTTP_BIND_ADDR, ([127, 0, 0, 1], 8080).into());
         let log_level = reader.choice(LOG_LEVEL, LogLevel::Info);
         let log_format = reader.choice(LOG_FORMAT, LogFormat::Text);
@@ -178,18 +138,14 @@ impl Config {
                 live: live?,
                 execution: execution?,
                 account: account?,
+                database: database?,
                 http_bind_addr: http_bind_addr?,
                 log_level: log_level?,
                 log_format: log_format?,
             })
         };
-        config().ok_or(reader.errors)
+        config().ok_or_else(|| reader.into_errors())
     }
-}
-
-struct Reader<R> {
-    read: R,
-    errors: Vec<SettingError>,
 }
 
 impl<R: Fn(&str) -> Option<OsString>> Reader<R> {
@@ -208,46 +164,14 @@ impl<R: Fn(&str) -> Option<OsString>> Reader<R> {
         let accepted = "an IP address with a port, such as 127.0.0.1:8080";
         self.setting(setting, default, accepted, |text| text.parse().ok())
     }
-
-    fn setting<T>(
-        &mut self,
-        setting: &'static str,
-        default: T,
-        accepted: &str,
-        parse: impl Fn(&str) -> Option<T>,
-    ) -> Option<Setting<T>> {
-        let Some(raw) = (self.read)(setting) else {
-            return Some(Setting {
-                value: default,
-                is_default: true,
-            });
-        };
-        let parsed = match raw.to_str() {
-            None => Err(Problem::NotUnicode),
-            Some("") => Err(Problem::Empty),
-            Some(text) => parse(text).ok_or(Problem::Unknown),
-        };
-        match parsed {
-            Ok(value) => Some(Setting {
-                value,
-                is_default: false,
-            }),
-            Err(problem) => {
-                self.errors.push(SettingError {
-                    setting,
-                    problem,
-                    accepted: accepted.to_owned(),
-                });
-                None
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Problem;
 
+    /// The settings with a fixed form. Those of the database are tested in `settings`.
     const SETTINGS: [&str; 9] = [
         MARKET_DATA_MODE,
         INSTRUMENT_PROVIDER,
@@ -261,8 +185,10 @@ mod tests {
     ];
 
     fn load(set: &[(&str, &str)]) -> Result<Config, Vec<SettingError>> {
+        let password = (DATABASE_PASSWORD, "password");
         Config::load(|name| {
-            let found = set.iter().find(|(key, _)| *key == name);
+            let mut set = set.iter().chain([&password]);
+            let found = set.find(|(key, _)| *key == name);
             found.map(|(_, value)| value.into())
         })
     }
@@ -284,6 +210,7 @@ mod tests {
     /// The defaults of `ARCHITECTURE` §7.1.
     #[test]
     fn unset_variables_have_the_documented_defaults() {
+        let config = load(&[]).unwrap();
         let expected = Config {
             mode: default(MarketDataMode::Simulated),
             instruments: default(InstrumentChoice::Local),
@@ -291,11 +218,12 @@ mod tests {
             live: default(LiveChoice::Simulated),
             execution: default(ExecutionChoice::Paper),
             account: default(AccountChoice::Virtual),
+            database: config.database.clone(),
             http_bind_addr: default("127.0.0.1:8080".parse().unwrap()),
             log_level: default(LogLevel::Info),
             log_format: default(LogFormat::Text),
         };
-        assert_eq!(load(&[]), Ok(expected));
+        assert_eq!(config, expected);
     }
 
     /// The complete list of accepted values. A new provider belongs here too.
@@ -438,7 +366,10 @@ mod tests {
         let raw = std::os::unix::ffi::OsStringExt::from_vec(vec![0xFF]);
         let raw: OsString = raw;
         for setting in SETTINGS {
-            let read = |name: &str| (name == setting).then(|| raw.clone());
+            let read = |name: &str| match name {
+                DATABASE_PASSWORD => Some("password".into()),
+                _ => (name == setting).then(|| raw.clone()),
+            };
             let errors = Config::load(read).unwrap_err();
             assert_eq!(errors.len(), 1);
             assert_eq!(errors[0].problem, Problem::NotUnicode);
@@ -449,7 +380,9 @@ mod tests {
     fn every_problem_is_reported_at_once() {
         let errors = Config::load(|_| Some("nonsense".into())).unwrap_err();
         let settings: Vec<_> = errors.iter().map(|error| error.setting).collect();
-        assert_eq!(settings, SETTINGS);
+        let mut expected = SETTINGS.to_vec();
+        expected.splice(6..6, ["DATABASE_PORT", "PGOPTIONS"]);
+        assert_eq!(settings, expected);
     }
 
     #[test]

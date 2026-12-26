@@ -6,6 +6,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# `cargo run -p server` starts the server, not the migration command.
+default-run = "server"
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+
+# Applies the migrations (ADR-0009).
+[[bin]]
+name = "migrate"
+path = "src/migrate.rs"
 
 [lints]
 workspace = true
@@ -25,4 +36,5 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util"] }

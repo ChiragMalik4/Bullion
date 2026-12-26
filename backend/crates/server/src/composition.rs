@@ -5,14 +5,16 @@
 
 use std::sync::Arc;
 
-use application::ports::{HistoricalDataProvider, LiveMarketDataProvider};
+use application::ports::{Clock as _, HistoricalDataProvider, LiveMarketDataProvider};
 use application::{
-    ApprovalError, ApprovedProviders, Providers, ReadinessService, RequestIdService,
+    ApprovalError, ApprovedProviders, DataModeViolation, Providers, ReadinessService,
+    RequestIdService,
 };
 use domain::DomainError;
+pub use infrastructure::{Database, DatabaseError};
 use infrastructure::{
-    LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,
-    UuidV7Generator, VirtualAccountAdapter,
+    DatabaseAccess, LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter,
+    SyntheticHistoryAdapter, SystemClock, UuidV7Generator, VirtualAccountAdapter,
 };
 
 use crate::config::{
@@ -35,20 +37,49 @@ pub enum CompositionError {
     /// The adapter chosen by this setting could not be made.
     Adapter(&'static str, DomainError),
     Refused(ApprovalError),
+    /// PostgreSQL cannot be used, or not with its schema.
+    Database(DatabaseError),
+}
+
+impl From<DatabaseError> for CompositionError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Database(error)
+    }
 }
 
 /// The services of a running server. The ports behind them stay hidden.
 pub struct Services {
     pub readiness: Arc<ReadinessService>,
     pub request_ids: RequestIdService,
+    /// For watching and closing it, not for handlers.
+    pub database: Database,
 }
 
-/// Makes the configured adapters, has them approved and gives them to the services. There
-/// is no database yet that could have recorded a mode (Phase 3).
-pub fn compose(config: &Config) -> Result<Services, CompositionError> {
-    let approved = ApprovedProviders::approve(providers(config)?, config.mode.value, None)
+/// Connects to the database and checks it, makes the configured adapters, has them approved
+/// and gives them to the services. The order is part of ADR-0009.
+pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
+    let mode = config.mode.value;
+    let database = Database::connect(DatabaseAccess {
+        port: config.database.port.value,
+        name: &config.database.name.value,
+        password: config.database.password.reveal(),
+    })
+    .await?;
+    database.check_schema().await?;
+    let recorded = database.recorded_mode().await?;
+    let approved = ApprovedProviders::approve(providers(config)?, mode, recorded)
         .map_err(CompositionError::Refused)?;
+    if recorded.is_none() {
+        let recorded = database.record_mode(mode, SystemClock.now()).await?;
+        // Another server was faster, and has the other mode.
+        if recorded != mode {
+            let violation = DataModeViolation::OtherDatabaseMode(recorded);
+            let refused = ApprovalError::DataMode(vec![violation]);
+            return Err(CompositionError::Refused(refused));
+        }
+    }
     Ok(Services {
+        database,
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
         request_ids: RequestIdService::new(Arc::new(UuidV7Generator)),
     })

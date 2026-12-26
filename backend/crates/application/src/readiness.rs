@@ -10,6 +10,7 @@ use crate::{ApprovedProviders, FeatureReport};
 pub struct ReadinessService {
     providers: Arc<ApprovedProviders>,
     stopping: AtomicBool,
+    database_works: AtomicBool,
 }
 
 /// The answer at one moment.
@@ -17,14 +18,18 @@ pub struct ReadinessService {
 pub struct Readiness {
     /// About the server only. A feature that does not work never changes it.
     pub is_ready: bool,
+    /// Whether the database answered the last time it was asked.
+    pub database_works: bool,
     pub features: FeatureReport,
 }
 
 impl ReadinessService {
+    /// The server connects to the database before it makes its services.
     pub const fn new(providers: Arc<ApprovedProviders>) -> Self {
         Self {
             providers,
             stopping: AtomicBool::new(false),
+            database_works: AtomicBool::new(true),
         }
     }
 
@@ -33,9 +38,16 @@ impl ReadinessService {
         self.stopping.store(true, Ordering::Release);
     }
 
+    /// The result of the latest check. A lost database can come back.
+    pub fn report_database(&self, works: bool) {
+        self.database_works.store(works, Ordering::Release);
+    }
+
     pub fn check(&self) -> Readiness {
+        let database_works = self.database_works.load(Ordering::Acquire);
         Readiness {
-            is_ready: !self.stopping.load(Ordering::Acquire),
+            is_ready: database_works && !self.stopping.load(Ordering::Acquire),
+            database_works,
             features: self.providers.feature_report(),
         }
     }

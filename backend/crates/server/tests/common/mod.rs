@@ -22,7 +22,19 @@ pub const OTHERS: [&str; 4] = [
     "LOG_FORMAT",
 ];
 
+/// Without a default, or with a value that is only valid for one database.
+const DATABASE: [&str; 6] = [
+    "DATABASE_PORT",
+    "DATABASE_NAME",
+    "DATABASE_PASSWORD",
+    "MIGRATION_DATABASE_PASSWORD",
+    "DATABASE_URL",
+    "PGOPTIONS",
+];
+
 const PATIENCE: Duration = Duration::from_secs(20);
+
+const SERVER: &str = env!("CARGO_BIN_EXE_server");
 
 /// The program with exactly these settings, on a free port unless they say otherwise.
 pub struct Running {
@@ -59,12 +71,14 @@ fn rest(output: &Receiver<String>) -> String {
 }
 
 impl Running {
-    fn launch(settings: &[(&str, &str)]) -> Self {
-        let mut server = Command::new(env!("CARGO_BIN_EXE_server"));
-        for name in PROVIDERS.iter().chain(&OTHERS) {
+    fn launch(program: &str, settings: &[(&str, &str)]) -> Self {
+        let mut server = Command::new(program);
+        for name in PROVIDERS.iter().chain(&OTHERS).chain(&DATABASE) {
             server.env_remove(name);
         }
         server.env("HTTP_BIND_ADDR", "127.0.0.1:0");
+        // Enough to be valid. Tests with a database pass the real ones.
+        server.env("DATABASE_PASSWORD", "test-value");
         server.envs(settings.iter().copied());
         server.stdin(Stdio::null());
         server.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -80,12 +94,21 @@ impl Running {
 
     /// Returns once the program accepts connections, which it must do.
     pub fn start(settings: &[(&str, &str)]) -> Self {
-        let mut running = Self::launch(settings);
+        Self::server(settings).listening()
+    }
+
+    pub fn server(settings: &[(&str, &str)]) -> Self {
+        Self::launch(SERVER, settings)
+    }
+
+    /// Waits until the program accepts connections.
+    pub fn listening(mut self) -> Self {
+        let running = &mut self;
         let line = running.wait_for("listening");
         let address = line.split("127.0.0.1:").nth(1).unwrap();
         let port: String = address.chars().take_while(char::is_ascii_digit).collect();
         running.address = Some(([127, 0, 0, 1], port.parse().unwrap()).into());
-        running
+        self
     }
 
     /// The next line of standard output with this text.
@@ -152,5 +175,19 @@ impl Drop for Running {
 
 /// Runs the program with settings that must stop it.
 pub fn start(settings: &[(&str, &str)]) -> (Option<i32>, String, String) {
-    Running::launch(settings).wait()
+    Running::launch(SERVER, settings).wait()
+}
+
+/// Runs the migration command.
+pub fn migrate(settings: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    Running::launch(env!("CARGO_BIN_EXE_migrate"), settings).wait()
+}
+
+/// Expects a refusal, reported only as an error, and returns the message.
+pub fn refusal(settings: &[(&str, &str)]) -> String {
+    let (code, stdout, stderr) = start(settings);
+    assert_eq!(code, Some(1), "{settings:?}: {stdout}{stderr}");
+    assert_eq!(stdout, "", "{settings:?}");
+    assert!(stderr.starts_with("Bullion cannot start: "), "{stderr}");
+    stderr.replace("\r\n", "\n")
 }

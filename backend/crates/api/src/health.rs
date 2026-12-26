@@ -34,7 +34,7 @@ pub(crate) struct Readiness {
     /// About the server only. A feature that does not work never changes it.
     status: ServerStatus,
     #[schema(value_type = Vec<ReadinessCheck>)]
-    checks: [ReadinessCheck; 1],
+    checks: [ReadinessCheck; 2],
     /// Always lists every feature.
     #[schema(value_type = Vec<FeatureState>)]
     features: [FeatureState; 5],
@@ -59,12 +59,14 @@ struct ReadinessCheck {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum CheckName {
     ProviderConfiguration,
+    Database,
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum CheckStatus {
     Ok,
+    Failed,
 }
 
 /// Whether one feature works at this moment.
@@ -133,8 +135,8 @@ pub(crate) async fn health() -> impl IntoResponse {
         (
             status = 503,
             body = Readiness,
-            description = "The server cannot answer requests, for example while it stops. \
-                           Not problem details."
+            description = "The server cannot answer requests, for example while it stops \
+                           or its database is away. Not problem details."
         ),
     )
 )]
@@ -145,13 +147,21 @@ pub(crate) async fn ready(State(state): State<AppState>) -> Response {
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, ServerStatus::NotReady)
     };
+    let check = |name, works| ReadinessCheck {
+        name,
+        status: if works {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Failed
+        },
+    };
     let body = Readiness {
         status,
-        // The server does not start with providers that were refused.
-        checks: [ReadinessCheck {
-            name: CheckName::ProviderConfiguration,
-            status: CheckStatus::Ok,
-        }],
+        checks: [
+            // The server does not start with providers that were refused.
+            check(CheckName::ProviderConfiguration, true),
+            check(CheckName::Database, readiness.database_works),
+        ],
         features: readiness.features.entries().map(feature_state),
     };
     (code, NotAProblem, NO_STORE, Json(body)).into_response()

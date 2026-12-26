@@ -1341,6 +1341,7 @@ dependencies = [
  "infrastructure",
  "serde_json",
  "simulator",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
