@@ -70,7 +70,7 @@ Equities only; indices displayed but not tradable; no F&O; delivery-style holdin
 3. **Market overview** — market status, the simulated Bullion 50 and Bullion 30, top gainers/losers and most active listings within the universe.
 4. **Quotes & depth** — streaming simulated quotes and five-level simulated market depth.
 5. **Charts** — historical candles at several intervals, continuous with the live feed.
-6. **Watchlists** — named lists of listings with live prices.
+6. **Watchlists** — named lists of listings with live prices, with at most one listing per security in a list.
 7. **Paper trading** — market buy/sell orders, simulated fills, charges, explicit order lifecycle.
 8. **Virtual account** — cash balance backed by an append-only cash ledger; full portfolio reset; read-only Portfolio History.
 9. **Portfolio** — holdings, average cost, realised, unrealised and day P&L, gross and net of simulated charges.

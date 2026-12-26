@@ -321,15 +321,21 @@ Snapshots are for initial render and polling fallback; live updates come over th
 A server runs in one mode, and all its history was generated in that mode, so one response never contains both. The rule is the same in each: candles are returned for the mode's trading day and nothing else.
 
 ### 5.6 Watchlists
-Limits and rules are Confirmed (OQ-019): 10 lists per user, 50 securities per list, no security twice in one list. The endpoints are Proposed and arrive in Phase 7. They take listings; whether an entry should be a security is OQ-099.
+The rules are Confirmed (OQ-019, OQ-099). The endpoints, their fields and status codes are Proposed and arrive in Phase 7.
+
+- At most 10 lists per user and 50 securities per list.
+- An entry is the listing that the user selected, on NSE or BSE, and carries its security. `instrument_id` names the listing; the server finds the security itself and never takes it from the client.
+- A list never contains the same security twice, not even through its other listing. Different lists may.
+- One list is the default. It can be renamed. It can be deleted if another list exists, and another existing list then becomes the default (which one: OQ-103). The last remaining list cannot be deleted.
+- Deleting a list deletes no security and no holding.
 
 | Method | Path | Body / notes |
 |---|---|---|
-| GET | `/api/v1/watchlists` | Lists with items (`instrument` summaries, positions) |
+| GET | `/api/v1/watchlists` | Lists with `is_default` and their items (`instrument` summaries with exchange and security, positions) |
 | POST | `/api/v1/watchlists` | `{name}` → `201` |
 | PATCH | `/api/v1/watchlists/{id}` | `{name?, position?}` |
-| DELETE | `/api/v1/watchlists/{id}` | `204` |
-| POST | `/api/v1/watchlists/{id}/items` | `{instrument_id}` → `201`; idempotent if already present (`200`) |
+| DELETE | `/api/v1/watchlists/{id}` | `204`; `409 CONFLICT` for the last remaining list |
+| POST | `/api/v1/watchlists/{id}/items` | `{instrument_id}` → `201`; `200` if this listing is already in the list; `409 CONFLICT` if the list has the same security through another listing. To change the exchange, remove the entry and add the other listing. |
 | DELETE | `/api/v1/watchlists/{id}/items/{instrument_id}` | `204` |
 | PUT | `/api/v1/watchlists/{id}/items/order` | `{instrument_ids: [...]}`, the full new order |
 

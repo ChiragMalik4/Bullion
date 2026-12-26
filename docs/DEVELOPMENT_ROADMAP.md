@@ -126,7 +126,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Objective:** a server that starts only with a reachable, current PostgreSQL database.
 - **Scope:** SQLx and the connection pool; the database setting, treated as a secret; the first migration with `market_data_mode`; the migration command; both roles; schema and mode checks at startup (P3-D1, P3-D2, P3-D6, P3-D7); a database check in `/ready`; `.sqlx/` and PostgreSQL tests in CI.
 - **Modules:** `backend/migrations`, `infrastructure`, `server` (config, startup, composition), `application` (readiness), `api` (health), `contracts`, `docker`, CI, README.
-- **Tests:** migrating an empty database; start refused when the database is missing, outdated or of another mode; database lost and restored while running; rights of the application role; the password appears in no output.
+- **Tests:** unit tests still run without PostgreSQL; migrating an empty database; start refused when the database is missing, outdated or of another mode; database lost and restored while running; rights of the application role; the password appears in no output.
 - **Done when:** a clean clone can migrate and start by following the README; `/ready` gives `503` while the database is away and `200` once it is back; `cargo sqlx prepare --check` runs in CI; the application role is refused a schema change.
 
 #### M2 — Accounts on PostgreSQL
@@ -245,10 +245,10 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
 
 ## Phase 7 — Paper trading and ledger
-**Gate:** OQ-014, OQ-017, OQ-022, OQ-099.
+**Gate:** OQ-014, OQ-017, OQ-022, OQ-103. (OQ-099, on watchlist entries and the default watchlist, was Confirmed on 2026-12-27.)
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
-- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (after OQ-099); the foreign key from ledger entries to trades.
+- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (a listing with its security, OQ-099); the foreign key from ledger entries to trades.
 - `paper` ExecutionProvider (priced from the quote `OrderService` passes to it), and the rest of the `virtual` AccountProvider: order checks, holdings and portfolio reset.
 - OrderService and SettlementService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
 - Portfolio reset and the read-only Portfolio History endpoints.

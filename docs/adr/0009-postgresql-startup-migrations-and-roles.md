@@ -28,7 +28,8 @@ The composition root connects to the database. Provider adapters still perform n
 
 **Negative**
 - The server no longer starts without configuration: it needs a database setting, which is a secret and must never be printed in the startup summary.
-- Developers must start PostgreSQL and run the migrations first. `cargo test` needs a database too.
+- Developers must start PostgreSQL and run the migrations before they start the server.
+- Database integration tests need PostgreSQL. Unit tests, and tests that use the in-memory fakes, stay independent of it and must run without a database. How the two groups are run separately is settled in the plan of M1†.
 - Two roles mean two sets of credentials, and tests must check the rights of the application role, because a test run as the owner of the tables would not notice a missing restriction.
 - A deployment must run the migration command before it starts a new version.
 
