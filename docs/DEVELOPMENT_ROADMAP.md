@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is being planned and has not started. |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is being planned and has not started; the owner approved the sequence of its eight milestones on 2026-12-27. |
 | **Last updated** | 2026-12-27 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
@@ -90,8 +90,8 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in planning. Not started and not approved to start.
-**Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). Still needed before the start: the owner's approval of the milestones below and of the plan of M1.
+**Status:** in planning. Not started and not approved to start. The sequence of its milestones was approved on 2026-12-27; no milestone plan is approved yet.
+**Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved. Still needed before the start: the owner's separate review and explicit approval of the plan of M1.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
 - SQLx offline metadata (`.sqlx/`) and the CI strategy from ARCHITECTURE §17.
@@ -105,7 +105,7 @@ flowchart LR
 **Not in this phase:** watchlist and account endpoints, orders, holdings and portfolio reset (Phase 7); mobile screens and token storage on the device (Phase 8); a real email service and any public release (Phase 10).
 
 ### Milestones of Phase 3
-**Proposed** on 2026-12-27; the owner approves the sequence, and then the plan of each milestone. One at a time, following the workflow in [CLAUDE.md](../CLAUDE.md#current-phase). The decisions they cite are Confirmed. The modules, tests and criteria listed here are proposals that the plan of each milestone refines.
+**Sequence approved** by the owner on 2026-12-27: the eight milestones and their order. This approves no individual milestone. Each one, starting with M1, is planned, submitted to the owner and explicitly approved before its implementation, one at a time, following the workflow in [CLAUDE.md](../CLAUDE.md#current-phase). The decisions they cite are Confirmed. The modules, tests and criteria listed here are proposals that the plan of each milestone refines.
 
 Every milestone also needs all existing checks to pass, documents and contracts that match the code, and, if it adds a library, that library's review and approval (P3-D8).
 
