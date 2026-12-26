@@ -13,6 +13,7 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::{AssertSqlSafe, PgPool, SqlSafeStr as _};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
+use tokio::time::timeout;
 
 const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
@@ -115,8 +116,9 @@ async fn a_run_gives_up_if_another_one_never_ends(pool: PgPool) {
     let lock = "SELECT pg_advisory_lock(1026731422 * crc32(current_database()::text::bytea))";
     sqlx::query(lock).execute(&mut *other).await.unwrap();
     let start = Instant::now();
-    let result = migrate(access.with(&access.migrator)).await;
-    assert_eq!(result, Err(MigrationError::Busy));
+    let run = migrate(access.with(&access.migrator));
+    let result = timeout(Duration::from_secs(20), run).await;
+    assert_eq!(result.expect("still waiting"), Err(MigrationError::Busy));
     let waited = start.elapsed();
     assert!((9..15).contains(&waited.as_secs()), "{waited:?}");
 }
