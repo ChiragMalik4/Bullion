@@ -113,7 +113,7 @@ The outcome is recorded as an ADR, plus a row in the table above.
 
 ## 7. Secrets management
 - **JWT signing key:** the Ed25519 private key exists only on the backend, in the secret store. It is never placed in the mobile app.
-- Secrets (JWT signing keys, database credentials, future provider API keys) come from environment variables locally and from the hosting platform's secret store in deployment. They are never committed. `.env` files are git-ignored; a `.env.example` carries placeholders only.
+- Secrets (JWT signing keys, database credentials, future provider API keys) come from environment variables locally and from the hosting platform's secret store in deployment. They are never committed. `.env` files are git-ignored; a `.env.example` carries placeholders only. How the passwords of the database roles are handled is in [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles).
 - **The mobile app contains no secrets.** It holds only user tokens, in the platform secure store, and the backend base URL.
 - Provider credentials live only on the backend and are used only by the adapter for that provider.
 - The Android signing key is kept out of the repository and backed up; how is deferred (OQ-084).

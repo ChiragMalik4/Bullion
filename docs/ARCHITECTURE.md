@@ -325,13 +325,16 @@ These are the defaults. The accepted values are:
 - A value must match exactly. Nothing is trimmed, and capital letters are not converted.
 - All invalid settings are reported together. A message names the setting and the accepted values, **never the rejected value**, because it may be a misplaced secret.
 - A misspelled variable **name** cannot be detected. The startup summary therefore shows every setting in use and whether it was set or is the default.
-- The server reads the environment only and loads no `.env` file. The one in the repository root is for Docker Compose.
+- The server reads the environment only and loads no `.env` file. The one in the repository root is for Docker Compose and the npm scripts. `npm run backend` starts the server with the settings that it needs from there, and without the password of the migration role.
 
-Server settings (Confirmed, OQ-093). Every setting has a default suitable for local development, so none is needed to start the server.
+Server settings (Confirmed, OQ-093). Every setting except the password has a default suitable for local development.
 
 | Setting | Default | Notes |
 |---|---|---|
 | `HTTP_BIND_ADDR` | `127.0.0.1:8080` | Address and port the server listens on. See below. |
+| `DATABASE_PORT` | `5432` | The address is always `127.0.0.1` ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)) |
+| `DATABASE_NAME` | `bullion` | Letters, digits, `_` and `-` |
+| `DATABASE_PASSWORD` | None, required | Of the role `bullion_app`. The summary shows only `(hidden)`. |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_FORMAT` | `text` | `json` for hosted deployments |
 
@@ -378,9 +381,9 @@ flowchart LR
 
 ### 7.3 Startup validation
 
-The order is: read the settings, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2). Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. The last step is to open `HTTP_BIND_ADDR`; an address that cannot be used is reported in the same way. Only then is anything written to standard output. Items 1, 2 and 5 exist since M5, without the database. The others arrive with the instrument master, the simulator and the API.
+The order is: read the settings, connect to the database, check its schema, read its data mode, make the adapters, apply the data-mode policy (item 5), check paper trading (item 2), record the data mode if there was none. Any failure prints the reasons to standard error and ends the process with exit code 1; nothing is served. The last step is to open `HTTP_BIND_ADDR`; an address that cannot be used is reported in the same way. Only then is anything written to standard output. Items 1, 2 and 5 exist since M5 of Phase 2, the database since M1 of Phase 3. The others arrive with the instrument master, the simulator and the API.
 
-**With the database (Confirmed 2026-12-27, P3-D1, P3-D2, P3-D7; built in M1 of Phase 3).** After reading the settings, the server connects to PostgreSQL, checks that the schema is current and reads the recorded data mode, and only then makes and approves the providers. It does not start if the database is unavailable or the schema is outdated, and it never applies migrations itself. If the database is lost later, `/ready` answers `503`. From then on a database setting is needed to start the server, unlike the settings in §7.1. See [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md).
+**The database (Confirmed 2026-12-27, P3-D1, P3-D2, P3-D7).** The server does not start if the database is unavailable, or if its migrations are not exactly those of the server. It never applies migrations itself; `npm run db:migrate` does. If the database is lost later, `/ready` answers `503` within ten seconds, and `200` again once it is back. See [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md).
 
 1. Each configured adapter constructs successfully (credentials present). If it must be reachable, that is checked after the data-mode policy, when it connects.
 2. Capabilities are compatible: `paper` requires a live provider with `best_bid/ask`. If the live provider is `none` or reports `UNAVAILABLE`, the server starts and trading is reported as unavailable (§7.5, §7.6). A live provider that works but has no bid/ask is refused; charts require the historical provider to support the intervals in the API contract, or the API reports the gap through capabilities.
@@ -428,7 +431,7 @@ The market-data guarantee has limits. It holds for capabilities the canonical mo
 The policy is one pure function in the application layer, `check_data_mode`. `ApprovedProviders::approve` applies it at startup, before anything is served, and is the only way to use providers (§7.2). Its inputs are:
 - the configured mode, `MARKET_DATA_MODE=simulated | real` (default `simulated`, the only mode in the initial release);
 - the kind of data each market-data adapter declares in `capabilities()`: simulated or real;
-- the mode recorded in the database, or "not recorded" for a new database. Until the database exists (Phase 3), it is always "not recorded".
+- the mode recorded in the database, or "not recorded" for a new database. The first server that starts records its mode.
 
 A pair is also refused if its kind of data does not match the configured mode, for example two simulated providers in `REAL` mode. In full: with two modes, three possibilities for each feed and three for the database, 8 of the 54 combinations are allowed. A test lists them.
 
@@ -753,7 +756,7 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 
 ## 14. Security
 
-- TLS everywhere outside local development. HSTS is set at the reverse proxy.
+- TLS everywhere outside local development. The database can only be reached on `127.0.0.1`, unencrypted, until TLS and hosting are designed ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)). HSTS is set at the reverse proxy.
 - Argon2id with parameters tuned to roughly 50–100 ms on the target host (exact parameters: OQ-100). Unknown-email and wrong-password failures take the same time and return the same error.
 - Email codes follow the limits in §9.2. Password-reset requests give the same answer whether or not the email is registered.
 - Rate limiting on auth endpoints (in-process for one instance; Redis-backed if scaled).
@@ -792,19 +795,20 @@ Bullion/
 │   │   ├── simulator/           # deterministic simulation engine (no I/O)
 │   │   ├── infrastructure/      # Postgres, simulator adapters, paper, virtual, local, security
 │   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI; examples/openapi.rs prints the document
-│   │   └── server/              # binary: config, composition root, startup jobs
-│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008
-│   └── migrations/              # SQLx migrations (from Phase 3)
+│   │   └── server/              # binaries: server (config, composition root, startup jobs) and migrate
+│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008; dev.mjs: runs the programs with .env
+│   ├── .sqlx/                   # generated: what PostgreSQL says about each query
+│   └── migrations/              # SQLx migrations
 ├── mobile/                      # Expo app, an npm workspace (app/ routes; src/ features, api client, ui)
 ├── contracts/                   # npm workspace: openapi.json and its TypeScript types (Phase 2), WS message schema and shared WS test messages (Phase 6)
-├── docker/                      # compose file for local PostgreSQL; backend image (Phase 10)
+├── docker/                      # compose file for local PostgreSQL; postgres/: its roles; backend image (Phase 10)
 ├── .github/workflows/           # GitHub Actions
 └── docs/
 ```
 
 **The workspace manifest.** `backend/Cargo.toml` is the Rust workspace manifest. It declares and coordinates the six crates in `backend/crates/`: `domain`, `application`, `simulator`, `infrastructure`, `api` and `server`. It lets them be built, checked and tested together, with one shared `Cargo.lock`. It is not a crate itself and contains no application code. Each crate also has its own `Cargo.toml`, which names the crates it depends on.
 
-**The six crates and their dependencies.** Cargo rejects circular dependencies, and a CI check, `backend/scripts/check-crate-deps.mjs`, rejects any edge not listed here. It reads the real dependency graph from `cargo metadata`, including dev- and build-dependencies, and also fails if a seventh crate appears or if a database or HTTP library becomes reachable from an inner crate. `cargo deny` is used only for advisories, licences and sources of third-party crates.
+**The six crates and their dependencies.** Cargo rejects circular dependencies, and a CI check, `backend/scripts/check-crate-deps.mjs`, rejects any edge not listed here. It reads the real dependency graph from `cargo metadata`, including dev- and build-dependencies, and also fails if a seventh crate appears or if a database or HTTP library becomes reachable from an inner crate, or a database library from `api`. `cargo deny` is used only for advisories, licences and sources of third-party crates.
 
 | Crate | Role | May depend on (Bullion crates) | Must not depend on |
 |---|---|---|---|
@@ -812,7 +816,7 @@ Bullion/
 | `application` | Use cases, port traits, the data-mode policy | `domain` | SQLx, Axum, any adapter |
 | `simulator` | Deterministic simulation engine | `domain` | Databases, network, HTTP |
 | `infrastructure` | Adapters that implement the ports, including those that wrap the simulator | `application`, `domain`, `simulator` | `api`, `server` |
-| `api` | Axum HTTP and WebSocket interface, message types | `application`, `domain` | `infrastructure`, `simulator`, `server` |
+| `api` | Axum HTTP and WebSocket interface, message types | `application`, `domain` | `infrastructure`, `simulator`, `server`, databases |
 | `server` | **Composition root:** reads configuration, builds adapters, injects them into services, starts the process | All of the above | — |
 
 Ports are defined in `application`. Only `server` names concrete adapters. A seventh crate needs a stated reason and the owner's approval; a new vendor adapter is a module inside `infrastructure`, not a crate.
@@ -830,7 +834,8 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | `application::test_support::contracts`, compiled only with the feature `test-support`. One macro per suite makes a test of every case, which fails if it does not finish in time. The in-memory fakes pass them; each real adapter must too. |
 | Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
 | **Persistence contract tests** | Transactions, the account lock, idempotency and the refusals of the repositories. The account part and the trading part are separate suites, for Phases 3 and 7. The fakes prove nothing about PostgreSQL ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). | The same module, run against the fakes now and against real Postgres later |
-| Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test` with ephemeral databases |
+| Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test`, which gives every test its own database. Marked `ignore`, because they need PostgreSQL; `npm run db:test` runs them ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#tests)). |
+| Programs with a database | Start, refusals, migration command, losing and finding the database | The real programs as processes, in the same way |
 | Concurrency | N parallel buys on one account never overdraw; N parallel requests with one key yield one order and N identical responses; rollback of the first attempt lets the duplicate proceed | Integration tests with real Postgres |
 | Simulator | Determinism (same seed → identical output, golden files), continuity at the history/live boundary, tick-size and band constraints | `cargo test` |
 | API | HTTP status and error codes, auth, pagination; OpenAPI spec drift check | Axum test harness |
@@ -840,12 +845,12 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | Mobile | Components and hooks; formatting (₹, IST, Indian digit grouping) | Jest + React Native Testing Library |
 | End-to-end | Register → verify email → buy → sell → P&L on an Android emulator, plus manual checks on a real device | Deferred to Phase 9 (Maestro or Detox candidate) |
 
-**SQLx compile-time checking and CI.** `query!`/`query_as!` macros check SQL against a database at compile time. Strategy (Proposed):
-1. Commit the `.sqlx/` offline metadata produced by `cargo sqlx prepare --workspace`.
-2. Normal builds and IDE checks use `SQLX_OFFLINE=true`, so no database is needed.
-3. CI starts a Postgres service container, runs migrations, runs `cargo sqlx prepare --workspace --check` (which fails if the metadata is stale), and then runs the integration tests against that database.
+**SQLx compile-time checking and CI.** `query!`/`query_as!` macros check SQL against a database at compile time. Strategy (Confirmed 2026-12-27, M1-9 and M1-10; built in M1 of Phase 3):
+1. Commit the `.sqlx/` offline metadata produced by `npm run db:prepare`. It migrates a scratch database first, because new queries do not compile before their metadata exists.
+2. Normal builds and IDE checks use `SQLX_OFFLINE=true` (`backend/.cargo/config.toml`), so no database is needed.
+3. CI starts PostgreSQL with the same Compose file, role script and commands as a developer. It checks the metadata (`npm run db:prepare -- --check`), which also fails for files of queries that no longer exist, migrates, runs the tests that need PostgreSQL, and lets the release server lose and find its database.
 
-**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and starting the local PostgreSQL container. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Still to come, each with the code it checks: SQLx metadata and integration tests against PostgreSQL, drift checks for the WebSocket contract, and builds of the backend image and the APK.
+**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and since M1 of Phase 3 everything that needs PostgreSQL. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Still to come, each with the code it checks: drift checks for the WebSocket contract, and builds of the backend image and the APK.
 
 ## 18. Environments and distribution
 
