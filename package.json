@@ -28,9 +28,10 @@
     "contracts:generate": "node contracts/scripts/contracts.mjs generate",
     "check:contracts": "node --test contracts/scripts/contracts.test.mjs && node contracts/scripts/contracts.mjs check",
     "check:crates": "node --test backend/scripts/check-crate-deps.test.mjs && node backend/scripts/check-crate-deps.mjs",
+    "auth:keys": "node backend/scripts/auth-keys.mjs",
     "blocklist:generate": "node backend/scripts/blocklist.mjs",
     "check:release": "node backend/scripts/check-release.mjs",
-    "check:scripts": "node --test backend/scripts/blocklist.test.mjs backend/scripts/dev.test.mjs docker/postgres/roles.test.mjs",
+    "check:scripts": "node --test backend/scripts/auth-keys.test.mjs backend/scripts/blocklist.test.mjs backend/scripts/dev.test.mjs docker/postgres/roles.test.mjs",
     "check:ownership": "node --test backend/scripts/check-ownership.test.mjs && node backend/scripts/check-ownership.mjs"
   },
   "devDependencies": {
