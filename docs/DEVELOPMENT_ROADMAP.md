@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 is implemented and awaits review. |
-| **Last updated** | 2026-12-27 |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 is merged. The plan of M2 was approved on 2026-12-28; M2 is implemented and awaits review. |
+| **Last updated** | 2026-12-28 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 is implemented and awaits the owner's review; no other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 is merged. The plan of M2 was approved on 2026-12-28; M2 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -123,7 +123,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 **Why this order.** M1 and M2 come first because they test the riskiest assumption: that the transaction and lock design of Phase 2 holds on PostgreSQL. M3 can then be reviewed without HTTP or users. Registration, sessions and codes each need the one before. Deletion comes last, because it must cover every table that the phase adds.
 
 #### M1 — Database foundation
-- **Status:** plan approved on 2026-12-27 with the details M1-1 to M1-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-27 with the details M1-1 to M1-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Merged on 2026-12-28.
 - **Objective:** a server that starts only with a reachable, current PostgreSQL database.
 - **Scope:** SQLx and the connection pool; the database setting, treated as a secret; the first migration with `market_data_mode`; the migration command; both roles; schema and mode checks at startup (P3-D1, P3-D2, P3-D6, P3-D7); a database check in `/ready`; `.sqlx/` and PostgreSQL tests in CI.
 - **Modules:** `backend/migrations`, `infrastructure`, `server` (config, startup, composition), `application` (readiness), `api` (health), `contracts`, `docker`, CI, README.
@@ -131,11 +131,12 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** a clean clone can migrate and start by following the README; `/ready` gives `503` while the database is away and `200` once it is back; `cargo sqlx prepare --check` runs in CI; the application role is refused a schema change.
 
 #### M2 — Accounts on PostgreSQL
+- **Status:** plan approved on 2026-12-28 with the details M2-1 to M2-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)). Implemented, awaiting review.
 - **Objective:** prove the promises of ADR-0008 on a real database.
 - **Scope:** `users` (only what the foreign key needs), `accounts`, `portfolios` and `cash_ledger_entries`; the PostgreSQL units of work and `AccountPersistence`; opening, locking and reading balances in the `virtual` adapter; partial availability (P3-D3). No table of Phase 7.
 - **Modules:** `infrastructure` (persistence, `virtual` adapter), migrations, contract-test wiring, `server` (composition).
-- **Tests:** the 25 persistence and 5 provider cases listed in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7); each refused operation; a connection dropped with an open transaction; the ledger invariant; no `UPDATE` or `DELETE` on the ledger by the application role.
-- **Done when:** all 30 cases pass on PostgreSQL in CI; the postponed cases are in one list by name; `portfolio_reset` is `false`; `/ready` still reports `TRADING` as unavailable.
+- **Tests:** the 26 persistence and 5 provider cases listed in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7); each refused operation; a connection dropped with an open transaction; the ledger invariant; no `UPDATE` or `DELETE` on the ledger by the application role.
+- **Done when:** all 31 cases pass on PostgreSQL in CI; the postponed cases are in one list by name; `portfolio_reset` is `false`; `/ready` still reports `TRADING` as unavailable.
 
 #### M3 — Security building blocks
 - **Objective:** reviewed cryptography and limits before any endpoint uses them.
@@ -148,6 +149,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 #### M4 — Registration and `/me`
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
 - **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
+- **To settle in the plan:** requests that wait for one locked account can use up all connections of the server and make `/ready` report the database as lost ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the M2 approval.
 - **Limitation:** no verification email is sent until M6, where users registered earlier can request a code.
 - **Modules:** `application` (`AuthService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
 - **Tests:** a failure at each step stores nothing; parallel registrations with one email, also in other letter case, create one user; a missing declaration is refused; the ledger invariant; a token of an unknown user is refused safely.
@@ -246,7 +248,8 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
 
 ## Phase 7 — Paper trading and ledger
-**Gate:** OQ-014, OQ-017, OQ-022. (OQ-099 and OQ-103, on watchlist entries and the default watchlist, were Confirmed on 2026-12-27.)
+**Gate:** OQ-014, OQ-017, OQ-022 and OQ-104 (whether PostgreSQL enforces that the cash equals the ledger). (OQ-099 and OQ-103, on watchlist entries and the default watchlist, were Confirmed on 2026-12-27.)
+**To settle in the plan:** how requests that wait for one locked account are kept from using up all connections of the server ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the approval of M2 of Phase 3.
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
 - Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (a listing with its security, OQ-099); the foreign key from ledger entries to trades.

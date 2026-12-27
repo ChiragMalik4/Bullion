@@ -227,7 +227,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 ```
 
 - **`status` and the HTTP code are about the server only.** `200` with `READY` means it can answer the endpoints it has. `503` with `NOT_READY` means it cannot, for example while shutting down or while the database is away. Both have this same body, so `/ready` does not use problem details.
-- **`features` says what actually works.** Every feature is always listed. An unavailable feature does not change `status`. `READY` must never be read as "market data and trading work". In the example, every provider is still a stub.
+- **`features` says what actually works.** Every feature is always listed. An unavailable feature does not change `status`. `READY` must never be read as "market data and trading work". In the example, every provider except the one for accounts is still a stub. Accounts are not in the list, because no feature consists of them alone.
 - `/health` says only that the process responds. It stays `200` while the server stops and while the database is away.
 - Both are sent with `Cache-Control: no-store`.
 - `checks` grows with the server: `PROVIDER_CONFIGURATION` since Phase 2, `DATABASE` since Phase 3. Each is `OK` or `FAILED`, and a failed one gives `503`. The body does not say why; the log does.

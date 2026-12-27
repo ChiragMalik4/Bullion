@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards; `market_data_mode` is the first table that exists (M1). Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099 and OQ-103. |
-| **Last updated** | 2026-12-27 |
+| **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards; `market_data_mode` exists since M1 of Phase 3; `users` (only its key), `accounts`, `portfolios` and `cash_ledger_entries` since M2. Where a table exists, its migration is authoritative. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099 and OQ-103. |
+| **Last updated** | 2026-12-28 |
 | **Related** | [ADR-0003](adr/0003-postgresql-database.md) · [ARCHITECTURE §11](ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 The column lists below are design specifications, not migration code.
@@ -80,7 +80,8 @@ JSON carries rupee amounts as **decimal strings** such as `"2450.05"` (Confirmed
 - Column names are `snake_case`; tables are plural.
 - One migration per topic, named `NNNN_what_it_adds.sql`. It grants `bullion_app` the rights to each new table by name (§7).
 - Enumerations are `text` + `CHECK (col IN (…))` rather than PostgreSQL `ENUM` types, which are awkward to evolve in migrations.
-- Every mutable table has `created_at` and `updated_at`; append-only tables have only `created_at`.
+- Every mutable table has `created_at`; append-only tables have only that. `updated_at` is added to a table when something reads it (M2-3).
+- Times have whole microseconds, as in PostgreSQL. The `Clock` adapter cuts off the rest, so a stored time equals the one in memory (M2-7).
 - Money columns are `BIGINT`, hold paise and end in `_paise`.
 - Soft delete is not used. Portfolio reset archives; account deletion deletes (§4.8).
 
@@ -105,6 +106,8 @@ Consequences:
 ### 4.1 Identity module
 
 **`users`**
+
+**As built in M2 (M2-2):** only `id`, which accounts refer to. The server has no right on the table. The other columns follow with registration in M4.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -300,6 +303,8 @@ The index guarantees at most one default; the application guarantees that there 
 
 A user has one virtual **account**, and the account has **portfolios**. A portfolio is one complete run of paper trading: starting capital, cash ledger, orders, trades, holdings and P&L. Exactly one is active. Resetting archives it and opens a new one ([ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md)).
 
+**As built in M2 (M2-3).** `backend/migrations/0003_accounts.sql` leaves out what nothing would fill or check yet: `accounts.currency`, `updated_at`, `UNIQUE (id, account_id)` on `portfolios`, and `trade_id`, `description` and the three entry types of a trade in the ledger. Each is added by the migration of the milestone that needs it.
+
 **`accounts`** (virtual account)
 
 | Column | Type | Notes |
@@ -326,7 +331,7 @@ A user has one virtual **account**, and the account has **portfolios**. A portfo
 | `created_at`, `updated_at` | `timestamptz` | |
 | `archived_at` | `timestamptz` | NULL while active |
 
-Constraints: `UNIQUE (account_id) WHERE status = 'ACTIVE'`; `UNIQUE (id, account_id)` as a composite foreign-key target.
+Constraints: `UNIQUE (account_id) WHERE status = 'ACTIVE'`; `archived_at` is set exactly if the status is `ARCHIVED`; capital above zero, charges not negative, version at least 1; `UNIQUE (id, account_id)` as a composite foreign-key target, once a table needs it. The server cannot change the owner, the capital or the creation time.
 
 **Future multiple portfolios.** Everything tied to trading already belongs to a portfolio rather than to the user, so supporting several at once means relaxing the one-active constraint and adding a name and a selector. Existing rows do not move. This is not part of the initial release.
 
@@ -343,7 +348,7 @@ Constraints: `UNIQUE (account_id) WHERE status = 'ACTIVE'`; `UNIQUE (id, account
 | `description` | `text` | |
 | `created_at` | `timestamptz` | |
 
-Indexes: `(portfolio_id, created_at DESC, id DESC)` for paginated history. Entries are never edited, and never deleted one by one: the application database role has no `UPDATE` or `DELETE` on this table (separate roles are Confirmed, P3-D6; the exact rights are Proposed). The single exception is deletion of the whole account (§4.8). Invariant: `portfolios.cash_balance_paise = SUM(amount_paise)` per portfolio.
+Indexes: `(portfolio_id, created_at, id)` for paginated history, read backwards; `UNIQUE (portfolio_id) WHERE entry_type = 'INITIAL_CREDIT'`, so that the capital is credited only once (M2-4). While that is the only type, `balance_after_paise` must equal `amount_paise`. Entries are never edited, and never deleted one by one: the application database role has no `UPDATE` or `DELETE` on this table (Confirmed, P3-D6; the rights are in [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)). The single exception is deletion of the whole account (§4.8). Invariant: `portfolios.cash_balance_paise = SUM(amount_paise)` per portfolio. Both are written in one transaction, and tests check the sum. PostgreSQL itself does not enforce it; whether it should is OQ-104.
 
 A trade posts one gross entry (`BUY_DEBIT` or `SELL_CREDIT`) and, if its charges are above zero, one `CHARGES_DEBIT`. The seven-way breakdown lives in `trade_charges`, not in the ledger.
 
