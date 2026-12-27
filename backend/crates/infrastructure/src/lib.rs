@@ -22,6 +22,8 @@ pub use providers::{
     LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,
     VirtualAccountAdapter,
 };
+#[cfg(feature = "dev-email")]
+pub use security::DevFileEmailSender;
 pub use security::{
     AccessTokenKeyError, Argon2PasswordHasher, Ed25519AccessTokens, HmacCodeHasher, KeyProblem,
     SystemSecrets,

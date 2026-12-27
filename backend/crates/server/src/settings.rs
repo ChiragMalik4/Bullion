@@ -24,6 +24,10 @@ pub struct Setting<T> {
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+
     /// Only for the place that needs it.
     pub fn reveal(&self) -> &str {
         &self.0
@@ -61,6 +65,9 @@ pub enum Problem {
     NotUnicode,
     Unknown,
     NotSupported,
+    /// In the right form, but it must not be used. Says why, without the value.
+    #[allow(dead_code, reason = "the migration command has no such setting")]
+    Refused(&'static str),
 }
 
 impl fmt::Display for SettingError {
@@ -71,6 +78,7 @@ impl fmt::Display for SettingError {
             Problem::NotUnicode => "not valid text",
             Problem::Unknown => "unknown value",
             Problem::NotSupported => "not supported",
+            Problem::Refused(why) => why,
         };
         let Self {
             setting, accepted, ..
@@ -111,7 +119,7 @@ impl<R: Fn(&str) -> Option<OsString>> Reader<R> {
             (text.len() <= 63 && text.bytes().all(is_allowed)).then(|| text.to_owned())
         });
         let secret = self.required(password, "the password of the database role", |text| {
-            Some(Secret(text.to_owned()))
+            Some(Secret::new(text))
         });
         if (self.read)(PGOPTIONS).is_some() {
             self.report(

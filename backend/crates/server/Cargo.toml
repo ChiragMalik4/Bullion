@@ -21,6 +21,10 @@ path = "src/migrate.rs"
 [lints]
 workspace = true
 
+[features]
+# For development only: accepts EMAIL_SENDER=dev-file. See the feature in infrastructure.
+dev-email = ["infrastructure/dev-email"]
+
 [dependencies]
 api.workspace = true
 application.workspace = true

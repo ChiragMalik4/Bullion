@@ -10,6 +10,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Writes emails to files. Off by default, and refused in a release build by build.rs, by the
+# compiler, by check-crate-deps.mjs and by CI (ADR-0010).
+dev-email = []
+
 [dependencies]
 application.workspace = true
 argon2.workspace = true

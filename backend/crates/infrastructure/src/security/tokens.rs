@@ -12,7 +12,6 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tracing::warn;
 use uuid::Uuid;
 
 use super::keys::{KeyProblem, read_bytes, read_secret};
@@ -104,16 +103,7 @@ impl Ed25519AccessTokens {
             }
             accepted.push(key);
         }
-        accepted.retain(|key| {
-            let has_ended = key.until.is_some_and(|until| now >= until);
-            if has_ended {
-                warn!(
-                    key_id = key.id,
-                    "an extra public key has ended and can be removed"
-                );
-            }
-            !has_ended
-        });
+        accepted.retain(|key| key.until.is_none_or(|until| now < until));
         Ok(Self {
             signing,
             header: encode(&header),

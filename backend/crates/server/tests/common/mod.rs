@@ -15,11 +15,17 @@ pub const PROVIDERS: [&str; 5] = [
     "EXECUTION_PROVIDER",
     "ACCOUNT_PROVIDER",
 ];
-pub const OTHERS: [&str; 4] = [
+pub const OTHERS: [&str; 5] = [
     "MARKET_DATA_MODE",
     "HTTP_BIND_ADDR",
     "LOG_LEVEL",
     "LOG_FORMAT",
+    "EMAIL_SENDER",
+];
+pub const KEYS: [&str; 3] = [
+    "ACCESS_TOKEN_SIGNING_KEY",
+    "ACCESS_TOKEN_EXTRA_PUBLIC_KEYS",
+    "EMAIL_CODE_HMAC_KEY",
 ];
 
 /// Without a default, or with a value that is only valid for one database.
@@ -73,7 +79,12 @@ fn rest(output: &Receiver<String>) -> String {
 impl Running {
     fn launch(program: &str, settings: &[(&str, &str)]) -> Self {
         let mut server = Command::new(program);
-        for name in PROVIDERS.iter().chain(&OTHERS).chain(&DATABASE) {
+        for name in PROVIDERS
+            .iter()
+            .chain(&OTHERS)
+            .chain(&KEYS)
+            .chain(&DATABASE)
+        {
             server.env_remove(name);
         }
         server.env("HTTP_BIND_ADDR", "127.0.0.1:0");

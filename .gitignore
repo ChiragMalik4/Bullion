@@ -8,6 +8,8 @@
 *.p12
 *.jks
 *.keystore
+# Emails of the development adapter, with their codes
+/dev-mail/
 
 # Rust
 /backend/target/

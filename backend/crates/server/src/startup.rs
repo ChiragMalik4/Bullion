@@ -15,11 +15,12 @@ use tracing::info;
 use crate::composition::DatabaseError;
 use crate::composition::{self, CompositionError, Services};
 use crate::config::{
-    ACCOUNT_PROVIDER, Choice, Config, DATABASE_PASSWORD, EXECUTION_PROVIDER,
+    ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, ACCESS_TOKEN_SIGNING_KEY, ACCOUNT_PROVIDER, Choice, Config,
+    DATABASE_PASSWORD, EMAIL_CODE_HMAC_KEY, EMAIL_SENDER, EXECUTION_PROVIDER,
     HISTORICAL_DATA_PROVIDER, HTTP_BIND_ADDR, INSTRUMENT_PROVIDER, LIVE_MARKET_DATA_PROVIDER,
     LOG_FORMAT, LOG_LEVEL, LogFormat, MARKET_DATA_MODE,
 };
-use crate::settings::{DATABASE_NAME, DATABASE_PORT, Setting, SettingError};
+use crate::settings::{DATABASE_NAME, DATABASE_PORT, Secret, Setting, SettingError};
 
 /// Everything between the settings and the first request. Any error stops the start:
 /// nothing is replaced by a default or by another provider.
@@ -97,7 +98,7 @@ impl fmt::Display for Summary {
         writeln!(f, "Bullion: the startup checks passed.\n\nSettings")?;
         for (name, value, is_default) in settings(&self.config) {
             let source = if is_default { "default" } else { "set" };
-            writeln!(f, "  {name:<26} {value:<16} {source}")?;
+            writeln!(f, "  {name:<30} {value:<16} {source}")?;
         }
         write!(f, "\nFeatures")?;
         for (feature, status) in self.features.entries() {
@@ -120,7 +121,7 @@ impl fmt::Display for StartupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Bullion cannot start: ")?;
         match self {
-            Self::Settings(errors) => {
+            Self::Settings(errors) | Self::Composition(_, CompositionError::Settings(errors)) => {
                 write!(f, "some settings are not valid.")?;
                 errors
                     .iter()
@@ -145,6 +146,9 @@ impl fmt::Display for StartupError {
             Self::Composition(_, CompositionError::Adapter(setting, error)) => {
                 write!(f, "the provider of {setting} cannot be used: {error}")
             }
+            Self::Composition(_, CompositionError::PasswordHasher(error)) => {
+                write!(f, "passwords cannot be hashed: {error}.")
+            }
             Self::Composition(config, CompositionError::Database(error)) => {
                 let database = &config.database;
                 let (name, port) = (&database.name.value, database.port.value);
@@ -166,11 +170,16 @@ impl fmt::Display for StartupError {
     }
 }
 
-/// Never the password, only that there is one.
-fn settings(config: &Config) -> [(&'static str, String, bool); 12] {
+/// Never a password or a key, only whether there is one.
+fn settings(config: &Config) -> [(&'static str, String, bool); 16] {
     fn choice<T: Choice>(name: &'static str, s: Setting<T>) -> (&'static str, String, bool) {
         (name, s.value.name().to_owned(), s.is_default)
     }
+    fn secret(name: &'static str, secret: Option<&Secret>) -> (&'static str, String, bool) {
+        let shown = secret.map_or("(not set)", |_| "(hidden)");
+        (name, shown.to_owned(), secret.is_none())
+    }
+    let keys = &config.keys;
     let address = config.http_bind_addr;
     let database = &config.database;
     let (port, name) = (database.port, &database.name);
@@ -183,7 +192,7 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 12] {
         choice(ACCOUNT_PROVIDER, config.account),
         (DATABASE_PORT, port.value.to_string(), port.is_default),
         (DATABASE_NAME, name.value.clone(), name.is_default),
-        (DATABASE_PASSWORD, "(hidden)".to_owned(), false),
+        secret(DATABASE_PASSWORD, Some(&database.password)),
         (
             HTTP_BIND_ADDR,
             address.value.to_string(),
@@ -191,6 +200,10 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 12] {
         ),
         choice(LOG_LEVEL, config.log_level),
         choice(LOG_FORMAT, config.log_format),
+        choice(EMAIL_SENDER, config.email),
+        secret(ACCESS_TOKEN_SIGNING_KEY, keys.signing.as_ref()),
+        secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, keys.extra_public.as_ref()),
+        secret(EMAIL_CODE_HMAC_KEY, keys.codes.as_ref()),
     ]
 }
 
