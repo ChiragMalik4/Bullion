@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cash_balance_paise, realized_pnl_gross_paise, realized_pnl_net_paise,\n                charges_total_paise\n         FROM portfolios WHERE id = $1 AND account_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cash_balance_paise",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "portfolios",
+            "name": "cash_balance_paise"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "realized_pnl_gross_paise",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "portfolios",
+            "name": "realized_pnl_gross_paise"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "realized_pnl_net_paise",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "portfolios",
+            "name": "realized_pnl_net_paise"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "charges_total_paise",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "portfolios",
+            "name": "charges_total_paise"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "249592016f65793e2430dd10e758f1d37ce5064473cb8aae082424b398e9c581"
+}

@@ -2,6 +2,7 @@
 //! migrated by the role `bullion_migrator`. Run with `npm run db:test`.
 #![allow(clippy::unwrap_used, reason = "test code")]
 
+mod contracts;
 mod schema;
 mod tables;
 

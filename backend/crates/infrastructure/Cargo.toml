@@ -20,8 +20,9 @@ sqlx.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 application = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

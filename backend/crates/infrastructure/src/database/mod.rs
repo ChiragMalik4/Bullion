@@ -4,6 +4,7 @@
 //! told from variables such as `PGHOST`, or from a password file. Every option that could
 //! change where or how Bullion connects is therefore set here.
 
+mod accounts;
 mod error;
 mod mode;
 mod schema;
@@ -15,6 +16,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::time::timeout;
 
+pub use accounts::{AccountLimits, PostgresAccounts};
 pub use error::DatabaseError;
 pub use schema::{MigrationError, SchemaProblem, migrate};
 
