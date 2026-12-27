@@ -6,12 +6,13 @@ mod clock;
 mod database;
 mod ids;
 mod providers;
+mod security;
 
 // Approved dependency (ARCHITECTURE §16), linked now so the graph is compiled and checked.
 // Replace this line with real imports when the simulator gains code.
 use simulator as _;
 
-pub use clock::SystemClock;
+pub use clock::{SystemClock, SystemMonotonicClock};
 pub use database::{
     AccountLimits, Database, DatabaseAccess, DatabaseError, MigrationError, PostgresAccounts,
     SchemaProblem, migrate,
@@ -20,4 +21,8 @@ pub use ids::UuidV7Generator;
 pub use providers::{
     LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,
     VirtualAccountAdapter,
+};
+pub use security::{
+    AccessTokenKeyError, Argon2PasswordHasher, Ed25519AccessTokens, HmacCodeHasher, KeyProblem,
+    SystemSecrets,
 };

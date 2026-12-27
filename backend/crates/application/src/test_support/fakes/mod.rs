@@ -9,6 +9,7 @@ mod instrument;
 mod live;
 mod mode;
 mod repositories;
+mod security;
 mod store;
 mod support;
 mod transactions;
@@ -24,5 +25,9 @@ pub use historical::FakeHistoricalProvider;
 pub use instrument::FakeInstrumentProvider;
 pub use live::FakeLiveProvider;
 pub use mode::Mode;
+pub use security::{
+    FakeAccessTokens, FakeCodeHasher, FakePasswordHasher, ManualClock, RecordingEmails,
+    SequentialSecrets,
+};
 pub use store::InMemoryStore;
 pub use support::{FixedClock, FixedQuotes, SequentialIds};

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use time::OffsetDateTime;
 
 /// The only source of the current time.
@@ -6,4 +8,11 @@ pub trait Clock: Send + Sync {
     /// record is then equal to its stored copy. May step backwards when the system clock is
     /// corrected.
     fn now(&self) -> OffsetDateTime;
+}
+
+/// Measures how much time has passed. Unlike [`Clock`], it never steps backwards or jumps when
+/// the system clock is corrected, so limits use it. Says nothing about the date.
+pub trait MonotonicClock: Send + Sync {
+    /// Since some fixed moment before the first call.
+    fn elapsed(&self) -> Duration;
 }

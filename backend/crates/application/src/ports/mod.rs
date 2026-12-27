@@ -11,6 +11,7 @@
 mod account;
 mod account_persistence;
 mod clock;
+mod email;
 mod error;
 mod execution;
 mod historical;
@@ -19,6 +20,7 @@ mod instrument;
 mod live;
 mod quote_source;
 mod repositories;
+mod security;
 mod unit_of_work;
 
 pub use account::{
@@ -26,7 +28,8 @@ pub use account::{
     ResetRequest,
 };
 pub use account_persistence::AccountPersistence;
-pub use clock::Clock;
+pub use clock::{Clock, MonotonicClock};
+pub use email::{CodeEmail, EmailSender, EmailSenderError};
 pub use error::{
     AccountError, CommitError, ExecutionError, ProviderError, ProviderErrorKind, RepositoryError,
     UnitOfWorkError,
@@ -44,6 +47,10 @@ pub use repositories::{
     AccountReader, HoldingRepository, LedgerRepository, OrderDetails, OrderRepository,
     PortfolioRepository, RequestHash, SecurityClosingQuote, StoredOrder, TradeReader,
     TradeRepository,
+};
+pub use security::{
+    AccessTokenError, AccessTokens, CodeHasher, PasswordCheck, PasswordHasher, PasswordHasherError,
+    SecretError, SecretGenerator,
 };
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,
