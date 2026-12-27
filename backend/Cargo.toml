@@ -54,6 +54,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Only the api crate describes its types. "uuid" is the format of IDs.
 utoipa = { version = "6.0", default-features = false, features = ["macros", "uuid"] }
 utoipa-axum = "0.3"
+# Pure rules of the domain: encoded email domains, and one form for each password.
+idna = "1.1"
+unicode-normalization = "0.1.26"
 # No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).
 uuid = "1.30"
 

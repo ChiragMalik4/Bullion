@@ -13,6 +13,7 @@ mod price;
 mod quantity;
 mod reference;
 mod rounding;
+mod security;
 mod text;
 mod trading;
 
@@ -23,7 +24,7 @@ pub use accounts::{
 pub use error::DomainError;
 pub use ids::{
     AccountId, ClientOrderId, CompanyId, InstrumentId, LedgerEntryId, OrderEventId, OrderId,
-    PortfolioId, SecurityId, TradeId, UserId,
+    PortfolioId, SecurityId, SessionId, TokenId, TradeId, UserId,
 };
 pub use market::{
     Candle, CandleSeries, Candles, Depth, DepthBook, DepthLevel, DepthUpdate, Freshness,
@@ -42,6 +43,11 @@ pub use reference::{
     ListingRecord, ListingStatus, SecurityRecord, SecurityType,
 };
 pub use rounding::RoundingMode;
+pub use security::{
+    AccessClaims, AccessToken, ActiveCode, CodeHash, CodeHistory, CodePurpose, CodeSubject,
+    EmailAddress, EmailCode, Password, PasswordError, PasswordHash, RefreshToken, RefreshTokenHash,
+    next_email_allowed_at, policy,
+};
 pub use text::{ChargeScheduleVersion, CompanyKey, DisplayName, ProviderKey, Symbol};
 pub use trading::{
     ChargeBasis, ChargeBreakdown, ChargeComponent, ChargeLine, Fill, SaleResult, Trade, TradeData,

@@ -337,10 +337,12 @@ dependencies = [
 name = "domain"
 version = "0.0.0"
 dependencies = [
+ "idna",
  "proptest",
  "rust_decimal",
  "thiserror",
  "time",
+ "unicode-normalization",
  "uuid",
 ]
 
