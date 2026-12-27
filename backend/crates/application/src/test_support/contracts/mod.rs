@@ -72,6 +72,7 @@ macro_rules! account_persistence_contract {
         $run!(accounts::a_cancelled_or_panicking_task_stores_nothing);
         $run!(accounts::every_failed_operation_prevents_the_commit);
         $run!(accounts::a_portfolio_changes_only_from_the_expected_version);
+        $run!(accounts::a_portfolio_keeps_its_capital_and_creation_time);
         $run!(accounts::an_account_has_one_active_portfolio);
         $run!(accounts::an_archived_portfolio_never_changes);
         $run!(accounts::the_ledger_adds_up_and_refuses_duplicates);

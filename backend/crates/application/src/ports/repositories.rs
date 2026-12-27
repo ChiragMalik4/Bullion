@@ -91,6 +91,7 @@ pub trait TradeRepository: Send {
 /// The append-only cash ledger.
 #[async_trait]
 pub trait LedgerRepository: Send {
+    /// A second initial credit of one portfolio is a `Duplicate`.
     async fn append(&mut self, entries: &[LedgerEntry]) -> Result<(), RepositoryError>;
 
     /// The sum of all entries, which must equal the portfolio's cash. `NotFound` if the
@@ -125,7 +126,8 @@ pub trait PortfolioRepository: Send {
     async fn insert(&mut self, portfolio: &Portfolio) -> Result<(), RepositoryError>;
 
     /// Replaces an active portfolio. Fails with `VersionConflict` unless the stored
-    /// version is `expected_version`.
+    /// version is `expected_version`, and with `NotWritable` if the initial capital or the
+    /// time of creation would change.
     async fn save(
         &mut self,
         portfolio: &Portfolio,

@@ -1,5 +1,5 @@
 use application::ports::Clock;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 /// The clock of the operating system.
 #[derive(Debug, Clone, Copy, Default)]
@@ -11,8 +11,13 @@ impl Clock for SystemClock {
         reason = "this adapter is the only reader of the system clock"
     )]
     fn now(&self) -> OffsetDateTime {
-        OffsetDateTime::now_utc()
+        whole_microseconds(OffsetDateTime::now_utc())
     }
+}
+
+/// Drops what PostgreSQL would drop.
+fn whole_microseconds(time: OffsetDateTime) -> OffsetDateTime {
+    time - Duration::nanoseconds(i64::from(time.nanosecond() % 1_000))
 }
 
 #[cfg(test)]
@@ -30,5 +35,15 @@ mod tests {
             now > written,
             "earlier than 2026-12-01, when this test was written"
         );
+    }
+
+    #[test]
+    fn the_time_has_whole_microseconds() {
+        let second = OffsetDateTime::UNIX_EPOCH;
+        for (nanoseconds, expected) in [(0, 0), (999, 0), (1_000, 1_000), (1_999_999, 1_999_000)] {
+            let time = whole_microseconds(second + Duration::nanoseconds(nanoseconds));
+            assert_eq!(time, second + Duration::nanoseconds(expected));
+        }
+        assert_eq!(SystemClock.now().nanosecond() % 1_000, 0);
     }
 }

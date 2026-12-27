@@ -149,7 +149,12 @@ impl InMemoryTransaction {
         if !known {
             return Err(RepositoryError::MissingReference);
         }
-        if self.anywhere(|a| a.ledger.iter().any(|e| e.data().id == new.id)) {
+        let second_credit = new.kind == LedgerEntryKind::InitialCredit
+            && self.data.ledger.iter().any(|e| {
+                e.data().portfolio_id == new.portfolio_id
+                    && e.data().kind == LedgerEntryKind::InitialCredit
+            });
+        if second_credit || self.anywhere(|a| a.ledger.iter().any(|e| e.data().id == new.id)) {
             return Err(RepositoryError::Duplicate);
         }
         self.data.ledger.push(*entry);
@@ -230,6 +235,10 @@ impl InMemoryTransaction {
         let stored = self.writable(new.id, RepositoryError::NotFound)?;
         if stored.data().version != expected_version {
             return Err(RepositoryError::VersionConflict);
+        }
+        let old = stored.data();
+        if (old.initial_capital, old.created_at) != (new.initial_capital, new.created_at) {
+            return Err(RepositoryError::NotWritable);
         }
         let mut portfolios = self.data.portfolios.iter_mut();
         if let Some(stored) = portfolios.find(|p| p.data().id == new.id) {
