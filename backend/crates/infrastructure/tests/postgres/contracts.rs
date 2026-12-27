@@ -82,6 +82,17 @@ impl AccountPersistence for Queued {
 }
 
 impl PostgresHarness {
+    /// Logs in one after the other, before several servers compete on one thread.
+    pub async fn open_connections(&self) {
+        let mut open = Vec::new();
+        for _ in 0..=WAITING {
+            open.push(self.accounts.begin().await.unwrap());
+        }
+        for tx in open {
+            tx.rollback().await.unwrap();
+        }
+    }
+
     pub async fn new(owner: PgPool) -> Self {
         let database = Access::new(&owner).connect().await;
         Self {

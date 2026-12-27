@@ -2,9 +2,13 @@
 //! migrated by the role `bullion_migrator`. Run with `npm run db:test`.
 #![allow(clippy::unwrap_used, reason = "test code")]
 
+mod accounts;
 mod contracts;
+mod failures;
 #[path = "../postponed/mod.rs"]
 mod postponed;
+#[path = "../../../server/tests/postgres/relay.rs"]
+mod relay;
 mod schema;
 mod tables;
 
@@ -48,7 +52,15 @@ impl Access {
     }
 
     async fn connect(&self) -> Database {
-        Database::connect(self.with(&self.server)).await.unwrap()
+        self.connect_at(self.port).await
+    }
+
+    async fn connect_at(&self, port: u16) -> Database {
+        let access = DatabaseAccess {
+            port,
+            ..self.with(&self.server)
+        };
+        Database::connect(access).await.unwrap()
     }
 
     /// A real login of the role of the server, for statements that the server never sends.
