@@ -150,7 +150,7 @@ The server reads environment variables only. `npm run backend` passes on those i
 | `DATABASE_PASSWORD` | Password of the role `bullion_app` | None, required |
 | `ACCESS_TOKEN_SIGNING_KEY`, `EMAIL_CODE_HMAC_KEY` | Two different keys, made by `npm run auth:keys` for local development | None; may be missing for now |
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only while a key is replaced ([ADR-0010](docs/adr/0010-security-policy.md#keys)) | None |
-| `EMAIL_SENDER` | `off`; `dev-file` only in a debug build with the feature `dev-email` | `off` |
+| `EMAIL_SENDER` | `none`; `dev-file` only in a debug build with the feature `dev-email` | `none` |
 | `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |
 | `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` | `info` |
 | `LOG_FORMAT` | `text`, `json` | `text` |

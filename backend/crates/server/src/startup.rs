@@ -193,6 +193,10 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 16] {
         (DATABASE_PORT, port.value.to_string(), port.is_default),
         (DATABASE_NAME, name.value.clone(), name.is_default),
         secret(DATABASE_PASSWORD, Some(&database.password)),
+        choice(EMAIL_SENDER, config.email),
+        secret(ACCESS_TOKEN_SIGNING_KEY, keys.signing.as_ref()),
+        secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, keys.extra_public.as_ref()),
+        secret(EMAIL_CODE_HMAC_KEY, keys.codes.as_ref()),
         (
             HTTP_BIND_ADDR,
             address.value.to_string(),
@@ -200,10 +204,6 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 16] {
         ),
         choice(LOG_LEVEL, config.log_level),
         choice(LOG_FORMAT, config.log_format),
-        choice(EMAIL_SENDER, config.email),
-        secret(ACCESS_TOKEN_SIGNING_KEY, keys.signing.as_ref()),
-        secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, keys.extra_public.as_ref()),
-        secret(EMAIL_CODE_HMAC_KEY, keys.codes.as_ref()),
     ]
 }
 

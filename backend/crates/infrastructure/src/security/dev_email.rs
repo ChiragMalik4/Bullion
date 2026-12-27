@@ -19,8 +19,9 @@ compile_error!("the feature `dev-email` must never be part of a release build");
 /// The first line of every file. CI searches the release program for it.
 const MARKER: &str = "bullion-development-email";
 
-/// Puts each email into a new file that only the current user can read. Nothing is sent, and
-/// nothing is logged: a log can be copied to places where a code does not belong.
+/// Puts each email into a new file. On Linux and macOS, only the current user can read it; on
+/// Windows, whoever can read the folder. Nothing is sent, and nothing is logged: a log can be
+/// copied to places where a code does not belong.
 pub struct DevFileEmailSender {
     folder: PathBuf,
     ids: Arc<dyn IdGenerator>,

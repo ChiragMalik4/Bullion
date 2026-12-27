@@ -335,7 +335,7 @@ Server settings (Confirmed, OQ-093). Every setting except the password and the k
 | `DATABASE_PORT` | `5432` | The address is always `127.0.0.1` ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)) |
 | `DATABASE_NAME` | `bullion` | Letters, digits, `_` and `-` |
 | `DATABASE_PASSWORD` | None, required | Of the role `bullion_app`. The summary shows only `(hidden)`. |
-| `EMAIL_SENDER` | `off` | `dev-file` only in a debug build with the feature `dev-email` ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)) |
+| `EMAIL_SENDER` | `none` | `dev-file` only in a debug build with the feature `dev-email` ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)) |
 | `ACCESS_TOKEN_SIGNING_KEY` | None, may be missing until M4 | Secret, shown only as `(hidden)`, like the next two ([ADR-0010](adr/0010-security-policy.md#keys)) |
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | None | Only during a key rotation |
 | `EMAIL_CODE_HMAC_KEY` | None, may be missing until M6 | Must differ from the signing key |

@@ -134,7 +134,7 @@ It never opens `.env` for writing and prints names, never values. All three file
 **Limits:** a power cut is not tested, and an edit saved in the instant between steps 6 and 7 can be lost. The warning is there for that reason.
 
 ## Development email (OQ-101)
-The adapter `dev-file` writes each code to a new file in `dev-mail/`, which Git ignores. Codes are never logged. Six safeguards keep it out of production:
+The adapter `dev-file` writes each code to a new file in `dev-mail/`, which Git ignores. On Linux and macOS, only the current user can read it; on Windows, it has the permissions of the repository folder. Codes are never logged. Six safeguards keep it out of production:
 1. It exists only with the Cargo feature `dev-email`, which is off by default.
 2. The build script refuses the feature in every build that is not a debug build, also with debug assertions forced on.
 3. A compile error in the module refuses it separately.
