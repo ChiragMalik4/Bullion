@@ -168,6 +168,18 @@ mod tests {
         }
     }
 
+    /// Otherwise the time of the answer would tell who has an account.
+    #[tokio::test]
+    async fn an_unknown_user_costs_a_real_comparison() {
+        let mut hasher = Argon2PasswordHasher::start().await.unwrap();
+        let check = hasher.verify(password("any password"), None).await;
+        assert_eq!(check, Ok(PasswordCheck::Wrong));
+        // Only a hasher that really reads the dummy hash notices that this one is broken.
+        hasher.dummy = PasswordHash::from_stored("unreadable".to_owned());
+        let check = hasher.verify(password("any password"), None).await;
+        assert_eq!(check, Err(PasswordHasherError::Failed));
+    }
+
     /// Computed with the reference implementation, through the crypto module of Node.js, for
     /// the password "password" and lower costs.
     #[tokio::test]
@@ -235,10 +247,19 @@ mod tests {
         }
 
         async fn until_running(&self, count: usize) {
-            while self.running.load(Ordering::SeqCst) != count {
+            until(|| self.running.load(Ordering::SeqCst) == count).await;
+        }
+    }
+
+    /// Gives up after a while, so that a mistake fails the test instead of stopping it forever.
+    async fn until(is_reached: impl Fn() -> bool) {
+        let reached = async {
+            while !is_reached() {
                 sleep(Duration::from_millis(1)).await;
             }
-        }
+        };
+        let reached = timeout(Duration::from_secs(20), reached).await;
+        reached.expect("the expected state is never reached");
     }
 
     fn fill(hasher: &Argon2PasswordHasher, gate: &Gate, count: usize) -> JoinSet<bool> {
@@ -251,9 +272,7 @@ mod tests {
     }
 
     async fn until_waiting(hasher: &Argon2PasswordHasher, free: usize) {
-        while hasher.admitted.available_permits() != free {
-            sleep(Duration::from_millis(1)).await;
-        }
+        until(|| hasher.admitted.available_permits() == free).await;
     }
 
     #[tokio::test]
