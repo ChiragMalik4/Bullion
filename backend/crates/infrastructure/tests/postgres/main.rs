@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod contracts;
+#[path = "../postponed/mod.rs"]
+mod postponed;
 mod schema;
 mod tables;
 

@@ -1,13 +1,17 @@
-//! The adapters that ship with the server but do not work yet: each must admit it.
+//! The adapters that ship with the server but do not work yet: each must admit it. Only the
+//! account provider works; its tests are in `virtual_account.rs`.
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use application::ports::{
     AccountProvider, ExecutionProvider, HistoricalDataProvider, InstrumentProvider,
     LiveMarketDataProvider,
 };
 use application::test_support::contracts::{self, UnavailableHarness};
+use application::test_support::fakes::{FixedClock, InMemoryStore, SequentialIds};
+use application::test_support::samples::at;
 use application::{
     ApprovedProviders, Capability, DataKind, Feature, FeatureStatus, MarketDataMode, Providers,
     UnavailableReason,
@@ -37,11 +41,17 @@ impl UnavailableHarness for Stubs {
     }
 
     fn accounts(&self) -> Arc<dyn AccountProvider> {
-        Arc::new(VirtualAccountAdapter)
+        Arc::new(VirtualAccountAdapter::new(
+            Arc::new(InMemoryStore::new(Duration::from_secs(1))),
+            Arc::new(SequentialIds::new(0)),
+            Arc::new(FixedClock::new(at(0))),
+        ))
     }
 }
 
 macro_rules! run {
+    // Not a stub any more.
+    (unavailable::the_account_provider_refuses) => {};
     ($suite:ident :: $case:ident) => {
         #[tokio::test]
         async fn $case() {
@@ -62,8 +72,6 @@ fn every_stub_reports_that_it_is_not_implemented() {
     assert_eq!(live, Capability::Unavailable(stub));
     let execution = Stubs.execution().capabilities().features;
     assert_eq!(execution, Capability::Unavailable(stub));
-    let accounts = Stubs.accounts().capabilities().features;
-    assert_eq!(accounts, Capability::Unavailable(stub));
 }
 
 /// The data-mode policy relies on this, so a stub must declare it as well.
@@ -86,7 +94,7 @@ fn approve(mode: MarketDataMode) -> Option<ApprovedProviders> {
     ApprovedProviders::approve(providers, mode, None).ok()
 }
 
-/// The example in `API_SPECIFICATION` §5.1.
+/// The example in `API_SPECIFICATION` §5.1. Accounts alone are not enough for trading.
 #[test]
 fn no_feature_works_with_the_stubs() {
     let stub = FeatureStatus::Unavailable(UnavailableReason::NotImplemented);

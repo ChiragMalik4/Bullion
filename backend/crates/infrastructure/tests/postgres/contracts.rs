@@ -5,17 +5,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use application::ports::{
-    AccountError, AccountPersistence, AccountUnitOfWork, OrderUnitOfWork,
+    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, OrderUnitOfWork,
     RegistrationUnitOfWorkFactory,
 };
-use application::test_support::contracts::{self, PersistenceHarness};
+use application::test_support::contracts::{self, AccountProviderHarness, PersistenceHarness};
+use application::test_support::fakes::{FixedClock, SequentialIds};
+use application::test_support::samples::at;
 use async_trait::async_trait;
 use domain::{AccountId, Balances, Holding, PortfolioId, UserId};
-use infrastructure::{AccountLimits, Database, PostgresAccounts};
+use infrastructure::{AccountLimits, Database, PostgresAccounts, VirtualAccountAdapter};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
 use super::Access;
+use super::postponed::{skip, unless_postponed};
 
 /// Short enough for quick tests, and long enough for a slow computer.
 pub const LIMITS: AccountLimits = AccountLimits {
@@ -29,6 +32,7 @@ pub struct PostgresHarness {
     pub database: Database,
     pub accounts: PostgresAccounts,
     queue: Arc<Semaphore>,
+    ids: Arc<SequentialIds>,
 }
 
 /// Lets a few callers at a time wait for a lock in PostgreSQL; the others wait here. The
@@ -85,6 +89,7 @@ impl PostgresHarness {
             database,
             owner,
             queue: Arc::new(Semaphore::new(WAITING)),
+            ids: Arc::new(SequentialIds::new(u16::MAX)),
         }
     }
 }
@@ -113,6 +118,16 @@ impl PersistenceHarness for PostgresHarness {
     }
 }
 
+impl AccountProviderHarness for PostgresHarness {
+    fn provider(&self) -> Arc<dyn AccountProvider> {
+        Arc::new(VirtualAccountAdapter::new(
+            self.persistence(),
+            self.ids.clone(),
+            Arc::new(FixedClock::new(at(0))),
+        ))
+    }
+}
+
 macro_rules! run {
     ($suite:ident :: $case:ident) => {
         #[sqlx::test(migrations = "../../migrations")]
@@ -125,7 +140,20 @@ macro_rules! run {
     };
 }
 
+macro_rules! run_possible {
+    ($suite:ident :: $case:ident) => {
+        unless_postponed!(run, skip, $suite::$case);
+    };
+}
+
 mod account_persistence {
     use super::*;
-    application::account_persistence_contract!(run);
+    application::account_persistence_contract!(run_possible);
+    application::trading_persistence_contract!(run_possible);
+}
+
+mod account_provider {
+    use super::*;
+    application::account_provider_contract!(run_possible);
+    application::account_holdings_contract!(run_possible);
 }

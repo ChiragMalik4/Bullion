@@ -1,8 +1,9 @@
 //! Runs the contract suites the way a real adapter in this crate will: from outside
 //! `application`, on several threads and in real time.
 //!
-//! The adapters are still the in-memory fakes, so nothing here says anything about
-//! PostgreSQL. Its adapters replace the fakes in Phases 3 and 7.
+//! The adapters are the in-memory fakes, so nothing here says anything about PostgreSQL.
+//! The same cases run with its adapter in `tests/postgres`, except for those that wait for
+//! Phase 7 (`tests/postponed`).
 
 use std::time::Duration;
 
