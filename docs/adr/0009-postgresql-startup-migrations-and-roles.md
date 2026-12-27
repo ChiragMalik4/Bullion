@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). Details marked † are Proposed and are settled in the plan of M1 of Phase 3. Nothing described here is built yet. |
+| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1. |
 | **Date** | 2026-12-27 |
 | **Related** | [ADR-0003](0003-postgresql-database.md) · [ADR-0008](0008-unit-of-work-and-account-lock.md) · [ARCHITECTURE §7.3, §7.5](../ARCHITECTURE.md#73-startup-validation) · [DATABASE_DESIGN §7](../DATABASE_DESIGN.md#7-migrations) |
 
@@ -11,13 +11,48 @@ Phase 3 connects the backend to PostgreSQL for the first time. Until now the ser
 
 ## Decision
 - **No start without a database (P3-D1).** If PostgreSQL is unavailable at startup, the server reports it and ends with exit code 1. If the database is lost later, the process keeps running, `/health` stays `200`, and `/ready` answers `503` with a failed database check.
-- **Migrations are a separate, explicit command (P3-D2).** The server never applies them. It compares the schema with the one it was built for and refuses to start if the schema is outdated. Whether it also refuses a newer schema is open†.
-- **Two database roles (P3-D6).** The migration role owns the schema. The application role can neither change the schema nor update or delete ledger entries. The server never receives the credentials of the migration role. The names, the exact rights and how the roles are created for local development and CI are open†.
-- **The data mode is stored in Phase 3 (P3-D7).** It is read before the providers are approved and passed to the existing policy, which refuses a different mode ([ARCHITECTURE §7.5](../ARCHITECTURE.md#75-data-mode-policy)). A new database has no mode; it is recorded once, after the policy has accepted the providers†, and never changed.
+- **Migrations are a separate, explicit command (P3-D2).** The server never applies them. It compares the schema with the one it was built for and refuses to start unless both match exactly, in number and content. A newer schema is refused too, because an older server cannot know whether its queries still fit.
+- **Two database roles (P3-D6).** The migration role owns the schema. The application role can neither change the schema nor update or delete ledger entries. The server never receives the credentials of the migration role. See [Roles](#roles).
+- **The data mode is stored in Phase 3 (P3-D7).** It is read before the providers are approved and passed to the existing policy, which refuses a different mode ([ARCHITECTURE §7.5](../ARCHITECTURE.md#75-data-mode-policy)). A new database has no mode; it is recorded once, after the policy has accepted the providers, and never changed.
 
-**Order at startup:** read the settings → connect → check the schema → read the recorded mode → make the adapters → approve them → record the mode if there was none† → open the address. Any failure stops the start before anything is served.
+**Order at startup:** read the settings → connect → check the schema → read the recorded mode → make the adapters → approve them → record the mode if there was none → open the address. Any failure stops the start before anything is served.
 
 The composition root connects to the database. Provider adapters still perform no I/O in their constructors, and `ApprovedProviders` stays the only way to use them.
+
+## Details
+
+### Connection
+- Port, name and password are separate settings (`DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_PASSWORD`). The role is fixed in the code. `DATABASE_URL` belongs to the tools of SQLx, and the programs ignore it.
+- SQLx fills whatever it is not told from variables such as `PGHOST`, or from a password file. Bullion sets each of these options itself and refuses to start if `PGOPTIONS` is set.
+- **Security boundary.** The connection is not encrypted. PostgreSQL is published on `127.0.0.1` only, and the programs connect only to `127.0.0.1`; no setting changes that. This keeps the port away from other machines. It does not protect the traffic from software on the same computer, and between the published port and the container it passes through the virtual network of Docker, also unencrypted. That is accepted for local development and CI. **Remote database connections are not supported** until TLS and production hosting are designed (OQ-083).
+
+### Migrations
+- The command is `migrate`, a second program of the `server` crate, with the migrations built in. It needs only `MIGRATION_DATABASE_PASSWORD`. Repeating it changes nothing.
+- Each migration runs in one transaction with its entry in `_sqlx_migrations`, so a failed one leaves nothing behind. Parallel runs wait for each other; after ten seconds without the lock, a run gives up.
+- There are no down migrations. A mistake is corrected by a new migration.
+
+### Roles
+
+| Role | Used by | Rights |
+|---|---|---|
+| `bullion_migrator` | `migrate`; the tests | Owns the database and every table. `CREATEDB` only locally and in CI, because every test gets its own database. |
+| `bullion_app` | `server` | Only what a migration grants by name. In M1: `SELECT` and `INSERT` on `market_data_mode`, `SELECT` on `_sqlx_migrations`. |
+
+- Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
+- Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.
+- `npm run db:roles` creates both, locally and in CI. It can be repeated, also with a database that already has data, and changes the passwords to those in `.env`.
+
+**Passwords while the roles are created.** The script never puts a password into an argument, a message, SQL or a file on the computer, and does not use `PGPASSWORD`:
+- PostgreSQL receives only a SCRAM verifier, calculated by the script, so no password can reach its log.
+- The administrator connects over the socket inside the container, which needs no password.
+- To check that both roles can log in, the passwords go through standard input into a temporary `PGPASSFILE` in the memory of the container, readable only by its owner. It is removed when the check succeeds, fails or is interrupted. Only `SIGKILL`, or stopping the container, prevents this; stopping also discards the memory.
+- All of this happens inside the Linux container, so it is the same on Windows and Linux. Tests check it with the real container.
+
+### Losing the database
+The server asks the database every five seconds, with a limit of two seconds, and `/ready` reports the latest answer as the check `DATABASE`. The requests to `/ready` themselves never reach the database, because the address is public. Each change is logged once. The connections come back without a restart.
+
+### Tests
+Tests that need PostgreSQL are in `tests/postgres*` and marked `#[ignore = "needs PostgreSQL"]`. `cargo test` therefore runs without a database and lists them as ignored; `npm run db:test` runs exactly these. A missing database is an error there, never a reason to skip.
 
 ## Consequences
 **Positive**
@@ -29,9 +64,9 @@ The composition root connects to the database. Provider adapters still perform n
 **Negative**
 - The server no longer starts without configuration: it needs a database setting, which is a secret and must never be printed in the startup summary.
 - Developers must start PostgreSQL and run the migrations before they start the server.
-- Database integration tests need PostgreSQL. Unit tests, and tests that use the in-memory fakes, stay independent of it and must run without a database. How the two groups are run separately is settled in the plan of M1†.
+- Database integration tests need PostgreSQL. Unit tests, and tests that use the in-memory fakes, stay independent of it and must run without a database. See [Tests](#tests).
 - Two roles mean two sets of credentials, and tests must check the rights of the application role, because a test run as the owner of the tables would not notice a missing restriction.
-- A deployment must run the migration command before it starts a new version.
+- A deployment must run the migration command before it starts a new version. The previous version then no longer starts, although one that is already running continues.
 
 ## Alternatives considered
 - **Start without a database and report "not ready":** hides a wrong configuration. Not chosen.

@@ -1,7 +1,6 @@
 //! From the environment to services that are ready to run, and what the operator reads
 //! about it.
 
-use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
@@ -13,21 +12,27 @@ use application::{
 };
 use tracing::info;
 
+use crate::composition::DatabaseError;
 use crate::composition::{self, CompositionError, Services};
 use crate::config::{
-    ACCOUNT_PROVIDER, Choice, Config, EXECUTION_PROVIDER, HISTORICAL_DATA_PROVIDER, HTTP_BIND_ADDR,
-    INSTRUMENT_PROVIDER, LIVE_MARKET_DATA_PROVIDER, LOG_FORMAT, LOG_LEVEL, LogFormat,
-    MARKET_DATA_MODE, Setting, SettingError,
+    ACCOUNT_PROVIDER, Choice, Config, DATABASE_PASSWORD, EXECUTION_PROVIDER,
+    HISTORICAL_DATA_PROVIDER, HTTP_BIND_ADDR, INSTRUMENT_PROVIDER, LIVE_MARKET_DATA_PROVIDER,
+    LOG_FORMAT, LOG_LEVEL, LogFormat, MARKET_DATA_MODE,
 };
+use crate::settings::{DATABASE_NAME, DATABASE_PORT, Setting, SettingError};
 
-/// Everything before the server could serve anything. Any error stops the start: nothing
-/// is replaced by a default or by another provider.
-pub fn prepare(read: impl Fn(&str) -> Option<OsString>) -> Result<Prepared, StartupError> {
-    let config = Config::load(read).map_err(StartupError::Settings)?;
-    let services = composition::compose(&config)
-        .map_err(|error| StartupError::Composition(Box::new(config), error))?;
+/// Everything between the settings and the first request. Any error stops the start:
+/// nothing is replaced by a default or by another provider.
+pub async fn prepare(config: Config) -> Result<Prepared, StartupError> {
+    let services = match composition::compose(&config).await {
+        Ok(services) => services,
+        Err(error) => return Err(StartupError::Composition(Box::new(config), error)),
+    };
     let features = services.readiness.check().features;
-    let summary = Summary { config, features };
+    let summary = Summary {
+        config: config.clone(),
+        features,
+    };
     Ok(Prepared {
         config,
         services,
@@ -35,7 +40,7 @@ pub fn prepare(read: impl Fn(&str) -> Option<OsString>) -> Result<Prepared, Star
     })
 }
 
-/// Passed every check that does not need the network.
+/// Passed every check except for the address.
 pub struct Prepared {
     pub config: Config,
     pub services: Services,
@@ -140,6 +145,19 @@ impl fmt::Display for StartupError {
             Self::Composition(_, CompositionError::Adapter(setting, error)) => {
                 write!(f, "the provider of {setting} cannot be used: {error}")
             }
+            Self::Composition(config, CompositionError::Database(error)) => {
+                let database = &config.database;
+                let (name, port) = (&database.name.value, database.port.value);
+                write!(
+                    f,
+                    "the database {name} on port {port} cannot be used: {error}."
+                )?;
+                if let DatabaseError::Schema(_) = error {
+                    write!(f, "\nThe server needs exactly its own migrations.")?;
+                    write!(f, " `npm run db:migrate` applies missing ones.")?;
+                }
+                Ok(())
+            }
             Self::Bind(address, kind) => {
                 write!(f, "{HTTP_BIND_ADDR}={address} cannot be used: {kind}.")
             }
@@ -148,11 +166,14 @@ impl fmt::Display for StartupError {
     }
 }
 
-fn settings(config: &Config) -> [(&'static str, String, bool); 9] {
+/// Never the password, only that there is one.
+fn settings(config: &Config) -> [(&'static str, String, bool); 12] {
     fn choice<T: Choice>(name: &'static str, s: Setting<T>) -> (&'static str, String, bool) {
         (name, s.value.name().to_owned(), s.is_default)
     }
     let address = config.http_bind_addr;
+    let database = &config.database;
+    let (port, name) = (database.port, &database.name);
     [
         choice(MARKET_DATA_MODE, config.mode),
         choice(INSTRUMENT_PROVIDER, config.instruments),
@@ -160,6 +181,9 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 9] {
         choice(LIVE_MARKET_DATA_PROVIDER, config.live),
         choice(EXECUTION_PROVIDER, config.execution),
         choice(ACCOUNT_PROVIDER, config.account),
+        (DATABASE_PORT, port.value.to_string(), port.is_default),
+        (DATABASE_NAME, name.value.clone(), name.is_default),
+        (DATABASE_PASSWORD, "(hidden)".to_owned(), false),
         (
             HTTP_BIND_ADDR,
             address.value.to_string(),
@@ -213,11 +237,12 @@ mod tests {
 
     use super::*;
 
-    /// Refusals that no configuration can cause until a real provider or a database exists.
+    /// Refusals that no configuration can cause until a real provider exists.
     #[test]
     fn refusals_of_later_phases_have_a_clear_message() {
         let message = |error| {
-            let config = Config::load(|_| None).unwrap();
+            let password = |name: &str| (name == DATABASE_PASSWORD).then(|| "secret".into());
+            let config = Config::load(password).unwrap();
             StartupError::Composition(Box::new(config), error).to_string()
         };
         let refused = |error| message(CompositionError::Refused(error));

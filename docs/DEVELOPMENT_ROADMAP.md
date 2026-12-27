@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is being planned and has not started; the owner approved the sequence of its eight milestones on 2026-12-27. |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 is implemented and awaits review. |
 | **Last updated** | 2026-12-27 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
@@ -90,8 +90,8 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in planning. Not started and not approved to start. The sequence of its milestones was approved on 2026-12-27; no milestone plan is approved yet.
-**Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved. Still needed before the start: the owner's separate review and explicit approval of the plan of M1.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 is implemented and awaits the owner's review; no other milestone is authorised.
+**Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
 - SQLx offline metadata (`.sqlx/`) and the CI strategy from ARCHITECTURE §17.
@@ -123,6 +123,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 **Why this order.** M1 and M2 come first because they test the riskiest assumption: that the transaction and lock design of Phase 2 holds on PostgreSQL. M3 can then be reviewed without HTTP or users. Registration, sessions and codes each need the one before. Deletion comes last, because it must cover every table that the phase adds.
 
 #### M1 — Database foundation
+- **Status:** plan approved on 2026-12-27 with the details M1-1 to M1-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented, awaiting review.
 - **Objective:** a server that starts only with a reachable, current PostgreSQL database.
 - **Scope:** SQLx and the connection pool; the database setting, treated as a secret; the first migration with `market_data_mode`; the migration command; both roles; schema and mode checks at startup (P3-D1, P3-D2, P3-D6, P3-D7); a database check in `/ready`; `.sqlx/` and PostgreSQL tests in CI.
 - **Modules:** `backend/migrations`, `infrastructure`, `server` (config, startup, composition), `application` (readiness), `api` (health), `contracts`, `docker`, CI, README.

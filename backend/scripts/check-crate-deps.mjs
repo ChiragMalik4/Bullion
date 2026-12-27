@@ -24,6 +24,7 @@ export const FORBIDDEN_EXTERNAL = {
   domain: [...DATABASE, ...HTTP, 'tokio'],
   application: [...DATABASE, ...HTTP],
   simulator: [...DATABASE, ...HTTP, 'tokio'],
+  api: DATABASE,
 };
 
 /** Compiles the fakes and contract tests of `application`. Must stay out of the server. */

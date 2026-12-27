@@ -38,32 +38,9 @@ jobs:
       # Without the test-support feature, which --all-targets enables.
       - name: Clippy for the normal build
         run: cargo clippy --workspace --locked -- -D warnings
+      # Without a database. Those that need one are in the job `database`.
       - name: Test
         run: cargo test --workspace --locked
-      - name: Build
-        run: cargo build --workspace --release --locked
-      # Checks the program that would be deployed, which is built without the fakes.
-      - name: The release server refuses a fake provider
-        run: |
-          # Without the time limit, a server that wrongly starts would run on.
-          if output="$(EXECUTION_PROVIDER=fake-execution timeout 20 ./target/release/server 2>&1)"; then
-            echo "The server started with a fake provider."
-            exit 1
-          fi
-          echo "${output}"
-          grep -q 'EXECUTION_PROVIDER: unknown value' <<< "${output}"
-      - name: The release server starts, answers and stops
-        run: |
-          LOG_FORMAT=json timeout --foreground 60 ./target/release/server > server.log &
-          server=$!
-          trap 'kill "${server}" 2> /dev/null || true; cat server.log' EXIT
-          get=(curl --silent --show-error --fail --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused)
-          "${get[@]}" http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
-          "${get[@]}" http://127.0.0.1:8080/ready | grep -q '^{"status":"READY",'
-          # Passed on by timeout. Any other exit code than 0 fails this step.
-          kill -TERM "${server}"
-          wait "${server}"
-          grep -q '"message":"stopped"' server.log
 
   architecture:
     name: Architecture rules
@@ -84,6 +61,8 @@ jobs:
         run: npm run check:crates
       - name: Verify the ownership rules
         run: npm run check:ownership
+      - name: Test the scripts for the database and the backend
+        run: npm run check:scripts
 
   contracts:
     name: API contracts
@@ -183,24 +162,98 @@ jobs:
       - name: Scan
         run: '"${RUNNER_TEMP}/gitleaks" git --redact --no-banner .'
 
-  local-infrastructure:
-    name: Local PostgreSQL
+  # Uses the same Compose file, role script and commands as local development.
+  database:
+    name: PostgreSQL
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the pinned toolchain
+        working-directory: backend
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
       - name: Use the example settings
         run: cp .env.example .env
       - name: Validate the Compose file
         run: docker compose --env-file .env -f docker/compose.yml config --quiet
       - name: Start PostgreSQL and wait until it is healthy
         run: npm run db:up
-      - name: Run a query
-        run: >-
-          docker compose --env-file .env -f docker/compose.yml exec -T postgres
-          psql -U bullion -d bullion -c 'SELECT version()'
+      - name: Create the roles, twice
+        run: npm run db:roles && npm run db:roles
+      - name: Test how the roles and their passwords are handled
+        run: npm run db:roles:test
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres
+      - name: The query metadata matches the code and the migrations
+        run: |
+          npm run db:prepare -- --check > prepare.log 2>&1 || { cat prepare.log; exit 1; }
+          cat prepare.log
+          # Files of queries that no longer exist are only a warning.
+          if grep -qi 'warning' prepare.log; then exit 1; fi
+      - name: Migrate, twice
+        run: npm run db:migrate && npm run db:migrate
+      - name: Test with PostgreSQL
+        run: npm run db:test
+      - name: Build
+        working-directory: backend
+        run: cargo build --workspace --release --locked
+      # Checks the program that would be deployed, which is built without the fakes.
+      - name: The release server refuses a fake provider and a wrong password
+        working-directory: backend
+        run: |
+          # Without the time limit, a server that wrongly starts would run on.
+          refused() {
+            if output="$(env "$1" DATABASE_PASSWORD=not-the-password timeout 20 ./target/release/server 2>&1)"; then
+              echo "The server started with $1."
+              exit 1
+            fi
+            echo "${output}"
+            grep -q "$2" <<< "${output}"
+            if grep -q 'not-the-password' <<< "${output}"; then exit 1; fi
+          }
+          refused EXECUTION_PROVIDER=fake-execution 'EXECUTION_PROVIDER: unknown value'
+          refused EXECUTION_PROVIDER=paper 'it refused the role or its password'
+      - name: The release server starts, loses its database, finds it again and stops
+        working-directory: backend
+        run: |
+          DATABASE_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' ../.env)"
+          export DATABASE_PASSWORD
+          postgres() { docker compose --env-file ../.env -f ../docker/compose.yml "$@" postgres; }
+          LOG_FORMAT=json timeout --foreground 120 ./target/release/server > server.log &
+          server=$!
+          trap 'kill "${server}" 2> /dev/null || true; cat server.log' EXIT
+          get=(curl --silent --show-error --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused)
+          "${get[@]}" --fail http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
+          "${get[@]}" --fail http://127.0.0.1:8080/ready | grep -q '^{"status":"READY",'
+          # At most ten seconds after each change.
+          becomes() {
+            for _ in {1..10}; do
+              code="$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/ready)"
+              if [ "${code}" = "$1" ]; then return; fi
+              sleep 1
+            done
+            echo "/ready still answers ${code} instead of $1."
+            exit 1
+          }
+          postgres stop
+          becomes 503
+          "${get[@]}" --fail http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
+          postgres up -d --wait
+          becomes 200
+          # Passed on by timeout. Any other exit code than 0 fails this step.
+          kill -TERM "${server}"
+          wait "${server}"
+          grep -q '"message":"stopped"' server.log
+          if grep -qF "${DATABASE_PASSWORD}" server.log; then exit 1; fi
       - name: Stop
         if: ${{ always() }}
         run: npm run db:down

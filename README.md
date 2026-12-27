@@ -20,11 +20,11 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26; Phase 3 has not started. The repository contains the project skeleton, tooling, CI and the backend foundations. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no provider works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first milestone, the database foundation, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no provider works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
-The planned stack. SQLx and WebSockets are not used yet, and nothing connects to PostgreSQL.
+The planned stack. WebSockets are not used yet.
 
 | Area | Stack |
 |---|---|
@@ -101,7 +101,15 @@ npm ci
 cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 ```
 
-Change the password in `.env` before starting the database for the first time. `.env` is ignored by Git.
+Change the three passwords in `.env` before starting the database for the first time. `.env` is ignored by Git. If yours is older than Phase 3, add `DATABASE_PASSWORD` and `MIGRATION_DATABASE_PASSWORD` from `.env.example`; an existing database can stay.
+
+Then create the database roles and the tables. Run the last command again whenever a migration was added:
+
+```sh
+npm run db:up
+npm run db:roles          # also after changing one of their passwords
+npm run db:migrate
+```
 
 ### Run
 
@@ -111,18 +119,17 @@ npm run db:up
 npm run db:down           # stops it and keeps the data
 
 # Backend, on http://127.0.0.1:8080. Try /health and /ready; Ctrl-C stops it.
-cd backend
-cargo run -p server
+npm run backend
 
-# Mobile app, from the repository root: scan the QR code with Expo Go, or press "a" for an emulator
+# Mobile app: scan the QR code with Expo Go, or press "a" for an emulator
 npm run mobile
 ```
 
-Nothing connects to the database yet; that starts in Phase 3.
+The backend starts only with a running database that has exactly its own migrations.
 
 ### Backend settings
 
-The server reads environment variables only; `.env` is for Docker Compose. None is needed for local development.
+The server reads environment variables only. `npm run backend` passes on those it needs from `.env`; with `cargo run -p server`, set `DATABASE_PASSWORD` yourself. Everything else has a default. If you change `POSTGRES_PORT` or `POSTGRES_DB`, the npm scripts follow.
 
 | Variable | Accepted | Default |
 |---|---|---|
@@ -132,6 +139,9 @@ The server reads environment variables only; `.env` is for Docker Compose. None 
 | `LIVE_MARKET_DATA_PROVIDER` | `simulated`; `none` only in real mode | `simulated` |
 | `EXECUTION_PROVIDER` | `paper` | `paper` |
 | `ACCOUNT_PROVIDER` | `virtual` | `virtual` |
+| `DATABASE_PORT` | Port of PostgreSQL on 127.0.0.1; no other address is supported | `5432` |
+| `DATABASE_NAME` | Letters, digits, `_` and `-` | `bullion` |
+| `DATABASE_PASSWORD` | Password of the role `bullion_app` | None, required |
 | `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |
 | `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` | `info` |
 | `LOG_FORMAT` | `text`, `json` | `text` |
@@ -149,13 +159,22 @@ npm run typecheck
 npm run test
 npm run check:crates                       # crate dependency rules
 npm run check:ownership                    # transaction ownership; no ports in the api crate
+npm run check:scripts                      # scripts for the database and the backend
 npm run check:contracts                    # openapi.json and its types match the Rust code
 npm run build:check --workspace mobile     # Android JavaScript bundle
 npm audit --audit-level=high
 cd mobile && npx expo install --check && npx --yes expo-doctor@1.21.9
 ```
 
-From `backend/`:
+With PostgreSQL running and the roles created. The tests use databases of their own, never `bullion`:
+
+```sh
+npm run db:test
+npm run db:roles:test                      # how passwords are handled
+npm run db:prepare -- --check              # query metadata; needs sqlx-cli, see below
+```
+
+From `backend/`, without a database:
 
 ```sh
 cargo fmt --all --check
@@ -166,6 +185,8 @@ cargo build --workspace --locked
 ```
 
 After changing an endpoint or a response type, run `npm run contracts:generate` and commit the result.
+
+After changing a query or a migration, run `npm run db:prepare` and commit `backend/.sqlx/`. It needs a tool once: `cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres`.
 
 CI also runs `cargo deny check` and a secret scan with gitleaks.
 

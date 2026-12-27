@@ -215,7 +215,9 @@ Candle arrays use short keys because series can be large; this is the only excep
 
 ```json
 { "status": "READY",
-  "checks": [ { "name": "PROVIDER_CONFIGURATION", "status": "OK" } ],
+  "checks": [
+    { "name": "PROVIDER_CONFIGURATION", "status": "OK" },
+    { "name": "DATABASE",               "status": "OK" } ],
   "features": [
     { "name": "INSTRUMENTS",     "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
     { "name": "HISTORICAL_DATA", "status": "UNAVAILABLE", "reason": "NOT_IMPLEMENTED" },
@@ -224,11 +226,12 @@ Candle arrays use short keys because series can be large; this is the only excep
     { "name": "TRADING",         "status": "UNAVAILABLE", "reason": "DEPENDENCY_UNAVAILABLE" } ] }
 ```
 
-- **`status` and the HTTP code are about the server only.** `200` with `READY` means it can answer the endpoints it has. `503` with `NOT_READY` means it cannot, for example while shutting down. Both have this same body, so `/ready` does not use problem details.
-- **`features` says what actually works.** Every feature is always listed. An unavailable feature does not change `status`. `READY` must never be read as "market data and trading work". The example shows Phase 2, where every provider is a stub.
-- `/health` says only that the process responds. It stays `200` while the server stops.
+- **`status` and the HTTP code are about the server only.** `200` with `READY` means it can answer the endpoints it has. `503` with `NOT_READY` means it cannot, for example while shutting down or while the database is away. Both have this same body, so `/ready` does not use problem details.
+- **`features` says what actually works.** Every feature is always listed. An unavailable feature does not change `status`. `READY` must never be read as "market data and trading work". In the example, every provider is still a stub.
+- `/health` says only that the process responds. It stays `200` while the server stops and while the database is away.
 - Both are sent with `Cache-Control: no-store`.
-- `checks` grows with the server: `PROVIDER_CONFIGURATION` in Phase 2, the database in Phase 3. A failed check gives `503`.
+- `checks` grows with the server: `PROVIDER_CONFIGURATION` since Phase 2, `DATABASE` since Phase 3. Each is `OK` or `FAILED`, and a failed one gives `503`. The body does not say why; the log does.
+- `DATABASE` is the result of a check every five seconds, not of the request, so it can be a few seconds old.
 - The market-data hub is reported through `features`, not `checks`: accounts and history still work while live data is starting or down.
 - Feature states and reasons are defined in [ARCHITECTURE.md §7.6](ARCHITECTURE.md#76-feature-availability-and-readiness).
 

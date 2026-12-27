@@ -215,7 +215,8 @@ fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
 fn check_after(last: Option<&CheckName>) -> Option<CheckName> {
     match last {
         None => Some(CheckName::ProviderConfiguration),
-        Some(CheckName::ProviderConfiguration) => None,
+        Some(CheckName::ProviderConfiguration) => Some(CheckName::Database),
+        Some(CheckName::Database) => None,
     }
 }
 

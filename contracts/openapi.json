@@ -51,12 +51,14 @@
         "description": "More checks will be added.",
         "type": "string",
         "x-extensible-enum": [
-          "PROVIDER_CONFIGURATION"
+          "PROVIDER_CONFIGURATION",
+          "DATABASE"
         ]
       },
       "CheckStatus": {
         "enum": [
-          "OK"
+          "OK",
+          "FAILED"
         ],
         "type": "string"
       },
@@ -334,7 +336,7 @@
                 }
               }
             },
-            "description": "The server cannot answer requests, for example while it stops. Not problem details.",
+            "description": "The server cannot answer requests, for example while it stops or its database is away. Not problem details.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"

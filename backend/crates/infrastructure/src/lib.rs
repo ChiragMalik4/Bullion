@@ -3,6 +3,7 @@
 //! Must not depend on `api` or `server`.
 
 mod clock;
+mod database;
 mod ids;
 mod providers;
 
@@ -11,6 +12,9 @@ mod providers;
 use simulator as _;
 
 pub use clock::SystemClock;
+pub use database::{
+    Database, DatabaseAccess, DatabaseError, MigrationError, SchemaProblem, migrate,
+};
 pub use ids::UuidV7Generator;
 pub use providers::{
     LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter, SyntheticHistoryAdapter,

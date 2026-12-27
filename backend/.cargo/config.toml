@@ -1,0 +1,4 @@
+# The query macros read .sqlx/ instead of a database, also if DATABASE_URL is set for the
+# tests. `cargo sqlx prepare` switches this off for itself.
+[env]
+SQLX_OFFLINE = "true"
