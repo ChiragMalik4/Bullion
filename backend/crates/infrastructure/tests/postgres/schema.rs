@@ -1,82 +1,21 @@
-//! The schema and its rights in a real PostgreSQL. Every test gets an empty database, made
-//! and migrated by the role `bullion_migrator`. Run with `npm run db:test`.
-#![allow(clippy::unwrap_used, reason = "test code")]
+//! The migrations, the mode of the market data, the rights of the server and the connection.
 
-use std::env;
 use std::time::{Duration, Instant};
 
 use application::MarketDataMode::{Real, Simulated};
 use infrastructure::{
     Database, DatabaseAccess, DatabaseError, MigrationError, SchemaProblem, migrate,
 };
+use sqlx::PgPool;
+use sqlx::SqlSafeStr as _;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
-use sqlx::{AssertSqlSafe, PgPool, SqlSafeStr as _};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
+use super::{Access, FORBIDDEN, column, run};
+
 const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
-
-/// Refused by PostgreSQL because of missing rights.
-const FORBIDDEN: &str = "42501";
-
-fn password(setting: &str) -> String {
-    env::var(setting).unwrap()
-}
-
-/// How the program would reach the database of this test.
-struct Access {
-    port: u16,
-    name: String,
-    server: String,
-    migrator: String,
-}
-
-impl Access {
-    fn new(pool: &PgPool) -> Self {
-        let options = pool.connect_options();
-        Self {
-            port: options.get_port(),
-            name: options.get_database().unwrap().to_owned(),
-            server: password("DATABASE_PASSWORD"),
-            migrator: password("MIGRATION_DATABASE_PASSWORD"),
-        }
-    }
-
-    fn with<'a>(&'a self, password: &'a str) -> DatabaseAccess<'a> {
-        DatabaseAccess {
-            port: self.port,
-            name: &self.name,
-            password,
-        }
-    }
-
-    async fn connect(&self) -> Database {
-        Database::connect(self.with(&self.server)).await.unwrap()
-    }
-
-    /// A real login of the role of the server, for statements that the server never sends.
-    async fn as_server(&self, pool: &PgPool) -> PgPool {
-        let options = pool.connect_options();
-        let options = options.as_ref().clone();
-        let options = options.username("bullion_app").password(&self.server);
-        PgPool::connect_with(options).await.unwrap()
-    }
-}
-
-async fn run(pool: &PgPool, sql: &str) -> Result<u64, String> {
-    let result = sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(pool)
-        .await;
-    result.map(|done| done.rows_affected()).map_err(|error| {
-        let error = error.into_database_error().unwrap();
-        error.code().unwrap().into_owned()
-    })
-}
-
-async fn column(pool: &PgPool, sql: &'static str) -> Vec<String> {
-    sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
-}
 
 // Migrations
 
@@ -91,7 +30,14 @@ async fn migrating_twice_changes_nothing(pool: PgPool) {
     assert_eq!(migrate(access.with(&access.migrator)).await, Ok(first));
     assert_eq!(column(&pool, applied).await, before);
     let tables = "SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1";
-    let expected = ["_sqlx_migrations", "market_data_mode"];
+    let expected = [
+        "_sqlx_migrations",
+        "accounts",
+        "cash_ledger_entries",
+        "market_data_mode",
+        "portfolios",
+        "users",
+    ];
     assert_eq!(column(&pool, tables).await, expected);
 }
 
@@ -293,8 +239,22 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         ORDER BY 1";
     let expected = [
         "_sqlx_migrations SELECT bullion_app",
+        "accounts INSERT bullion_app",
+        "accounts SELECT bullion_app",
+        "accounts.account_kind UPDATE",
+        "cash_ledger_entries INSERT bullion_app",
+        "cash_ledger_entries SELECT bullion_app",
         "market_data_mode INSERT bullion_app",
         "market_data_mode SELECT bullion_app",
+        "portfolios INSERT bullion_app",
+        "portfolios SELECT bullion_app",
+        "portfolios.archived_at UPDATE",
+        "portfolios.cash_balance_paise UPDATE",
+        "portfolios.charges_total_paise UPDATE",
+        "portfolios.realized_pnl_gross_paise UPDATE",
+        "portfolios.realized_pnl_net_paise UPDATE",
+        "portfolios.status UPDATE",
+        "portfolios.version UPDATE",
     ];
     assert_eq!(column(&pool, rights).await, expected);
     let owners = "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = 'public'";
