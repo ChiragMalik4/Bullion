@@ -1,8 +1,9 @@
 //! One adapter for each provider port.
 //!
-//! All five are stubs so far. A stub reports `NotImplemented`, lists no features and
-//! refuses every operation, so nobody can mistake it for a working provider. Making one
-//! performs no I/O, because the data-mode policy has not run yet at that point.
+//! Four are stubs so far; only `virtual` accounts work. A stub reports `NotImplemented`,
+//! lists no features and refuses every operation, so nobody can mistake it for a working
+//! provider. Making an adapter performs no I/O, because the data-mode policy has not run yet
+//! at that point.
 
 mod local;
 mod paper;

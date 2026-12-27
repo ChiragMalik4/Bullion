@@ -5,17 +5,18 @@
 
 use std::sync::Arc;
 
-use application::ports::{Clock as _, HistoricalDataProvider, LiveMarketDataProvider};
+use application::ports::{Clock, HistoricalDataProvider, IdGenerator, LiveMarketDataProvider};
 use application::{
     ApprovalError, ApprovedProviders, DataModeViolation, Providers, ReadinessService,
     RequestIdService,
 };
 use domain::DomainError;
-pub use infrastructure::{Database, DatabaseError};
 use infrastructure::{
-    DatabaseAccess, LocalInstrumentAdapter, PaperExecutionAdapter, SimulatedLiveAdapter,
-    SyntheticHistoryAdapter, SystemClock, UuidV7Generator, VirtualAccountAdapter,
+    AccountLimits, DatabaseAccess, LocalInstrumentAdapter, PaperExecutionAdapter,
+    SimulatedLiveAdapter, SyntheticHistoryAdapter, SystemClock, UuidV7Generator,
+    VirtualAccountAdapter,
 };
+pub use infrastructure::{Database, DatabaseError};
 
 use crate::config::{
     AccountChoice, Config, EXECUTION_PROVIDER, ExecutionChoice, HISTORICAL_DATA_PROVIDER,
@@ -67,10 +68,13 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     .await?;
     database.check_schema().await?;
     let recorded = database.recorded_mode().await?;
-    let approved = ApprovedProviders::approve(providers(config)?, mode, recorded)
-        .map_err(CompositionError::Refused)?;
+    let clock = Arc::new(SystemClock);
+    let ids = Arc::new(UuidV7Generator);
+    let providers = providers(config, &database, ids.clone(), clock.clone())?;
+    let approved =
+        ApprovedProviders::approve(providers, mode, recorded).map_err(CompositionError::Refused)?;
     if recorded.is_none() {
-        let recorded = database.record_mode(mode, SystemClock.now()).await?;
+        let recorded = database.record_mode(mode, clock.now()).await?;
         // Another server was faster, and has the other mode.
         if recorded != mode {
             let violation = DataModeViolation::OtherDatabaseMode(recorded);
@@ -81,11 +85,16 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     Ok(Services {
         database,
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
-        request_ids: RequestIdService::new(Arc::new(UuidV7Generator)),
+        request_ids: RequestIdService::new(ids),
     })
 }
 
-fn providers(config: &Config) -> Result<Providers, CompositionError> {
+fn providers(
+    config: &Config,
+    database: &Database,
+    ids: Arc<dyn IdGenerator>,
+    clock: Arc<dyn Clock>,
+) -> Result<Providers, CompositionError> {
     let failed = |setting| move |error| CompositionError::Adapter(setting, error);
     let instruments = match config.instruments.value {
         InstrumentChoice::Local => {
@@ -114,7 +123,10 @@ fn providers(config: &Config) -> Result<Providers, CompositionError> {
         }
     };
     let account = match config.account.value {
-        AccountChoice::Virtual => VirtualAccountAdapter,
+        AccountChoice::Virtual => {
+            let accounts = database.accounts(AccountLimits::default());
+            VirtualAccountAdapter::new(Arc::new(accounts), ids, clock)
+        }
     };
     Ok(Providers {
         instruments: Arc::new(instruments),

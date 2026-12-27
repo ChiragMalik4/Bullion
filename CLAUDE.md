@@ -2,12 +2,12 @@
 
 ## Current phase
 
-**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, only M1 (database foundation) is authorised. It is implemented and awaits the owner's review.
+**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, M1 (database foundation) is merged and M2 (accounts on PostgreSQL) is authorised. M2 is implemented and awaits the owner's review.
 
-- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones and the plan of M1 on 2026-12-27 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M2 needs its own review and explicit approval first.
+- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10 and M2-1 to M2-10 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones the plan of M1 on 2026-12-27 and the plan of M2 on 2026-12-28 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M3 needs its own review and explicit approval first.
 - All future phases must be developed through individually planned and approved milestones, one at a time. Each milestone follows planning, review, approval, implementation, source review, pull request, CI validation and merge before proceeding to the next milestone.
 - The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
-- Do **not** start M2 or later. In particular: no table other than `market_data_mode`, no accounts, authentication or email codes, no instrument master or real company listings, no market simulation, no trading implementation.
+- Do **not** start M3 or later. In particular: no table beyond those of M1 and M2, no registration, authentication or email codes, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
 - If a task seems to require work from a later phase, stop and ask.
 

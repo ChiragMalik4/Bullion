@@ -59,6 +59,9 @@ pub enum RepositoryError {
     /// The record to write belongs to another account than the transaction does.
     #[error("the record belongs to another account")]
     WrongAccount,
+    /// The storage has no place for this kind of record yet. Trying again does not help.
+    #[error("the storage does not support this")]
+    Unsupported,
     #[error("a stored record is not valid: {0}")]
     InvalidRecord(DomainError),
     #[error("the storage is unavailable")]

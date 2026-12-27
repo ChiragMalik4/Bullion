@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1. |
+| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2. |
 | **Date** | 2026-12-27 |
 | **Related** | [ADR-0003](0003-postgresql-database.md) · [ADR-0008](0008-unit-of-work-and-account-lock.md) · [ARCHITECTURE §7.3, §7.5](../ARCHITECTURE.md#73-startup-validation) · [DATABASE_DESIGN §7](../DATABASE_DESIGN.md#7-migrations) |
 
@@ -36,8 +36,18 @@ The composition root connects to the database. Provider adapters still perform n
 | Role | Used by | Rights |
 |---|---|---|
 | `bullion_migrator` | `migrate`; the tests | Owns the database and every table. `CREATEDB` only locally and in CI, because every test gets its own database. |
-| `bullion_app` | `server` | Only what a migration grants by name. In M1: `SELECT` and `INSERT` on `market_data_mode`, `SELECT` on `_sqlx_migrations`. |
+| `bullion_app` | `server` | Only what a migration grants by name; see the next table. |
 
+| Table | Rights of `bullion_app` |
+|---|---|
+| `_sqlx_migrations` | `SELECT` |
+| `market_data_mode` | `SELECT`, `INSERT` |
+| `users` | None. PostgreSQL checks foreign keys with the rights of the owner. |
+| `accounts` | `SELECT`, `INSERT`, and `UPDATE` of `account_kind` only |
+| `portfolios` | `SELECT`, `INSERT`, and `UPDATE` of `status`, the balances and totals, `version` and `archived_at`. Not of the owner, the capital or the creation time. |
+| `cash_ledger_entries` | `SELECT`, `INSERT` |
+
+- **Why `accounts` has an `UPDATE` right (M2-6).** `SELECT … FOR UPDATE` needs one. `account_kind` permits a single value, so the server can lock an account but change nothing in it.
 - Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
 - Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.
 - `npm run db:roles` creates both, locally and in CI. It can be repeated, also with a database that already has data, and changes the passwords to those in `.env`.

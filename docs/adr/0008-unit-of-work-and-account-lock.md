@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3, an in-memory adapter for tests since M4. The PostgreSQL adapter and the services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3. Orders, trades, holdings and the services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -110,13 +110,14 @@ trait AccountPersistence: Send + Sync {           // given only to the account a
 }
 ```
 
-| Step | Call | What the PostgreSQL adapter will do (Phase 3) |
+| Step | Call | What the PostgreSQL adapter does |
 |---|---|---|
-| 1 | `lock_for_order(account_id)` or `lock_for_management(account_id)`, which call the matching `begin_…` operation | Take one connection, `BEGIN` at `READ COMMITTED`, set the lock timeout for this transaction (Proposed 3 s), then `SELECT … FROM accounts WHERE id = $1 FOR UPDATE` |
+| 1 | `lock_for_order(account_id)` or `lock_for_management(account_id)`, which call the matching `begin_…` operation | Take one connection, `BEGIN` at `READ COMMITTED`, set the lock timeout for this transaction (3 s, M2-8), then `SELECT id FROM accounts WHERE id = $1 FOR UPDATE` |
 | 2 | Repository calls, `SettlementService` and `AccountProvider` operations | Run on that connection only |
 | 3a | `commit()` | `COMMIT`. All changes become visible and the lock is released, together. |
 | 3b | `rollback()` | `ROLLBACK`. Nothing is stored and the lock is released. |
 
+- **The locking statement reads nothing but the account row.** After waiting for a lock, PostgreSQL reads only the locked row again. A portfolio joined in the same statement would still show the balance from before the wait, and the update that was waited for would be lost. Balances are therefore read by a statement of their own, after the lock.
 - **`AccountProvider` is the only way for a service to lock an account.** The persistence port runs the SQL, because a row lock belongs to a database connection, but services never see that port.
 - **The caller owns the transaction it receives.** `AccountProvider` starts it and hands it over; only the caller commits or rolls back.
 - **There is no unlock operation.** PostgreSQL holds the row lock until the transaction ends, so the lock can never be released before the changes are committed.
@@ -142,7 +143,13 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 1. **A repository error makes the transaction uncommittable.** After any repository operation fails, `commit` must return `RolledBack` and store nothing, even if the caller ignored the error. This is needed because PostgreSQL answers `COMMIT` on a failed transaction by rolling back without reporting an error.
 2. **Every ending other than a commit rolls back and releases the lock:** an error, an early return, a panic, a cancelled request or a dropped object. Known failure paths call `rollback()` and wait for it. For the rest, the adapter must guarantee that a connection with an unfinished transaction is never reused: it is rolled back first, or closed, which makes PostgreSQL roll back. A database-side limit on idle transactions is the last resort if the process hangs.
 3. **A lock timeout returns `AccountBusy`**, already rolled back.
-4. **`commit` reports two different failures.** `CommitError::RolledBack` means nothing was stored. `CommitError::OutcomeUnknown` means the connection failed during `COMMIT` and the result is not known. The second is never retried automatically; the client retries with the same idempotency key ([ARCHITECTURE §11.4](../ARCHITECTURE.md#114-idempotency-mvp-required)).
+4. **`commit` reports two different failures.** `CommitError::RolledBack` means nothing was stored. `CommitError::OutcomeUnknown` means the connection failed during `COMMIT` and the result is not known. The second is never retried automatically; the client retries with the same idempotency key ([ARCHITECTURE §11.4](../ARCHITECTURE.md#114-idempotency-mvp-required)). The PostgreSQL adapter returns:
+
+   | What happens at `commit` | Result |
+   |---|---|
+   | An operation failed before, or was not waited for to its end | `RolledBack`; `COMMIT` is not even sent |
+   | PostgreSQL reports a broken constraint or a conflict with another transaction (SQLSTATE classes 23 and 40) | `RolledBack` |
+   | Anything else: the line or the session is lost, or no answer arrives within 12 s | `OutcomeUnknown`. The session may have ended after the data was stored and before the answer was sent. |
 5. **An unknown execution outcome is never turned into a rejected order.** `ExecutionError::OutcomeUnknown` rolls the transaction back, so no order is stored. Only `ExecutionError::NotExecuted` may become a `REJECTED` order.
 6. **All financial changes and the order's transition to `FILLED` commit together** in one `commit` call. If settlement fails, `OrderService` must roll back.
 7. **Nothing survives the transaction.** Repositories and the settlement handle are borrowed from it, and `commit` and `rollback` consume it. Using one afterwards does not compile.
@@ -154,11 +161,12 @@ Approved with the M4 plan on 2026-12-25. Every adapter reports these cases the s
 |---|---|
 | Reading a record of another account | As if it did not exist: `None`, an empty list or `NotFound`. The caller cannot learn that it exists. |
 | Writing a record of another account | `WrongAccount` |
-| A new record whose ID or unique key is in use: an idempotency key, a user's second account, a second active portfolio | `Duplicate` |
+| A new record whose ID or unique key is in use: an idempotency key, a user's second account, a second active portfolio, a second initial credit of a portfolio (M2-4) | `Duplicate` |
 | A new record that refers to an unknown user, portfolio, listing, order or trade | `MissingReference` |
-| Changing something final: an archived portfolio and everything in it, a filled or rejected order, a closing price that is already set | `NotWritable` |
+| Changing something final: an archived portfolio and everything in it, a filled or rejected order, a closing price that is already set, the initial capital and creation time of a portfolio (M2-10) | `NotWritable` |
 | Changing a record that does not exist | `NotFound` |
 | Saving a portfolio whose stored version is not the expected one | `VersionConflict` |
+| An operation whose table does not exist yet (M2-1) | `Unsupported`, never an empty answer: "no order with this key" would permit a second execution |
 
 All of them make the transaction uncommittable (failure rule 1).
 
@@ -217,36 +225,38 @@ An application-level **`SettlementService`** coordinates settlement. `AccountPro
 **The ownership check.** `npm run check:ownership` copies the `application` crate, adds stand-ins with the dependencies each use case will have, and inserts every forbidden call. Each must be refused with the expected compiler error at its own line, and the unchanged stand-ins must compile. The calls are checked twice: in a normal build, and with the `test-support` feature described below. It proves what the interfaces allow, not how adapters behave.
 
 ### What the tests prove
-Since M4, `application` contains fakes and contract tests behind the Cargo feature `test-support`. Only dev-dependencies may enable it (`npm run check:crates`), so neither is part of the server. The contract tests must write trades as `SettlementService` will. They use a function in the `settlement` module that opens the handle, is private to the crate and does not exist in a normal build; the ownership check verifies this.
+Since M4 of Phase 2, `application` contains fakes and contract tests behind the Cargo feature `test-support`. Only dev-dependencies may enable it (`npm run check:crates`), so neither is part of the server. The contract tests must write trades as `SettlementService` will. They use a function in the `settlement` module that opens the handle, is private to the crate and does not exist in a normal build; the ownership check verifies this.
 
-| Promise | In-memory fake (M4) | Still needs PostgreSQL |
+| Promise | In-memory fake (Phase 2) | PostgreSQL 18 (M2 of Phase 3) |
 |---|---|---|
-| The interfaces can be implemented, and the contract tests can be passed | Shown | – |
-| The contract tests detect a broken adapter | Shown once, in the review of M4, with deliberately broken adapters. They are not in the repository, and CI does not repeat this. | – |
-| One transaction per account at a time, a bounded wait, no overdraw, no lost update | Shown for a Tokio lock | `FOR UPDATE`, `lock_timeout`, and connections and processes competing for one row |
-| Nothing is visible before the commit | Shown for a private copy of the data | `READ COMMITTED` isolation |
-| All or nothing; no commit after an error | Shown for replacing the data in one step | `COMMIT` of a failed transaction, constraint errors |
-| A dropped, cancelled or panicking caller rolls back and releases the lock | Shown for dropping a Rust value | A pooled connection that is dropped with an open transaction |
-| `OutcomeUnknown` is reported and can be resolved by the idempotency key | Shown by choosing the outcome in the test | A connection that really fails during `COMMIT` |
+| The interfaces can be implemented, and the contract tests can be passed | Shown | Shown for accounts; orders, trades and holdings follow in Phase 7 |
+| The contract tests detect a broken adapter | Shown once, in the review of M4, with deliberately broken adapters. They are not in the repository, and CI does not repeat this. | Shown once, in the review of M2, with nine deliberate faults |
+| One transaction per account at a time, a bounded wait, no overdraw, no lost update | Shown for a Tokio lock | Shown with up to five connections of one server competing for one row, and with two separate connection pools in place of two servers |
+| Nothing is visible before the commit | Shown for a private copy of the data | Shown |
+| All or nothing; no commit after an error | Shown for replacing the data in one step | Shown for a failure at each step of opening an account |
+| A dropped, cancelled or panicking caller rolls back and releases the lock | Shown for dropping a Rust value | Shown, also for a session that PostgreSQL ends and for a line that goes silent |
+| `OutcomeUnknown` is reported and can be resolved by the idempotency key | Shown by choosing the outcome in the test | Reported if the line fails before or after `COMMIT` reaches PostgreSQL. Resolving it needs orders (Phase 7). |
 
-The contract tests are written so that the PostgreSQL adapter can run them unchanged: the account part from Phase 3 and the trading part in Phase 7. Some cases of the account part also need a reset or an order check and wait for Phase 7; they are listed below. Only then are the promises in the last column proven. Lost connections cannot be caused in a portable way, so that adapter needs tests of its own for them.
+The PostgreSQL adapter runs the account part of the contract tests since Phase 3 and will run the trading part in Phase 7. Some cases of the account part also need a reset or an order check and wait for Phase 7; they are listed below. Lost connections cannot be caused in a portable way, so the adapter has tests of its own for them: a relay between the adapter and PostgreSQL cuts the line, and the tables are then read over another connection.
+
+**One approved case was changed (M2-4).** `the_ledger_adds_up_and_refuses_duplicates` appended several initial credits to one portfolio. PostgreSQL permits one, and the case now expects `Duplicate` for the second. The sum over several entries stays covered by the trading cases.
 
 Every case has a time limit, provided that the adapter's test runs it through `contracts::in_time`. An adapter that never releases a lock, or waits for one forever, then fails its tests instead of blocking them. The limit cannot interrupt code that blocks a whole thread.
 
 ### Contract tests in Phase 3 and Phase 7
-Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so the PostgreSQL adapter runs only the cases that need none. The division follows from what each case uses.
+Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so the PostgreSQL adapter runs only the cases that need none: 31 of 60. The division follows from what each case uses.
 
 | Suite | Phase 3 | Waits for Phase 7 |
 |---|---|---|
-| `account_persistence_contract` | All 25 cases. Those that lock for an order only start and end the transaction. | – |
+| `account_persistence_contract` | All 26 cases, one of them added in M2 (M2-10). Those that lock for an order only start and end the transaction. | – |
 | `account_provider_contract` | 5 of 11: `capabilities_describe_a_paper_account`, `opening_stores_a_funded_portfolio_once_committed`, `a_failed_opening_leaves_nothing`, `locks_are_exclusive_and_owned_by_the_caller`, `queries_need_a_portfolio_of_the_account` | 6, because they need a reset or an order check: `a_reset_archives_the_portfolio_and_opens_another`, `a_repeated_reset_changes_nothing`, `a_reset_is_not_committed_by_the_provider`, `a_check_compares_the_locked_cash`, `a_check_reserves_nothing`, `a_check_needs_the_active_portfolio_of_the_account` |
 | `account_holdings_contract` | – | All 4 |
 | `trading_persistence_contract` | – | All 19 |
 
 - The in-memory fakes keep running every case.
 - **The provider is partly available (P3-D3).** Opening, locking and reading balances work. `portfolio_reset` is `false`. Order checks, holdings and reset are refused without changing anything. `unavailable_contract` is meant for providers that do nothing, so it no longer fits the `virtual` adapter; tests of its own check each refusal.
-- A postponed case is left out by name in one visible list, with Phase 7 as the reason. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
-- Which error is returned by a repository whose table does not exist yet is settled in the plan of M2.
+- A postponed case is left out by name in one visible list, `backend/crates/infrastructure/tests/postponed/mod.rs`, with Phase 7 as the reason. A test proves that each case either runs or is in the list. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
+- A repository whose table does not exist yet returns `RepositoryError::Unsupported`, and the provider `AccountError::Unsupported` (M2-1).
 
 ### No circular dependencies
 
@@ -278,7 +288,9 @@ Phase 2 defines the traits (M3), then an in-memory fake with its own lock and ro
 - More traits than a single wide unit of work: three transaction types, three parts of `AccountProvider` and one persistence port.
 - `lock_for_order` in the virtual adapter does little more than call the persistence port.
 - `SettlementService` writes tables of two modules. It is the only component that may ([ADR-0004](0004-modular-monolith.md)).
-- The trait is designed before its SQLx adapter exists. Phase 3 may show that details need changing; that would amend this ADR.
+- The traits were designed before their SQLx adapter existed. M2 of Phase 3 implemented the account part without changing a trait or an ownership rule; the trading part is still unproven.
+- **A busy account can use up the connections.** Every transaction that waits for a lock holds one of the server's 10 connections for up to 3 s. Ten requests for one account can block all others, and the database check of `/ready` as well. No endpoint uses accounts yet. The plans of M4 and Phase 7 must deal with this.
+- **PostgreSQL does not check that the cash equals the sum of the ledger.** Tests do. Whether the database should is OQ-104, for the plan of Phase 7.
 
 ## Alternatives considered
 - **One locked unit of work that extends `SettlementStore`:** proposed on 2026-12-24 and rejected by the owner. It gave `OrderService` the trade repository.

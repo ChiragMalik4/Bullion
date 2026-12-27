@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-27 |
+| **Last updated** | 2026-12-28 |
 | **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
@@ -112,7 +112,7 @@ flowchart TB
     simcrate --> Domain
 ```
 
-This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `PasswordHasher`, `TokenIssuer`, `EmailSender` and `MarketClock` do not exist yet, and the adapters of the five provider ports are stubs. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
+This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `PasswordHasher`, `TokenIssuer`, `EmailSender` and `MarketClock` do not exist yet, and four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3, but no service uses it yet. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
 
 Arrows show compile-time dependencies. The `server` crate may depend on all the others; only its two main edges are drawn. The full list is in §16.
 
@@ -211,7 +211,7 @@ It is one port made of three narrower traits, so that each service receives only
 | `lock_for_order` (order access), `lock_for_management` (management) | Account ID | A new transaction with the account locked, owned by the caller, or `AccountBusy` / `NotFound`. These are the only ways for a service to lock an account ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)). |
 | `capabilities` | — | `availability` (§6.5), `account_kind` (always `PAPER`), `currency` (`INR`), `max_active_portfolios` (1), and whether portfolio reset is supported. From Phase 3 to Phase 7 the provider is partly available: `portfolio_reset` is `false`, and order checks, holdings and reset are refused (Confirmed, P3-D3, OQ-098). |
 
-**Initial adapter `virtual`:** Contains the account rules and no SQL. It obtains locked transactions from the `AccountPersistence` port, which PostgreSQL implements, hands them to the caller and never commits. Opening, reset and order checks receive only account data, with no access to orders, trades or `commit` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
+**Initial adapter `virtual`** (first part built in M2 of Phase 3; order checks, holdings and reset follow in Phase 7)**:** Contains the account rules and no SQL. It obtains locked transactions from the `AccountPersistence` port, which PostgreSQL implements, hands them to the caller and never commits. Opening, reset and order checks receive only account data, with no access to orders, trades or `commit` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)).
 
 **Settlement is not part of this port.** The application-level `SettlementService` stores the trade, ledger entries, holding and portfolio changes in one transaction. The account provider never writes trades.
 
@@ -634,7 +634,7 @@ Provider → hub (seq, provenance, freshness) → cache + aggregator + broadcast
 
 ### 11.2 Atomicity (MVP-required)
 
-Order insert, state transitions, trade, charge breakdown, ledger entries, holding update and portfolio update commit or roll back together. The `portfolios.cash_balance_paise` column is a cached projection of the ledger; an integrity check (test and periodic job) asserts that it equals the sum of the portfolio's ledger entries.
+Order insert, state transitions, trade, charge breakdown, ledger entries, holding update and portfolio update commit or roll back together. The `portfolios.cash_balance_paise` column is a cached projection of the ledger; an integrity check (test and periodic job) asserts that it equals the sum of the portfolio's ledger entries. The tests exist since M2 of Phase 3. Whether PostgreSQL should enforce it as well is OQ-104.
 
 ### 11.3 Order lifecycle
 
@@ -833,7 +833,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | Application | Services with in-memory fake adapters, fixed `Clock`, seeded IDs | `cargo test` |
 | **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | `application::test_support::contracts`, compiled only with the feature `test-support`. One macro per suite makes a test of every case, which fails if it does not finish in time. The in-memory fakes pass them; each real adapter must too. |
 | Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
-| **Persistence contract tests** | Transactions, the account lock, idempotency and the refusals of the repositories. The account part and the trading part are separate suites, for Phases 3 and 7. The fakes prove nothing about PostgreSQL ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). | The same module, run against the fakes now and against real Postgres later |
+| **Persistence contract tests** | Transactions, the account lock, idempotency and the refusals of the repositories. The account part and the trading part are separate suites, for Phases 3 and 7. The fakes prove nothing about PostgreSQL ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). | The same module, run against the fakes and, for accounts, against real Postgres since M2 of Phase 3 |
 | Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test`, which gives every test its own database. Marked `ignore`, because they need PostgreSQL; `npm run db:test` runs them ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#tests)). |
 | Programs with a database | Start, refusals, migration command, losing and finding the database | The real programs as processes, in the same way |
 | Concurrency | N parallel buys on one account never overdraw; N parallel requests with one key yield one order and N identical responses; rollback of the first attempt lets the duplicate proceed | Integration tests with real Postgres |

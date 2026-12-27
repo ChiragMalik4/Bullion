@@ -1,6 +1,6 @@
 //! Registration, endings of a transaction, portfolios and the ledger.
 
-use domain::{Balances, Money, PortfolioId, UserId};
+use domain::{Balances, Money, Portfolio, PortfolioData, PortfolioId, UserId};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -10,7 +10,7 @@ use super::{
     register, replace_portfolio, stored_portfolio,
 };
 use crate::ports::{AccountError, CommitError, NewAccount, RepositoryError};
-use crate::test_support::samples::{Samples, archived, spend};
+use crate::test_support::samples::{Samples, archived, at, spend};
 
 const CAPITAL: i64 = 100_000;
 
@@ -251,6 +251,31 @@ pub async fn a_portfolio_changes_only_from_the_expected_version(h: &impl Persist
     assert_eq!(stored, Some(second));
 }
 
+/// Both belong to the initial credit, which never changes either.
+pub async fn a_portfolio_keeps_its_capital_and_creation_time(h: &impl PersistenceHarness) {
+    let samples = Samples::default();
+    let (account, first) = register(h, &samples, CAPITAL).await;
+    let next = *spend(&first, 1).data();
+    for changed in [
+        PortfolioData {
+            initial_capital: Money::from_paise(CAPITAL + 1),
+            ..next
+        },
+        PortfolioData {
+            created_at: at(1),
+            ..next
+        },
+    ] {
+        let changed = Portfolio::new(changed).unwrap();
+        let mut tx = manage(&*h.persistence(), account.id).await;
+        let saved = tx.store().portfolios().save(&changed, 1).await;
+        assert_eq!(saved, NOT_WRITABLE);
+        assert_eq!(tx.commit().await, Err(CommitError::RolledBack));
+    }
+    let stored = stored_portfolio(h, account.id, first.data().id).await;
+    assert_eq!(stored, Some(first));
+}
+
 pub async fn an_account_has_one_active_portfolio(h: &impl PersistenceHarness) {
     let samples = Samples::default();
     let (account, first) = register(h, &samples, CAPITAL).await;
@@ -289,15 +314,28 @@ pub async fn the_ledger_adds_up_and_refuses_duplicates(h: &impl PersistenceHarne
     let samples = Samples::default();
     let (account, portfolio) = register(h, &samples, CAPITAL).await;
     let id = portfolio.data().id;
-    let more = samples.initial_credit(&portfolio);
+
+    // The capital is credited once, also if the second entry has an ID of its own.
+    let again = samples.initial_credit(&portfolio);
     let mut tx = manage(&*h.persistence(), account.id).await;
-    tx.store().ledger().append(&[more]).await.unwrap();
+    assert_eq!(tx.store().ledger().append(&[again]).await, DUPLICATE);
+    assert_eq!(tx.commit().await, Err(CommitError::RolledBack));
+
+    // Each portfolio has its own sum.
+    let next = replace_portfolio(h, &samples, &portfolio).await;
+    let credit = samples.initial_credit(&next);
+    let mut tx = manage(&*h.persistence(), account.id).await;
+    let empty = tx.store().ledger().balance(next.data().id).await;
+    assert_eq!(empty, Ok(Money::ZERO));
+    tx.store().ledger().append(&[credit]).await.unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = manage(&*h.persistence(), account.id).await;
-    let balance = tx.store().ledger().balance(id).await;
-    assert_eq!(balance, Ok(Money::from_paise(2 * CAPITAL)));
-    assert_eq!(tx.store().ledger().append(&[more]).await, DUPLICATE);
+    for id in [id, next.data().id] {
+        let balance = tx.store().ledger().balance(id).await;
+        assert_eq!(balance, Ok(Money::from_paise(CAPITAL)));
+    }
+    assert_eq!(tx.store().ledger().append(&[credit]).await, DUPLICATE);
     drop(tx);
 
     let mut tx = manage(&*h.persistence(), account.id).await;

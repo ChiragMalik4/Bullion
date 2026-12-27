@@ -145,6 +145,27 @@ async fn an_empty_database_needs_the_migration_command(pool: PgPool) {
     db.unused().await;
 }
 
+/// The state after an update of Bullion: a database of its first version.
+#[sqlx::test(migrations = false)]
+#[ignore = "needs PostgreSQL"]
+async fn an_older_database_needs_the_new_migrations(pool: PgPool) {
+    let db = Db::new(pool);
+    let mut first = sqlx::migrate!("../../migrations");
+    first.migrations.to_mut().truncate(1);
+    first.run(&db.pool).await.unwrap();
+    db.run("INSERT INTO market_data_mode (mode, set_at) VALUES ('SIMULATED', now())")
+        .await;
+    let message = db.refusal(&[]);
+    assert!(message.contains("migration 0002"), "{message}");
+    assert!(message.contains("npm run db:migrate"), "{message}");
+    let (code, _, stderr) = common::migrate(&db.settings(&[]));
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    db.start(&[]).kill();
+    let mode = "SELECT mode FROM market_data_mode";
+    assert_eq!(db.column(mode).await, ["SIMULATED"]);
+    db.unused().await;
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "needs PostgreSQL"]
 async fn an_unusable_database_stops_the_start(pool: PgPool) {

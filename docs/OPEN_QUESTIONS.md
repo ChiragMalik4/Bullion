@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27; M1 implemented and awaiting review |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 merged and the plan of M2 approved on 2026-12-28; M2 implemented and awaiting review |
 | **Last updated** | 2026-12-27 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
@@ -56,6 +56,7 @@ This register is the single source of truth for decision status. Other documents
 | C-32 | The Phase 3 gate (OQ-019, OQ-044, OQ-065, OQ-098) and eleven technical decisions for the database, registration, deletion and authentication, listed in section G. | Phase 3 planning review, 2026-12-27 |
 | C-33 | The sequence of the eight milestones of Phase 3 (M1 to M8) in [DEVELOPMENT_ROADMAP](DEVELOPMENT_ROADMAP.md#milestones-of-phase-3). It approves no milestone plan and does not start Phase 3. | Owner's approval, 2026-12-27 |
 | C-34 | The plan of M1 of Phase 3 with the details M1-1 to M1-10, listed in section G. | M1 plan review, 2026-12-27 |
+| C-35 | The plan of M2 of Phase 3 with the details M2-1 to M2-10, listed in section G. | M2 plan review, 2026-12-28 |
 
 ## B. Product scope
 
@@ -136,9 +137,10 @@ This register is the single source of truth for decision status. Other documents
 | OQ-095 | Which interfaces enforce the ownership rules of OQ-091? | **Confirmed** | `AccountProvider` is split into order access, management and queries; `OrderService` receives only order access. It gets a locked transaction with orders, read-only data, `commit` and a sealed settlement handle that only `SettlementService` can open. The account adapter obtains transactions from a typed `AccountPersistence` port that no service receives; nothing is downcast. See [ADR-0008](adr/0008-unit-of-work-and-account-lock.md). | Port design; every order and account transaction | Decided 2026-12-25 |
 | OQ-096 | How does the HTTP server treat slow clients, large bodies and a request to stop? | **Confirmed** | Headers must be complete within 10 s; a body may pause for 10 s and have 64 KiB; no time limit for handlers. When asked to stop, the server refuses new connections at once and gives running requests 8 s. An own connection loop with `hyper` and `hyper-util` enforces this. | ARCHITECTURE §7.3, §13; API §3.5 | Decided 2026-12-26 |
 | OQ-097 | How does the REST contract represent growing enums, missing values and shared responses? | **Confirmed** | Growing enums use `x-extensible-enum` and accept any string in TypeScript. Optional fields are left out, never `null`. Every operation lists bare `400`, `414` and `431` and a `500` problem; there is no `default` response. | API §2.1; `contracts/` | Decided 2026-12-26 |
-| OQ-098 | How does the account code of Phase 3 work without the tables of Phase 7? | **Confirmed** | Phase 3 implements only the account operations it needs and creates no table of Phase 7. `portfolio_reset` stays `false`, and the contract tests that wait for Phase 7 are listed by name in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7). Which error an operation without a table returns is a detail of the M2 plan. | ADR-0008; DATABASE_DESIGN §4.4; contract tests; first migrations | Decided 2026-12-27 |
+| OQ-098 | How does the account code of Phase 3 work without the tables of Phase 7? | **Confirmed** | Phase 3 implements only the account operations it needs and creates no table of Phase 7. `portfolio_reset` stays `false`, and the contract tests that wait for Phase 7 are listed by name in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7). An operation without a table returns `Unsupported` (M2-1). | ADR-0008; DATABASE_DESIGN §4.4; contract tests; first migrations | Decided 2026-12-27 |
 | OQ-065 | How do amounts appear in API and WebSocket messages? | **Confirmed** | As decimal rupee strings, such as `"10000.00"`, converted exactly from paise. The Rust domain and the database keep whole paise (OQ-079). Financial calculations in the app must be exact decimal ones, never JavaScript `number` arithmetic. | Every payload with an amount | Decided 2026-12-27 |
 | OQ-102 | Through which interface is an account deleted? | Proposed | P3-D5 confirms a dedicated, narrow operation, but ADR-0008 has no transaction type that spans identity, watchlists and accounts, and lets a service lock an account only through `AccountProvider`. Suggested: a port with this one operation, which calls a database function that locks the account and deletes everything in one transaction. Alternative: a fourth transaction type. Either amends ADR-0008. Also open: how the account of a user is found, because the ports need an `AccountId`. | ADR-0007; ADR-0008; ownership check | Phase 3, plan of M7 |
+| OQ-104 | Should PostgreSQL itself enforce that a portfolio's cash equals the sum of its ledger entries? | Proposed | Today tests prove it, and a periodic check is planned; PostgreSQL would accept a balance without an entry (M2-5). Options: a check at the commit by a trigger, a check in the adapter before the commit, or tests and the periodic check alone. A check at the commit needs the entries of trades, and contract cases that change cash without an entry would have to change. | DATABASE_DESIGN §4.4; ADR-0008; contract tests | Phase 7, before its plan is approved |
 | OQ-066 | Is Redis needed? | Deferred | Only for multi-instance fan-out, shared rate limits or a measured cache need (ARCHITECTURE §15). | Horizontal scaling; extra infrastructure | When justified |
 | OQ-067 | Is TimescaleDB needed? | Deferred | Not needed at estimated volumes. | Candle storage; extra infrastructure | When justified |
 | OQ-069 | What are the simulator's default parameters (seed, volatility tiers, liquidity tiers, tick rate)? | Proposed | MARKET_SIMULATION §3–§7. | How plausible charts look; golden tests | Phase 5 |
@@ -199,7 +201,26 @@ This register is the single source of truth for decision status. Other documents
 | M1-7 | The database is checked every five seconds. New names in the API: the check `DATABASE` and the status `FAILED`. |
 | M1-8 | Tests that need PostgreSQL are marked `ignore` with a reason and are in files of their own. |
 | M1-9 | CI uses the Compose file and the role script, not a service container ([ARCHITECTURE §17](ARCHITECTURE.md#17-testing-strategy)). |
-| M1-10 | SQLx 0.9.1 with the features `macros`, `migrate`, `postgres`, `runtime-tokio` and `time`, and the tool `sqlx-cli` 0.9.1. |
+| M1-10 | SQLx 0.9.1 with the features `macros`, `migrate`, `postgres`, `runtime-tokio` and `time`, and the tool `sqlx-cli` 0.9.1. Amended on 2026-12-28: also the feature `uuid`, without which the primary keys cannot be read or written. It adds no package. |
+
+### Details settled with the plan of M2
+
+**Confirmed** by the owner on 2026-12-28. Recorded in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) unless noted.
+
+| ID | Decision |
+|---|---|
+| M2-1 | An operation without a table returns `RepositoryError::Unsupported`; the `virtual` provider returns `AccountError::Unsupported`. Never an empty answer. |
+| M2-2 | `users` has only `id`, and the server has no right on it ([DATABASE_DESIGN §4.1](DATABASE_DESIGN.md#41-identity-module)). |
+| M2-3 | Columns that nothing fills or checks yet are left out and follow with their milestone ([DATABASE_DESIGN §4.4](DATABASE_DESIGN.md#44-accounts-module)). |
+| M2-4 | PostgreSQL permits one initial credit per portfolio. One approved contract case was changed for this. |
+| M2-5 | Tests prove that the cash equals the ledger sum. Whether PostgreSQL enforces it is OQ-104, which stays open for Phase 7. |
+| M2-6 | The server may update only the columns of a portfolio that change, and of `accounts` only `account_kind`, which locking needs ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)). |
+| M2-7 | The clock returns whole microseconds, the precision of PostgreSQL. |
+| M2-8 | At most 3 s for a locked account and 12 s for any answer of PostgreSQL. A `COMMIT` without an answer is `OutcomeUnknown`. |
+| M2-9 | `infrastructure` logs the operation, the error code and the constraint of an unexpected database error, never PostgreSQL's text, which contains stored values. |
+| M2-10 | Saving a portfolio with another capital or creation time is refused with `NotWritable`. One contract case was added. |
+
+**Conditions of the approval.** OQ-104 stays unresolved until Phase 7. The use of all connections by one busy account must be dealt with in the plans of M4 and Phase 7 ([DEVELOPMENT_ROADMAP](DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). The ownership rules of ADR-0008 are unchanged.
 
 ## Change log
 
@@ -227,3 +248,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-27 | Confirmed by the owner: OQ-103. Users can choose their default watchlist, and deleting it promotes the first remaining one in the saved display order. Phase 3 is neither started nor approved. |
 | 2026-12-27 | The owner approved the sequence of the eight Phase 3 milestones, M1 to M8 (C-33). No milestone plan is approved: M1 is planned and submitted for separate approval first. OQ-100 and OQ-101 stay open for the plan of M3, and OQ-102 for the plan of M7. The reference to OQ-103 in OQ-099 was updated. Phase 3 is neither started nor approved. |
 | 2026-12-27 | M1 plan of Phase 3 approved by the owner with two corrections, after four assumptions were verified. Confirmed: M1-1 to M1-10 (section G, C-34). Milestone M1 authorised, and with it the start of Phase 3. M1 is implemented and awaits the owner's review; M2 is not authorised. |
+| 2026-12-28 | M1 of Phase 3 merged. M2 plan approved by the owner. Confirmed: M2-1 to M2-10 (section G, C-35), and the SQLx feature `uuid` (M1-10 amended). Added OQ-104 (Proposed) for Phase 7. M2 is implemented and awaits the owner's review; M3 is not authorised. |

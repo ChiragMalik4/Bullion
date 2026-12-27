@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO accounts (id, user_id, account_kind, created_at) VALUES ($1, $2, 'PAPER', $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1939f08eaffd93f9a04b96029b655730d3b4ff828c075d6777787276e12c79b8"
+}

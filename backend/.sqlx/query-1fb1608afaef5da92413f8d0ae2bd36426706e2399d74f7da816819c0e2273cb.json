@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(sum(e.amount_paise), 0)::bigint AS \"sum!\"\n                   FROM portfolios p LEFT JOIN cash_ledger_entries e ON e.portfolio_id = p.id\n                   WHERE p.id = $1 AND p.account_id = $2 GROUP BY p.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sum!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1fb1608afaef5da92413f8d0ae2bd36426706e2399d74f7da816819c0e2273cb"
+}
