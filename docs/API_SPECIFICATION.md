@@ -138,10 +138,18 @@ Order business rejections are **not** HTTP errors: they return `201` with `statu
 ### 3.6 Validation
 Validated at the interface layer before reaching services: UUID formats, enum membership, positive integer quantities, string lengths, time ranges (`from < to`, maximum span per interval), `limit` bounds. All violations are reported together in `errors[]`.
 
-### 3.7 Rate limits (Proposed)
-The numbers for the auth endpoints and emails are starting points; the exact ones are approved with the plan of M3 of Phase 3 (OQ-100).
+### 3.7 Rate limits
+Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins). They exist since M3 of Phase 3, but no endpoint applies them yet.
 
-Auth endpoints: 10 requests/min per IP and 5 failed logins per email per 15 min. Verification and reset emails: one per 60 s, 3 per hour and 10 per day for each address. Order placement: 30/min per user. Everything else: 300/min per user. Responses include `RateLimit-*` headers.
+| What | Limit |
+|---|---|
+| Auth endpoints | 10 requests/min per IP (IPv6: per /64 network) |
+| Failed logins | 5 per email and IP, and 30 per IP, in 15 min. Many failures with one email from anywhere delay the answer by up to 4 s, but never refuse it. |
+| Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each address |
+| Order placement | 30/min per user (**Proposed**, decided in Phase 7) |
+| Everything else | 300/min per user |
+
+`RateLimit-*` response headers are Proposed.
 
 ## 4. Shared schemas
 
@@ -256,11 +264,11 @@ Candle arrays use short keys because series can be large; this is the only excep
 - **Registration also needs** the declaration that the user is 18 or older (OQ-044) and the version of the notice they accepted (P3-D10), both Confirmed. Without the declaration, nothing is stored. The names of the fields are settled in the plan of M4, so the table does not show them.
 - **Unverified email:** everything works except placing orders, which returns `403 EMAIL_NOT_VERIFIED`.
 - **Refresh:** presenting a refresh token that was already used revokes the session, and the user must sign in again. The app must never send two refreshes at once ([ARCHITECTURE.md §9](ARCHITECTURE.md#9-authentication-boundaries)).
-- **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes, work once, and are void after 5 wrong attempts (numbers Proposed, OQ-100). All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
+- **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes and work once. A user has 5 wrong attempts in 15 minutes and 20 in 24 hours for each purpose, and a new code does not reset them (Confirmed, OQ-100). All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
 - **`password/forgot` always returns `202`,** even during the cooldown or for an unknown address, so it reveals nothing. No email is sent in those cases.
 - **Registration reveals** whether an email is already registered (`409`). This is accepted for clarity and limited by rate limiting; login and password reset do not reveal it.
 
-Password policy (Proposed, OQ-100): 10–128 characters, checked against a small built-in list of common passwords; no composition rules (in line with NIST SP 800-63B guidance). Registration creates the user, the virtual account, its first portfolio with the initial credit, the watchlist `Watchlist` and the first session in one transaction (Confirmed, P3-D4).
+Password policy (Confirmed, OQ-100): 15–128 characters, not in a built-in list of obvious passwords and not the user's own email address; no composition rules. The list is no protection against leaked passwords ([ADR-0010](adr/0010-security-policy.md#passwords)). Registration creates the user, the virtual account, its first portfolio with the initial credit, the watchlist `Watchlist` and the first session in one transaction (Confirmed, P3-D4).
 
 ### 5.3 Instruments and companies
 | Method | Path | Description |

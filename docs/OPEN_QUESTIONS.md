@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 merged and the plan of M2 approved on 2026-12-28; M2 implemented and awaiting review |
-| **Last updated** | 2026-12-27 |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 and M2 merged, and the plan of M3 approved on 2026-12-28; M3 implemented and awaiting review |
+| **Last updated** | 2026-12-28 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
 
@@ -57,6 +57,7 @@ This register is the single source of truth for decision status. Other documents
 | C-33 | The sequence of the eight milestones of Phase 3 (M1 to M8) in [DEVELOPMENT_ROADMAP](DEVELOPMENT_ROADMAP.md#milestones-of-phase-3). It approves no milestone plan and does not start Phase 3. | Owner's approval, 2026-12-27 |
 | C-34 | The plan of M1 of Phase 3 with the details M1-1 to M1-10, listed in section G. | M1 plan review, 2026-12-27 |
 | C-35 | The plan of M2 of Phase 3 with the details M2-1 to M2-10, listed in section G. | M2 plan review, 2026-12-28 |
+| C-36 | The plan of M3 of Phase 3 with the decisions M3-1 to M3-11, listed in section G. | M3 plan review, 2026-12-28 |
 
 ## B. Product scope
 
@@ -99,13 +100,14 @@ This register is the single source of truth for decision status. Other documents
 | ID | Question | Status | Current position | Impact | Needed by |
 |---|---|---|---|---|---|
 | OQ-010 | How do users sign in? | **Confirmed** | Email and password with Argon2id; JWT access token plus refresh token. The same account works on several Android devices. No phone OTP. | Auth endpoints, identity tables | Decided 2026-12-23 |
-| OQ-011 | Which JWT algorithm, and how long do tokens and sessions last? | **Confirmed** | EdDSA (Ed25519), private key on the backend only. Access tokens last 15 minutes. Refresh sessions are **sliding**: 30 days, extended on every successful refresh. Refresh tokens rotate, reuse is detected, and each device can be revoked separately. Logout revokes the session. Tokens are kept in Android secure storage. | ARCHITECTURE §9; ADR-0006 | Decided 2026-12-23 |
+| OQ-011 | Which JWT algorithm, and how long do tokens and sessions last? | **Confirmed** | Ed25519, private key on the backend only. The token names the algorithm `Ed25519`, not `EdDSA` (M3-9). Access tokens last 15 minutes. Refresh sessions are **sliding**: 30 days, extended on every successful refresh. Refresh tokens rotate, reuse is detected, and each device can be revoked separately. Logout revokes the session. Tokens are kept in Android secure storage. | ARCHITECTURE §9; ADR-0006 | Decided 2026-12-23 |
 | OQ-068 | How does a WebSocket connection authenticate? | Proposed | First-frame `auth` message; re-auth frame before expiry; no tokens in URLs. | WebSocket protocol; token exposure in logs | Phase 6 |
 | OQ-085 | Which email delivery service is used? | Deferred | Hidden behind the `EmailSender` port; development uses a local adapter. Needed before anyone else uses the app, because trading requires a verified email. | Registration, password reset, privacy notice | Before external distribution (Phase 10) |
-| OQ-086 | How does a user verify their email address? | **Confirmed** | With a six-digit code typed into the app, with expiry, resend cooldown, attempt limits and secure handling. The numeric limits in ARCHITECTURE §9.2, and using the same mechanism for password reset, are Proposed details. | ARCHITECTURE §9.2; `email_codes`; auth endpoints | Decided 2026-12-23 |
+| OQ-086 | How does a user verify their email address? | **Confirmed** | With a six-digit code typed into the app, with expiry, resend cooldown, attempt limits and secure handling. The numeric limits, and the same mechanism for password reset, were Confirmed on 2026-12-28 (OQ-100). | ARCHITECTURE §9.2; `email_codes`; auth endpoints | Decided 2026-12-23 |
 | OQ-044 | Is the app limited to adults (18+), and how is age confirmed? | **Confirmed** | 18+ only. Registration requires an explicit self-declaration; no date of birth is collected. ⚖ Legal review of whether this is enough is mandatory before any public release (OQ-042). | Registration flow; children's-data duties under the DPDP Act | Decided 2026-12-27 |
-| OQ-100 | What are the exact numbers and rules of the security policy? | Proposed | **To be proposed and approved in the plan of M3.** The documents contain starting points only: password rules (API §5.2), Argon2id parameters (ARCHITECTURE §14), rate limits (API §3.7), and code expiry, resend cooldown, sending limits and attempt limits (ARCHITECTURE §9.2). Also open: whether a password reset uses the same kind of code. | Registration, login, email codes, password reset | Phase 3, plan of M3 |
-| OQ-101 | How is it guaranteed that production cannot activate the development email adapter? | Proposed | P3-D9 confirms the requirement. The server has no notion of production yet. **A:** a Cargo feature that a release build refuses, so the adapter is not in the program. **B:** a setting for the environment, which a wrong value could defeat. Suggested: A. | `EmailSender`; build and CI; configuration | Phase 3, plan of M3 |
+| OQ-100 | What are the exact numbers and rules of the security policy? | **Confirmed** | Those of [ADR-0010](adr/0010-security-policy.md), approved as M3-1 to M3-5 and M3-8 to M3-10. A password reset uses the same kind of code with its own purpose. Two known gaps need a review (OQ-105). Only the limit for placing orders stays Proposed, until Phase 7. | Registration, login, email codes, password reset | Decided 2026-12-28 |
+| OQ-101 | How is it guaranteed that production cannot activate the development email adapter? | **Confirmed** | Option A: a Cargo feature that a release build refuses, with five further safeguards and a CI check of the real release programs ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)). Only release builds made by CI may be deployed. | `EmailSender`; build and CI; configuration | Decided 2026-12-28 |
+| OQ-105 | Are the two known gaps of the security policy acceptable for a public release? | Deferred | **The review is mandatory before any public release** (Confirmed by the owner 2026-12-28). **1.** Failed logins never disable an account, a deliberate exception to NIST SP 800-63B-4 §3.2.2. **2.** Known leaked passwords are not blocked: the own blocklist catches only a small part of them. An online check with Have I Been Pwned is the likely answer to the second and needs its own approval. Until then, no document claims conformance with the standard for them. | [ADR-0010](adr/0010-security-policy.md#two-gaps-to-review-before-a-public-release); login; registration | Before any public release (Phase 10) |
 
 ## D. Data, licensing and compliance
 
@@ -222,6 +224,26 @@ This register is the single source of truth for decision status. Other documents
 
 **Conditions of the approval.** OQ-104 stays unresolved until Phase 7. The use of all connections by one busy account must be dealt with in the plans of M4 and Phase 7 ([DEVELOPMENT_ROADMAP](DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). The ownership rules of ADR-0008 are unchanged.
 
+### Details settled with the plan of M3
+
+**Confirmed** by the owner on 2026-12-28. Recorded in [ADR-0010](adr/0010-security-policy.md).
+
+| ID | Decision |
+|---|---|
+| M3-1 | Passwords of 15 to 128 code points after NFC. A blocklist of Bullion's own words, reproducible and with its limits documented, instead of data without a confirmed right to redistribute it. |
+| M3-2 | Argon2id with 19 MiB, 2 passes and 1 lane; 4 at once, 16 waiting, for up to 2 seconds. |
+| M3-3 | One active code for 10 minutes; 5 wrong attempts in 15 minutes and 20 in 24 hours, which a new code does not reset; comparison in constant time; one failure result. Emails: one in 60 seconds, 3 in an hour, 10 in a day. |
+| M3-4 | Sliding windows; three layers for failed logins; nothing is evicted from a full limiter, and new keys share 10 times the limit of one; at most 256 MiB. The exception to NIST SP 800-63B-4 with its mandatory review (OQ-105). |
+| M3-5 | A password reset uses the same kind of code, with its own purpose. |
+| M3-6 | The development email adapter exists only behind a Cargo feature that release builds refuse (OQ-101). Only release builds made by CI are deployed. |
+| M3-7 | Libraries: `argon2`, `ed25519-dalek`, `hmac`, `sha2`, `getrandom`, `base64` in `infrastructure`; `unicode-normalization` and `idna` in `domain`. |
+| M3-8 | The key settings are checked if present and required once something uses them. `npm run auth:keys` replaces `.env` in nine steps with a verified backup. |
+| M3-9 | The format and the checks of access tokens, `alg` = `Ed25519`, and old keys that end within 24 hours. |
+| M3-10 | Email addresses are checked in nine steps, with the IDNA rules, and compared without regard to case. |
+| M3-11 | Debug builds optimise only `argon2` and `blake2`. |
+
+**Conditions of the approval.** The review of OQ-105 before a public release. OQ-104 stays open for Phase 7. The plan of M4 must deal with the address of the client behind a proxy and with the use of all database connections by one busy account; the plan of M6 with someone blocking the password reset of another user.
+
 ## Change log
 
 | Date | Change |
@@ -249,3 +271,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-27 | The owner approved the sequence of the eight Phase 3 milestones, M1 to M8 (C-33). No milestone plan is approved: M1 is planned and submitted for separate approval first. OQ-100 and OQ-101 stay open for the plan of M3, and OQ-102 for the plan of M7. The reference to OQ-103 in OQ-099 was updated. Phase 3 is neither started nor approved. |
 | 2026-12-27 | M1 plan of Phase 3 approved by the owner with two corrections, after four assumptions were verified. Confirmed: M1-1 to M1-10 (section G, C-34). Milestone M1 authorised, and with it the start of Phase 3. M1 is implemented and awaits the owner's review; M2 is not authorised. |
 | 2026-12-28 | M1 of Phase 3 merged. M2 plan approved by the owner. Confirmed: M2-1 to M2-10 (section G, C-35), and the SQLx feature `uuid` (M1-10 amended). Added OQ-104 (Proposed) for Phase 7. M2 is implemented and awaits the owner's review; M3 is not authorised. |
+| 2026-12-28 | M2 of Phase 3 merged. M3 plan approved by the owner in its fourth revision. Confirmed: OQ-100, OQ-101 and M3-1 to M3-11 (section G, C-36). Added OQ-105 (Deferred): the review of two gaps, mandatory before a public release. M3 is implemented and awaits the owner's review; M4 is not authorised. |

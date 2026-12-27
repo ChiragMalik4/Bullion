@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 is merged. The plan of M2 was approved on 2026-12-28; M2 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 and M2 are merged. The plan of M3 was approved on 2026-12-28; M3 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -131,7 +131,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** a clean clone can migrate and start by following the README; `/ready` gives `503` while the database is away and `200` once it is back; `cargo sqlx prepare --check` runs in CI; the application role is refused a schema change.
 
 #### M2 — Accounts on PostgreSQL
-- **Status:** plan approved on 2026-12-28 with the details M2-1 to M2-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-28 with the details M2-1 to M2-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)). Merged on 2026-12-28.
 - **Objective:** prove the promises of ADR-0008 on a real database.
 - **Scope:** `users` (only what the foreign key needs), `accounts`, `portfolios` and `cash_ledger_entries`; the PostgreSQL units of work and `AccountPersistence`; opening, locking and reading balances in the `virtual` adapter; partial availability (P3-D3). No table of Phase 7.
 - **Modules:** `infrastructure` (persistence, `virtual` adapter), migrations, contract-test wiring, `server` (composition).
@@ -140,7 +140,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 
 #### M3 — Security building blocks
 - **Objective:** reviewed cryptography and limits before any endpoint uses them.
-- **Gate:** the plan of M3 proposes exact values for password rules, Argon2id parameters, rate limits, code expiry, resend cooldown, sending limits and attempt limits (OQ-100), and the way production is kept from the development email adapter (OQ-101). **No implementation before the owner approves them.**
+- **Status:** plan approved on 2026-12-28 with the decisions M3-1 to M3-11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)), which settle OQ-100 and OQ-101. Implemented, awaiting review. The rules are in [ADR-0010](adr/0010-security-policy.md).
 - **Scope:** ports and adapters for password hashing, access tokens with `kid`, secure random values, keyed hashes of codes, and `EmailSender` with the development adapter; the rate limiter; domain types for email, password and sessions; the key settings. No endpoint.
 - **Modules:** `domain`, `application` (ports, rate limiter), `infrastructure` (security), `server` (config, composition), `.env.example`, `.gitignore`.
 - **Tests:** expired and altered tokens, another algorithm and an unknown `kid` are refused; codes keep leading zeros; limits at their exact edges with a fixed clock; secrets appear in no debug output or log; the development adapter cannot be activated in a production build.
@@ -150,6 +150,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
 - **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
 - **To settle in the plan:** requests that wait for one locked account can use up all connections of the server and make `/ready` report the database as lost ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the M2 approval.
+- **Also to settle in the plan:** how the server finds the real address of a client behind a proxy, without which limits for each IP are worth nothing ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). Condition of the M3 approval.
 - **Limitation:** no verification email is sent until M6, where users registered earlier can request a code.
 - **Modules:** `application` (`AuthService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
 - **Tests:** a failure at each step stores nothing; parallel registrations with one email, also in other letter case, create one user; a missing declaration is refused; the ledger invariant; a token of an unknown user is refused safely.
@@ -157,7 +158,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 
 #### M5 — Login and sessions
 - **Objective:** several devices with independent sessions.
-- **Scope:** login, refresh with rotation and reuse detection, logout, session list, revocation of one device, limits on failed logins.
+- **Scope:** login, refresh with rotation and reuse detection, logout, session list, revocation of one device, limits on failed logins. The login performs the delay that the rate limiter asks for and limits how many logins wait at once.
 - **Modules:** `application`, `infrastructure`, `api`, `contracts`.
 - **Tests:** a reused token; two refreshes at once; a session that moves forward and one unused for 30 days; two devices; the session of another user is `404`; unknown email and wrong password give the same answer.
 - **Done when:** reuse revokes the session, and the revocation is stored although the request fails; ending one session leaves the others working.
@@ -165,6 +166,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 #### M6 — Email codes and password reset
 - **Objective:** verified addresses, and a way back into an account.
 - **Scope:** `email_codes`; verify, resend, forgot and reset; sending only after the commit.
+- **To settle in the plan:** someone who knows an email address can use up its attempts and block the password reset of that user. Attempts and sent emails must be stored and changed atomically ([ADR-0010](adr/0010-security-policy.md#email-codes)). Condition of the M3 approval.
 - **Modules:** `application`, `infrastructure`, `api`, `contracts`, migrations.
 - **Tests:** expiry, cooldown, sending limits and attempts at the approved values, also under parallel guesses; a code works once and only for its purpose; `forgot` answers the same for unknown addresses; no code in a log or response.
 - **Done when:** parallel guesses cannot pass the attempt limit; a reset ends every session; a code is never sent for a transaction that was rolled back.

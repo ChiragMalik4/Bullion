@@ -87,7 +87,7 @@ flowchart TB
     end
     subgraph Application["Application layer<br/>application crate"]
         svc[Use-case services<br/>AuthService · InstrumentService · MarketDataService<br/>OrderService · SettlementService · PortfolioService · WatchlistService]
-        ports{{Ports: provider ports, repository ports,<br/>Clock, IdGenerator, PasswordHasher, TokenIssuer, EmailSender}}
+        ports{{Ports: provider ports, repository ports,<br/>Clock, IdGenerator, PasswordHasher, AccessTokens, EmailSender}}
     end
     subgraph Domain["Domain layer (pure)<br/>domain crate"]
         model[Entities and value objects<br/>Money · Price · Quantity · Order state machine<br/>WAC and P&L rules · Charges calculation]
@@ -98,7 +98,7 @@ flowchart TB
         paper[Paper execution adapter]
         virt[Virtual account adapter]
         local[Local instrument adapter]
-        sec[Argon2 hasher · JWT issuer]
+        sec[Argon2 hasher · access tokens · codes]
     end
     simcrate["Simulation engine (pure)<br/>simulator crate"]
     server --> Interface
@@ -112,7 +112,7 @@ flowchart TB
     simcrate --> Domain
 ```
 
-This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `PasswordHasher`, `TokenIssuer`, `EmailSender` and `MarketClock` do not exist yet, and four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3, but no service uses it yet. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
+This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `MarketClock` does not exist yet. The security ports, their adapters and the rate limiter exist since M3 of Phase 3, but nothing uses them. Four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3, but no service uses it yet. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
 
 Arrows show compile-time dependencies. The `server` crate may depend on all the others; only its two main edges are drawn. The full list is in §16.
 
@@ -136,7 +136,7 @@ Arrows show compile-time dependencies. The `server` crate may depend on all the 
 Bullion has two families of driven ports:
 
 1. **Provider ports** (the five mandatory ports, §5): sources of market data and execution that may be replaced by external vendors.
-2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), the units of work and `AccountPersistence` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)), `Clock`, `IdGenerator`, `PasswordHasher`, `TokenIssuer`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter sends nothing and writes codes to a local file that Git ignores, never to a log (Confirmed, P3-D9). It must be impossible to select in a hosted deployment.
+2. **Supporting ports**: persistence repositories (`OrderRepository`, `LedgerRepository`, …), the units of work and `AccountPersistence` ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md)), `Clock`, `MonotonicClock`, `IdGenerator`, `PasswordHasher`, `AccessTokens`, `SecretGenerator`, `CodeHasher`, `MarketClock`, `EmailSender`. These are ports mainly so the application stays testable with in-memory fakes. `EmailSender` also hides the email service, which is not chosen yet (OQ-085); until then a development adapter sends nothing and writes codes to a local file that Git ignores, never to a log (Confirmed, P3-D9). It must be impossible to select in a hosted deployment.
 
 ## 5. Provider ports
 
@@ -327,7 +327,7 @@ These are the defaults. The accepted values are:
 - A misspelled variable **name** cannot be detected. The startup summary therefore shows every setting in use and whether it was set or is the default.
 - The server reads the environment only and loads no `.env` file. The one in the repository root is for Docker Compose and the npm scripts. `npm run backend` starts the server with the settings that it needs from there, and without the password of the migration role.
 
-Server settings (Confirmed, OQ-093). Every setting except the password has a default suitable for local development.
+Server settings (Confirmed, OQ-093). Every setting except the password and the keys has a default suitable for local development.
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -335,6 +335,10 @@ Server settings (Confirmed, OQ-093). Every setting except the password has a def
 | `DATABASE_PORT` | `5432` | The address is always `127.0.0.1` ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)) |
 | `DATABASE_NAME` | `bullion` | Letters, digits, `_` and `-` |
 | `DATABASE_PASSWORD` | None, required | Of the role `bullion_app`. The summary shows only `(hidden)`. |
+| `EMAIL_SENDER` | `off` | `dev-file` only in a debug build with the feature `dev-email` ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)) |
+| `ACCESS_TOKEN_SIGNING_KEY` | None, may be missing until M4 | Secret, shown only as `(hidden)`, like the next two ([ADR-0010](adr/0010-security-policy.md#keys)) |
+| `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | None | Only during a key rotation |
+| `EMAIL_CODE_HMAC_KEY` | None, may be missing until M6 | Must differ from the signing key |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `LOG_FORMAT` | `text` | `json` for hosted deployments |
 
@@ -513,13 +517,13 @@ The hub is in-process. Running more than one backend instance would require cros
 
 ## 9. Authentication boundaries
 
-Decision record: [ADR-0006](adr/0006-authentication-and-sessions.md). Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012, P3-D11).
+Decision records: [ADR-0006](adr/0006-authentication-and-sessions.md), and [ADR-0010](adr/0010-security-policy.md) for the exact rules and numbers. Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012, P3-D11).
 
 - **Identity** (`users`, credentials, sessions) is handled by `AuthService` and is unrelated to `AccountProvider`.
 - **Registration** uses email and password. Passwords are hashed with Argon2id. The user must declare that they are 18 or older; no date of birth is collected (OQ-044, ⚖ Review). The version of the accepted notice and the time are recorded (P3-D10).
 - **Email verification** is required before a user can place paper trades. The user types a **six-digit code** sent to their address (Confirmed, OQ-086; rules in §9.2). An unverified user can sign in, browse, use watchlists and preview orders; `POST /orders` returns `403 EMAIL_NOT_VERIFIED` and stores nothing.
-- **Password reset** goes through the registered email, with a code handled in the same way†. A successful reset revokes every session.
-- **Access token:** a JWT signed with **EdDSA (Ed25519)**, valid for **15 minutes**, with `sub` (user), `sid` (session), `iat`, `exp`, `jti`, and `kid` in its header for key rotation. The verifier accepts only `EdDSA` and ignores whatever algorithm a token claims.
+- **Password reset** goes through the registered email, with a code handled in the same way but for its own purpose (M3-5). A successful reset revokes every session.
+- **Access token:** a JWT signed with **Ed25519**, valid for **15 minutes**, with `iss`, `aud`, `sub` (user), `sid` (session), `jti`, `iat` and `exp`, and with `alg` = `Ed25519`, `kid` and `typ` in its header. The verifier has one fixed algorithm. A token that names another one, also by the older name `EdDSA`, is refused. The content is signed, not encrypted.
 - **Signing key:** the private key exists only on the backend, from the secret store. It is never in the mobile app, the repository or a build artefact. The app treats tokens as opaque and needs no key.
 - **Session (sliding):** each login creates one. It expires 30 days after the login or the **last successful refresh**, whichever is later. A device used at least once every 30 days stays signed in; one left unused for longer must sign in again.
 - **Refresh token:** a 256-bit random opaque value, stored only as a SHA-256 hash and **replaced on every use**. Presenting one that was already used is treated as theft: the whole session is revoked and an audit event written.
@@ -544,21 +548,21 @@ The backend holds the only authoritative copy of the account, portfolio, orders 
 
 ### 9.2 Email codes
 
-Six digits give only a million possibilities, so the limits around the code provide the security. The limits are Confirmed as requirements; the numbers are Proposed and are approved with the plan of M3 of Phase 3 (OQ-100).
+Six digits give only a million possibilities, so the limits around the code provide the security. The numbers are Confirmed (OQ-100); the reasons and the remaining risk are in [ADR-0010](adr/0010-security-policy.md#email-codes). The rules exist in `domain` since M3; storing and sending codes follows in M6.
 
 | Rule | Value |
 |---|---|
 | Expiry | 10 minutes |
 | Resend cooldown | 60 seconds between emails |
 | Emails per address | 3 per hour, 10 per day |
-| Wrong attempts per code | 5, after which the code is void |
+| Wrong attempts for a user and purpose | 5 in 15 minutes and 20 in 24 hours, across all codes. A new code does not reset them. |
 | Use | Once. A new code voids the previous one. |
 
 - Codes come from a cryptographically secure random generator and are treated as text, so leading zeros are kept.
 - Only a keyed hash (HMAC) is stored. It covers the user and the purpose, so a verification code cannot be used to reset a password. Comparison takes constant time.
 - Each wrong attempt is counted and committed before the reply is sent, so parallel guesses cannot get around the limit.
 - Codes never appear in logs, error messages, audit entries or API responses. The HMAC key is a backend secret.
-- **Development only (Confirmed, P3-D9):** an `EmailSender` adapter may write the codes to a local file that Git ignores, so that a developer can verify an address by hand. Production must not be able to activate it; how that is guaranteed is OQ-101.
+- **Development only (Confirmed, P3-D9):** an `EmailSender` adapter may write the codes to a local file that Git ignores, so that a developer can verify an address by hand. Production cannot activate it: six safeguards, checked by CI on the release program, keep it out (OQ-101, [ADR-0010](adr/0010-security-policy.md#development-email-oq-101)).
 
 ## 10. Data flows
 
@@ -757,9 +761,10 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 ## 14. Security
 
 - TLS everywhere outside local development. The database can only be reached on `127.0.0.1`, unencrypted, until TLS and hosting are designed ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)). HSTS is set at the reverse proxy.
-- Argon2id with parameters tuned to roughly 50–100 ms on the target host (exact parameters: OQ-100). Unknown-email and wrong-password failures take the same time and return the same error.
+- Argon2id with 19 MiB, 2 passes and 1 lane, at most 4 at once and 16 waiting ([ADR-0010](adr/0010-security-policy.md#passwords)). Unknown-email and wrong-password failures take the same time and return the same error.
 - Email codes follow the limits in §9.2. Password-reset requests give the same answer whether or not the email is registered.
-- Rate limiting on auth endpoints (in-process for one instance; Redis-backed if scaled).
+- Rate limits and login delays in the memory of the process, for **one instance only** ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). They need the real address of the client; how it is found behind a proxy is settled in the plan of M4.
+- Failed logins never lock an account, and known leaked passwords are not blocked. Both differ from NIST SP 800-63B-4 and must be reviewed before a public release (OQ-105).
 - Input validation at the interface layer; parameterised SQL only (SQLx).
 - The application's database role cannot change the schema or alter ledger entries; migrations use another role (Confirmed, P3-D6, [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).
 - CORS is not needed for the mobile app. If a web client is added later, use an explicit allow-list.
@@ -796,7 +801,7 @@ Bullion/
 │   │   ├── infrastructure/      # Postgres, simulator adapters, paper, virtual, local, security
 │   │   ├── api/                 # Axum HTTP + WebSocket interface, OpenAPI; examples/openapi.rs prints the document
 │   │   └── server/              # binaries: server (config, composition root, startup jobs) and migrate
-│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008; dev.mjs: runs the programs with .env
+│   ├── scripts/                 # check-crate-deps.mjs: enforces the table below and keeps the fakes out of the server; check-ownership.mjs: enforces ADR-0008; dev.mjs: runs the programs with .env; auth-keys.mjs: adds the local keys to .env; blocklist.mjs: makes the password blocklist; check-release.mjs: proves that the release programs cannot write emails to files
 │   ├── .sqlx/                   # generated: what PostgreSQL says about each query
 │   └── migrations/              # SQLx migrations
 ├── mobile/                      # Expo app, an npm workspace (app/ routes; src/ features, api client, ui)

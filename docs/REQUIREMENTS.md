@@ -20,15 +20,15 @@
 |---|---|---|---|
 | FR-AUTH-01 | Users must be able to register with email and password. | MVP | Confirmed (OQ-010) |
 | FR-AUTH-02 | Passwords must be hashed with Argon2id; plaintext passwords must never be stored or logged. | MVP | Confirmed (OQ-010) |
-| FR-AUTH-03 | Login must issue a JWT access token valid for 15 minutes, signed with EdDSA (Ed25519), and a refresh token. The refresh session is sliding: it lasts 30 days and is extended on every successful refresh. The private signing key stays on the backend and is never in the mobile app. | MVP | Confirmed (OQ-011) |
+| FR-AUTH-03 | Login must issue a JWT access token valid for 15 minutes, signed with Ed25519, and a refresh token. The refresh session is sliding: it lasts 30 days and is extended on every successful refresh. The private signing key stays on the backend and is never in the mobile app. | MVP | Confirmed (OQ-011) |
 | FR-AUTH-04 | Refresh tokens must be rotated on every use; reuse of a rotated token must be detected and revoke the session. | MVP | Confirmed (OQ-011) |
 | FR-AUTH-05 | Logging out must revoke the current session. Users must also be able to revoke any single device. | MVP | Confirmed (OQ-011) |
-| FR-AUTH-06 | Email addresses must be unique case-insensitively. | MVP | Proposed |
-| FR-AUTH-07 | Login and registration must be rate-limited per IP and per email. | MVP | Proposed |
+| FR-AUTH-06 | Email addresses must be unique case-insensitively. | MVP | Confirmed (M3-10) |
+| FR-AUTH-07 | Login and registration must be rate-limited per IP. Failed logins are also limited per email and IP together, and delayed per email, but never lock an account. | MVP | Confirmed (OQ-100) |
 | FR-AUTH-08 | Users must be able to delete their account. This permanently deletes portfolios, orders, trades, holdings, the cash ledger and associated data, except records that a legal or security obligation independently requires. No blanket retention period is assumed ([COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion)). | MVP | Confirmed (OQ-041); applicable obligations need legal review |
 | FR-AUTH-09 | Registration must create one virtual account with one active portfolio credited with ₹10,00,000, together with the user, the default watchlist and the first session, in one transaction. | MVP | Confirmed (OQ-016, P3-D4) |
 | FR-AUTH-10 | Users must verify their email address with a six-digit code before they can place paper trades. | MVP | Confirmed (OQ-012, OQ-086); email service deferred (OQ-085) |
-| FR-AUTH-15 | Email codes must expire, be single-use, and have a resend cooldown and an attempt limit. They must be stored only as keyed hashes and never logged. | MVP | Confirmed (OQ-086) / Proposed (numeric limits) |
+| FR-AUTH-15 | Email codes must expire, be single-use, and have a resend cooldown and an attempt limit. They must be stored only as keyed hashes and never logged. | MVP | Confirmed (OQ-086, OQ-100) |
 | FR-AUTH-12 | Users must be able to reset a forgotten password through their registered email. A reset signs out every device. | MVP | Confirmed (OQ-012, P3-D11) |
 | FR-AUTH-13 | Tokens must be kept in Android's secure storage. | MVP | Confirmed (OQ-011) |
 | FR-AUTH-14 | Users must be able to use the same account on several Android devices, with the same portfolio, orders and watchlists on each. All account data lives on the backend, so no data depends on one phone. | MVP | Confirmed |
