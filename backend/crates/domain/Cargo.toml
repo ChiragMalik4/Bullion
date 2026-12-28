@@ -11,9 +11,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+idna.workspace = true
 rust_decimal.workspace = true
 thiserror.workspace = true
 time.workspace = true
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -1,4 +1,6 @@
-use application::ports::Clock;
+use std::time::Instant;
+
+use application::ports::{Clock, MonotonicClock};
 use time::{Duration, OffsetDateTime};
 
 /// The clock of the operating system.
@@ -12,6 +14,22 @@ impl Clock for SystemClock {
     )]
     fn now(&self) -> OffsetDateTime {
         whole_microseconds(OffsetDateTime::now_utc())
+    }
+}
+
+/// The time since this value was made, from a clock that no correction can change.
+#[derive(Debug, Clone, Copy)]
+pub struct SystemMonotonicClock(Instant);
+
+impl SystemMonotonicClock {
+    pub fn start() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl MonotonicClock for SystemMonotonicClock {
+    fn elapsed(&self) -> std::time::Duration {
+        self.0.elapsed()
     }
 }
 
@@ -35,6 +53,15 @@ mod tests {
             now > written,
             "earlier than 2026-12-01, when this test was written"
         );
+    }
+
+    #[test]
+    fn the_monotonic_clock_only_moves_forward() {
+        let clock = SystemMonotonicClock::start();
+        let times: Vec<_> = (0..10_000).map(|_| clock.elapsed()).collect();
+        assert!(times.is_sorted());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(clock.elapsed() >= times[0] + std::time::Duration::from_millis(5));
     }
 
     #[test]

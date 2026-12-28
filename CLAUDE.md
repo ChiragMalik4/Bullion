@@ -2,12 +2,12 @@
 
 ## Current phase
 
-**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, M1 (database foundation) is merged and M2 (accounts on PostgreSQL) is authorised. M2 is implemented and awaits the owner's review.
+**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, M1 (database foundation) and M2 (accounts on PostgreSQL) are merged and M3 (security building blocks) is authorised. M3 is implemented and awaits the owner's review.
 
-- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10 and M2-1 to M2-10 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones the plan of M1 on 2026-12-27 and the plan of M2 on 2026-12-28 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M3 needs its own review and explicit approval first.
+- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10, M2-1 to M2-10 and M3-1 to M3-11 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones the plan of M1 on 2026-12-27 and the plans of M2 and M3 on 2026-12-28 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M4 needs its own review and explicit approval first.
 - All future phases must be developed through individually planned and approved milestones, one at a time. Each milestone follows planning, review, approval, implementation, source review, pull request, CI validation and merge before proceeding to the next milestone.
 - The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
-- Do **not** start M3 or later. In particular: no table beyond those of M1 and M2, no registration, authentication or email codes, no instrument master or real company listings, no market simulation, no trading implementation.
+- Do **not** start M4 or later. In particular: no table beyond those of M1 and M2, no endpoint or service that uses the security building blocks, no registration, login or stored codes, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
 - If a task seems to require work from a later phase, stop and ask.
 
@@ -76,6 +76,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 - Migrations: never edit a merged one. Each grants `bullion_app` the rights to its tables by name; extend the list in `only_the_listed_rights_exist` ([ADR-0009](docs/adr/0009-postgresql-startup-migrations-and-roles.md)). Never print a password or pass it as an argument.
 - Concurrency (no overdraw) and idempotency tests are mandatory for trading changes.
 - Authentication: rotation, reuse detection and revocation follow [ADR-0006](docs/adr/0006-authentication-and-sessions.md) and are tested.
+- Security numbers and rules follow [ADR-0010](docs/adr/0010-security-policy.md). They are only in `domain/src/security/policy.rs`; a change needs approval. Never make the feature `dev-email` a default or usable in a release build, never add password data without a confirmed right to redistribute it, and claim no NIST conformance (OQ-105).
 - WebSocket changes: change the Rust message types and regenerate the JSON Schema and TypeScript types; never edit those by hand. Update the shared contract messages and their tests ([API_SPECIFICATION §7.7](docs/API_SPECIFICATION.md#77-contract-tests)).
 - Simulator changes: deterministic golden tests and continuity tests.
 - SQLx: keep the `.sqlx/` offline metadata current (`npm run db:prepare`); CI runs `--check`.
@@ -104,7 +105,10 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Rust checks (in `backend/`) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo clippy --workspace --locked -- -D warnings` (normal build, without `test-support`), `cargo test --workspace --locked`, `cargo build --workspace --locked` |
 | Crate dependency rules | `npm run check:crates` |
 | Transaction and repository ownership rules; no ports in `api` | `npm run check:ownership` |
-| Tests of the database and backend scripts | `npm run check:scripts` |
+| Add the local keys to `.env` (close editors first) | `npm run auth:keys` |
+| Make the password blocklist | `npm run blocklist:generate` |
+| Tests of the database, key and blocklist scripts | `npm run check:scripts` |
+| Prove that release programs contain no development email | `npm run check:release` |
 | Generate / check the API contracts | `npm run contracts:generate` / `npm run check:contracts` |
 | JavaScript checks | `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test` |
 | Android bundle | `npm run build:check --workspace mobile` |

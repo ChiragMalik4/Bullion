@@ -113,12 +113,12 @@ The outcome is recorded as an ADR, plus a row in the table above.
 
 ## 7. Secrets management
 - **JWT signing key:** the Ed25519 private key exists only on the backend, in the secret store. It is never placed in the mobile app.
-- Secrets (JWT signing keys, database credentials, future provider API keys) come from environment variables locally and from the hosting platform's secret store in deployment. They are never committed. `.env` files are git-ignored; a `.env.example` carries placeholders only. How the passwords of the database roles are handled is in [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles).
+- Secrets (JWT signing keys, database credentials, future provider API keys) come from environment variables locally and from the hosting platform's secret store in deployment. They are never committed. `.env` files are git-ignored; a `.env.example` carries placeholders only. How the passwords of the database roles are handled is in [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles). `npm run auth:keys` makes keys for local development only.
 - **The mobile app contains no secrets.** It holds only user tokens, in the platform secure store, and the backend base URL.
 - Provider credentials live only on the backend and are used only by the adapter for that provider.
 - The Android signing key is kept out of the repository and backed up; how is deferred (OQ-084).
 - CI uses GitHub Actions encrypted secrets with least privilege; secret scanning (GitHub push protection or `gitleaks`) runs in CI.
-- Key rotation: the JWT key supports a key ID (`kid`) so rotation can happen without forcing every user to log in again (Proposed).
+- Key rotation: the server can accept an old public key for up to 24 hours beside the new one, so nobody has to log in again (Confirmed, [ADR-0010](adr/0010-security-policy.md#keys)).
 - Logs and error reports must never contain passwords, tokens, API keys or full request bodies of auth endpoints.
 
 ## 8. Personal data and privacy
@@ -128,6 +128,7 @@ The outcome is recorded as an ADR, plus a row in the table above.
 |---|---|---|
 | Email | Login, verification, password reset | Until account deletion |
 | Password hash | Authentication | Until account deletion |
+| IP addresses and email addresses of login attempts, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by the first request after at most 15 minutes, or when the server stops |
 | Consent record (notice version, time) and the 18+ declaration | Evidence of consent and of the declaration (Confirmed, P3-D10, OQ-044) | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
 | Display name (optional) | UI | Until account deletion |
 | Sessions and refresh token hashes, optional device label | Session management across devices | Until expiry + 7 days, or account deletion. Used refresh token hashes: 30 days. |

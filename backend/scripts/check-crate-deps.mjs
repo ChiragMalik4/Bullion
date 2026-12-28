@@ -3,6 +3,7 @@
 //
 // Changing the tables below changes the architecture and needs the owner's approval.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -56,6 +57,57 @@ function findTestSupportLeaks(members) {
   return violations;
 }
 
+/** Writes email codes to files. Must stay out of every build that could be deployed. */
+const DEV_FEATURE = 'dev-email';
+const DEV_FEATURE_IN = {
+  infrastructure: [],
+  server: [`infrastructure/${DEV_FEATURE}`],
+};
+
+/** Finds every way in which the development email adapter could be switched on unnoticed. */
+function findDevEmailLeaks(members) {
+  const violations = [];
+  const mentions = (f) => f === DEV_FEATURE || f.endsWith(`/${DEV_FEATURE}`);
+  for (const crate of members) {
+    for (const dep of crate.dependencies) {
+      if ((dep.features ?? []).includes(DEV_FEATURE)) {
+        violations.push(`${crate.name} enables ${DEV_FEATURE} of ${dep.name}`);
+      }
+    }
+    for (const [feature, enabled] of Object.entries(crate.features ?? {})) {
+      const isTheFeature = feature === DEV_FEATURE;
+      if (isTheFeature) {
+        const expected = DEV_FEATURE_IN[crate.name];
+        if (JSON.stringify(enabled) !== JSON.stringify(expected)) {
+          violations.push(`${crate.name} has an unexpected feature ${DEV_FEATURE}`);
+        }
+      } else if (enabled.some(mentions)) {
+        violations.push(`${crate.name} enables ${DEV_FEATURE} in feature ${feature}`);
+      }
+    }
+  }
+  return violations;
+}
+
+/** Finds settings that would make a release build look like a debug build. */
+export function findProfileViolations(files) {
+  const violations = [];
+  for (const [name, text] of Object.entries(files)) {
+    let section = '';
+    for (const line of text.split('\n')) {
+      section = /^\s*\[+([^\]]+)\]/.exec(line)?.[1].trim() ?? section;
+      const code = line.replace(/#.*/, '');
+      if (/debug-assertions|DEBUG_ASSERTIONS/.test(code)) {
+        violations.push(`${name} changes debug-assertions`);
+      }
+      if (/dev-email/.test(code) && !/^features$/.test(section)) {
+        violations.push(`${name} mentions ${DEV_FEATURE} outside [features]`);
+      }
+    }
+  }
+  return violations;
+}
+
 /** Returns a list of violations; an empty list means the rules hold. */
 export function findViolations(metadata) {
   const violations = [];
@@ -100,7 +152,7 @@ export function findViolations(metadata) {
       }
     }
   }
-  return [...violations, ...findTestSupportLeaks(members)];
+  return [...violations, ...findTestSupportLeaks(members), ...findDevEmailLeaks(members)];
 }
 
 function main() {
@@ -110,14 +162,21 @@ function main() {
     ['metadata', '--format-version', '1', '--locked', '--all-features'],
     { cwd: backend, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
   );
-  const violations = findViolations(JSON.parse(output));
+  const metadata = JSON.parse(output);
+  const manifests = ['Cargo.toml', '.cargo/config.toml'];
+  for (const name of Object.keys(ALLOWED)) manifests.push(`crates/${name}/Cargo.toml`);
+  const files = manifests.map((name) => [name, readFileSync(join(backend, name), 'utf8')]);
+  const violations = [
+    ...findViolations(metadata),
+    ...findProfileViolations(Object.fromEntries(files)),
+  ];
   if (violations.length > 0) {
     console.error('Crate dependency rules violated (docs/ARCHITECTURE.md §16):');
     for (const v of violations) console.error(`  - ${v}`);
     process.exit(1);
   }
   console.log(
-    'Crate dependency rules hold: 6 crates, only approved edges, no fakes in the server.',
+    'Crate dependency rules hold: 6 crates, only approved edges, no fakes and no development email in the server.',
   );
 }
 

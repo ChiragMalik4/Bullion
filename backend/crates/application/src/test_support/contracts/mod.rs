@@ -29,6 +29,7 @@
 //! | `live_contract` | [`LiveHarness`] | |
 //! | `execution_contract` | [`ExecutionHarness`] | |
 //! | `execution_failure_contract` | [`FailingExecutionHarness`] | A provider that can lose an answer |
+//! | `security_contract` | [`SecurityPorts`] | Passwords, tokens, secrets and codes |
 //! | `unavailable_contract` | [`UnavailableHarness`] | Providers that do not work, such as stubs |
 //!
 //! [`in_time`] makes a case fail that would otherwise wait forever for a broken adapter.
@@ -40,6 +41,7 @@ use std::time::Duration;
 
 pub(crate) mod persistence;
 mod providers;
+pub mod security;
 
 pub use persistence::{
     PersistenceHarness, TradingHarness, accounts, idempotency, locking, trading,
@@ -49,6 +51,8 @@ pub use providers::{
     InstrumentHarness, LiveHarness, UnavailableHarness, account, execution, historical, holdings,
     instrument, live, unavailable,
 };
+
+pub use security::SecurityPorts;
 
 /// How long one case may take. A case needs far less, also with a real database.
 const CASE_LIMIT: Duration = Duration::from_secs(30);
@@ -191,6 +195,23 @@ macro_rules! execution_failure_contract {
 }
 
 #[macro_export]
+macro_rules! security_contract {
+    ($run:ident) => {
+        $run!(security::a_password_matches_only_its_own_hash);
+        $run!(security::equal_passwords_have_different_hashes);
+        $run!(security::an_unknown_user_never_matches);
+        $run!(security::an_unreadable_hash_is_an_error);
+        $run!(security::a_token_returns_its_claims);
+        $run!(security::a_token_expires_on_the_second);
+        $run!(security::an_altered_token_is_not_valid);
+        $run!(security::a_code_works_only_for_its_user_and_purpose);
+        $run!(security::a_missing_code_never_matches);
+        $run!(security::secrets_do_not_repeat);
+        $run!(security::a_refresh_token_is_found_by_its_hash);
+    };
+}
+
+#[macro_export]
 macro_rules! unavailable_contract {
     ($run:ident) => {
         $run!(unavailable::the_instrument_provider_refuses);
@@ -229,6 +250,7 @@ mod tests {
         crate::live_contract!(list);
         crate::execution_contract!(list);
         crate::execution_failure_contract!(list);
+        crate::security_contract!(list);
         crate::unavailable_contract!(list);
 
         let sources = [
@@ -242,6 +264,7 @@ mod tests {
             ("historical", include_str!("providers/historical.rs")),
             ("live", include_str!("providers/live.rs")),
             ("execution", include_str!("providers/execution.rs")),
+            ("security", include_str!("security.rs")),
             ("unavailable", include_str!("providers/unavailable.rs")),
         ];
         let written: BTreeSet<_> = sources

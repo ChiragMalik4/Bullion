@@ -14,6 +14,8 @@ const ENV = {
   DATABASE_PASSWORD: 'application',
   MIGRATION_DATABASE_PASSWORD: 'migra:tion@',
   DATABASE_URL: 'postgres://elsewhere',
+  ACCESS_TOKEN_SIGNING_KEY: 'signing',
+  EMAIL_CODE_HMAC_KEY: '',
 };
 const COMMON = {
   PATH: '/bin',
@@ -28,6 +30,8 @@ test('each command gets exactly what it needs', () => {
     ...COMMON,
     PGOPTIONS: '-c x=y',
     DATABASE_PASSWORD: 'application',
+    ACCESS_TOKEN_SIGNING_KEY: 'signing',
+    EMAIL_CODE_HMAC_KEY: '',
   });
   assert.deepEqual(environment('migrate', ENV), {
     ...COMMON,
@@ -60,5 +64,5 @@ test('a missing password is reported by name', () => {
 
 test('no password is an argument', () => {
   const args = Object.values(COMMANDS).flatMap(({ first = [], cargo }) => [...first, ...cargo]);
-  assert.ok(args.every((arg) => !/password|postgres:\/\//i.test(arg)));
+  assert.ok(args.every((arg) => !/password|key|postgres:\/\//i.test(arg)));
 });

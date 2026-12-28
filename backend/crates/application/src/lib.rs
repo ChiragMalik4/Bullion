@@ -8,6 +8,7 @@ mod data_mode;
 mod features;
 pub mod ports;
 mod providers;
+mod rate_limit;
 mod readiness;
 mod request_ids;
 mod settlement;
@@ -24,6 +25,7 @@ pub use capabilities::{
 pub use data_mode::{DataModeViolation, DataSources, Feed, MarketDataMode, check_data_mode};
 pub use features::{Feature, FeatureReport, FeatureStatus, ProviderCapabilities, feature_report};
 pub use providers::{ApprovalError, ApprovedProviders, Providers};
+pub use rate_limit::{ClientNetwork, LoginAttempt, RateLimiter, TooMany};
 pub use readiness::{Readiness, ReadinessService};
 pub use request_ids::RequestIdService;
 pub use settlement::SettlementAccess;

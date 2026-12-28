@@ -112,7 +112,7 @@ Consequences:
 | Column | Type | Constraints / notes |
 |---|---|---|
 | `id` | `uuid` | PK |
-| `email` | `text` | NOT NULL; stored as entered; uniqueness on `lower(email)` |
+| `email` | `text` | NOT NULL; stored as entered; uniqueness on `lower(email)`. ASCII only, at most 254 bytes, so `lower(email)` equals the comparison value of `domain` ([ADR-0010](adr/0010-security-policy.md#email-addresses)) |
 | `email_verified_at` | `timestamptz` | NULL until verified; orders are refused while it is NULL |
 | `password_hash` | `text` | NOT NULL; Argon2id PHC string |
 | `display_name` | `text` | NULL; optional |
@@ -159,11 +159,14 @@ Index: `(user_id)`.
 | `purpose` | `text` | `VERIFY_EMAIL` \| `RESET_PASSWORD` |
 | `code_hash` | `bytea` | NOT NULL; HMAC of user, purpose and code with a server secret, because six digits could be guessed from a plain hash |
 | `created_at` | `timestamptz` | NOT NULL; used for the resend cooldown and the hourly and daily limits |
-| `expires_at` | `timestamptz` | NOT NULL; `created_at` + 10 minutes (Proposed) |
-| `attempts` | `int` | Failed tries; the code is void after 5 (Proposed). Incremented atomically and committed even though the request fails. |
+| `expires_at` | `timestamptz` | NOT NULL; `created_at` + 10 minutes |
 | `consumed_at` | `timestamptz` | NULL |
 
-Issuing a new code voids earlier ones for the same purpose. Expired sessions, tokens and codes are purged by a periodic job. No IP address or device fingerprint is stored (data minimisation).
+Issuing a new code voids earlier ones for the same purpose.
+
+**Wrong attempts (rules Confirmed, OQ-100; storage settled in the plan of M6).** They belong to the user and the purpose, not to a code: 5 in 15 minutes and 20 in 24 hours. A counter in this table would be reset by a new code, so their times must be stored separately, for 24 hours. They are changed under a lock and committed even though the request fails. The plan of M6 must also deal with someone using up the attempts of another user ([ADR-0010](adr/0010-security-policy.md#email-codes)).
+
+ Expired sessions, tokens and codes are purged by a periodic job. No IP address or device fingerprint is stored (data minimisation).
 
 ### 4.2 Reference-data module
 

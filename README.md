@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first milestone, the database foundation, is merged. The second, accounts on PostgreSQL, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no feature works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first two milestones, the database foundation and accounts on PostgreSQL, are merged. The third, security building blocks, is implemented and awaits review; nothing uses them yet. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no feature works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -103,6 +103,12 @@ cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 
 Change the three passwords in `.env` before starting the database for the first time. `.env` is ignored by Git. If yours is older than Phase 3, add `DATABASE_PASSWORD` and `MIGRATION_DATABASE_PASSWORD` from `.env.example`; an existing database can stay.
 
+Optional until login exists: add the keys for access tokens and email codes. Close every editor that has `.env` open first. The command changes nothing that is already there and lets only you and the administrators read `.env`:
+
+```sh
+npm run auth:keys
+```
+
 Then create the database roles and the tables. Run the last command again whenever a migration was added:
 
 ```sh
@@ -142,6 +148,9 @@ The server reads environment variables only. `npm run backend` passes on those i
 | `DATABASE_PORT` | Port of PostgreSQL on 127.0.0.1; no other address is supported | `5432` |
 | `DATABASE_NAME` | Letters, digits, `_` and `-` | `bullion` |
 | `DATABASE_PASSWORD` | Password of the role `bullion_app` | None, required |
+| `ACCESS_TOKEN_SIGNING_KEY`, `EMAIL_CODE_HMAC_KEY` | Two different keys, made by `npm run auth:keys` for local development | None; may be missing for now |
+| `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only while a key is replaced ([ADR-0010](docs/adr/0010-security-policy.md#keys)) | None |
+| `EMAIL_SENDER` | `none`; `dev-file` only in a debug build with the feature `dev-email` | `none` |
 | `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |
 | `LOG_LEVEL` | `error`, `warn`, `info`, `debug`, `trace` | `info` |
 | `LOG_FORMAT` | `text`, `json` | `text` |
@@ -159,7 +168,7 @@ npm run typecheck
 npm run test
 npm run check:crates                       # crate dependency rules
 npm run check:ownership                    # transaction ownership; no ports in the api crate
-npm run check:scripts                      # scripts for the database and the backend
+npm run check:scripts                      # scripts for the database, the keys and the blocklist
 npm run check:contracts                    # openapi.json and its types match the Rust code
 npm run build:check --workspace mobile     # Android JavaScript bundle
 npm audit --audit-level=high
@@ -184,7 +193,16 @@ cargo test --workspace --locked
 cargo build --workspace --locked
 ```
 
+The development email adapter is in no normal build, so it has checks of its own. The second builds the release programs, which takes several minutes the first time:
+
+```sh
+cd backend && cargo test --package infrastructure --package server --features dev-email --locked
+npm run check:release                      # from the repository root
+```
+
 After changing an endpoint or a response type, run `npm run contracts:generate` and commit the result.
+
+After changing the words of the password blocklist, run `npm run blocklist:generate` and commit both files that it writes.
 
 After changing a query or a migration, run `npm run db:prepare` and commit `backend/.sqlx/`. It needs a tool once: `cargo install sqlx-cli --version =0.9.1 --locked --no-default-features --features postgres`.
 

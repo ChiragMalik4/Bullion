@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 use application::MarketDataMode;
 
-use crate::settings::{DatabaseSettings, Reader, Setting, SettingError};
+use crate::settings::{DatabaseSettings, Reader, Secret, Setting, SettingError};
 
 pub const MARKET_DATA_MODE: &str = "MARKET_DATA_MODE";
 pub const INSTRUMENT_PROVIDER: &str = "INSTRUMENT_PROVIDER";
@@ -17,6 +17,15 @@ pub const DATABASE_PASSWORD: &str = "DATABASE_PASSWORD";
 pub const HTTP_BIND_ADDR: &str = "HTTP_BIND_ADDR";
 pub const LOG_LEVEL: &str = "LOG_LEVEL";
 pub const LOG_FORMAT: &str = "LOG_FORMAT";
+pub const EMAIL_SENDER: &str = "EMAIL_SENDER";
+pub const ACCESS_TOKEN_SIGNING_KEY: &str = "ACCESS_TOKEN_SIGNING_KEY";
+pub const ACCESS_TOKEN_EXTRA_PUBLIC_KEYS: &str = "ACCESS_TOKEN_EXTRA_PUBLIC_KEYS";
+pub const EMAIL_CODE_HMAC_KEY: &str = "EMAIL_CODE_HMAC_KEY";
+
+/// What a key in the settings looks like, for the messages about them.
+pub const KEY_FORM: &str = "32 random bytes in base64url, as `npm run auth:keys` makes them";
+pub const EXTRA_KEYS_FORM: &str =
+    "<public key>@<end, such as 2027-01-31T12:00:00Z>, separated by commas, at most a day ahead";
 
 /// A setting with a fixed list of values.
 pub trait Choice: Copy + 'static {
@@ -28,13 +37,13 @@ pub trait Choice: Copy + 'static {
 
 /// Implements [`Choice`] from one list, so that a value cannot be left out of it.
 macro_rules! choice {
-    ($type:ident { $($variant:ident = $name:literal),+ $(,)? }) => {
+    ($type:ident { $($(#[$attribute:meta])* $variant:ident = $name:literal),+ $(,)? }) => {
         impl Choice for $type {
-            const ALL: &'static [Self] = &[$(Self::$variant),+];
+            const ALL: &'static [Self] = &[$($(#[$attribute])* Self::$variant),+];
 
             fn name(self) -> &'static str {
                 match self {
-                    $(Self::$variant => $name),+
+                    $($(#[$attribute])* Self::$variant => $name),+
                 }
             }
         }
@@ -74,6 +83,16 @@ pub enum AccountChoice {
     Virtual,
 }
 
+/// No service that sends emails has been chosen yet (OQ-042).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailChoice {
+    Off,
+    /// Writes emails to files. Not part of a release build, where this value is as unknown as
+    /// any other word.
+    #[cfg(feature = "dev-email")]
+    DevFile,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     Error,
@@ -95,6 +114,11 @@ choice!(HistoricalChoice { Synthetic = "synthetic", Off = "none" });
 choice!(LiveChoice { Simulated = "simulated", Off = "none" });
 choice!(ExecutionChoice { Paper = "paper" });
 choice!(AccountChoice { Virtual = "virtual" });
+choice!(EmailChoice {
+    Off = "none",
+    #[cfg(feature = "dev-email")]
+    DevFile = "dev-file",
+});
 choice!(LogLevel { Error = "error", Warn = "warn", Info = "info", Debug = "debug", Trace = "trace" });
 choice!(LogFormat { Text = "text", Json = "json" });
 
@@ -112,6 +136,18 @@ pub struct Config {
     pub http_bind_addr: Setting<SocketAddr>,
     pub log_level: Setting<LogLevel>,
     pub log_format: Setting<LogFormat>,
+    pub email: Setting<EmailChoice>,
+    pub keys: KeySettings,
+}
+
+/// Not required until something uses them: the first two from M4 of Phase 3 on, the last one
+/// from M6. If they are set, they must be usable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySettings {
+    pub signing: Option<Secret>,
+    /// Public, but hidden too: somebody might enter the wrong half of a key.
+    pub extra_public: Option<Secret>,
+    pub codes: Option<Secret>,
 }
 
 impl Config {
@@ -128,6 +164,10 @@ impl Config {
         let http_bind_addr = reader.address(HTTP_BIND_ADDR, ([127, 0, 0, 1], 8080).into());
         let log_level = reader.choice(LOG_LEVEL, LogLevel::Info);
         let log_format = reader.choice(LOG_FORMAT, LogFormat::Text);
+        let email = reader.choice(EMAIL_SENDER, EmailChoice::Off);
+        let signing = reader.optional_secret(ACCESS_TOKEN_SIGNING_KEY, KEY_FORM);
+        let extra_public = reader.optional_secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, EXTRA_KEYS_FORM);
+        let codes = reader.optional_secret(EMAIL_CODE_HMAC_KEY, KEY_FORM);
 
         // An error leaves its setting empty, so no replacement value can slip through.
         let config = || {
@@ -142,6 +182,12 @@ impl Config {
                 http_bind_addr: http_bind_addr?,
                 log_level: log_level?,
                 log_format: log_format?,
+                email: email?,
+                keys: KeySettings {
+                    signing: signing?,
+                    extra_public: extra_public?,
+                    codes: codes?,
+                },
             })
         };
         config().ok_or_else(|| reader.into_errors())
@@ -154,6 +200,12 @@ impl<R: Fn(&str) -> Option<OsString>> Reader<R> {
         self.setting(setting, default, &names.join(", "), |text| {
             T::ALL.iter().copied().find(|choice| choice.name() == text)
         })
+    }
+
+    /// A secret that need not be set. Its content is checked by the adapter that uses it.
+    fn optional_secret(&mut self, setting: &'static str, accepted: &str) -> Option<Option<Secret>> {
+        let secret = |text: &str| Some(Some(Secret::new(text)));
+        Some(self.setting(setting, None, accepted, secret)?.value)
     }
 
     fn address(
@@ -172,7 +224,7 @@ mod tests {
     use crate::settings::Problem;
 
     /// The settings with a fixed form. Those of the database are tested in `settings`.
-    const SETTINGS: [&str; 9] = [
+    const SETTINGS: [&str; 10] = [
         MARKET_DATA_MODE,
         INSTRUMENT_PROVIDER,
         HISTORICAL_DATA_PROVIDER,
@@ -182,6 +234,12 @@ mod tests {
         HTTP_BIND_ADDR,
         LOG_LEVEL,
         LOG_FORMAT,
+        EMAIL_SENDER,
+    ];
+    const KEYS: [&str; 3] = [
+        ACCESS_TOKEN_SIGNING_KEY,
+        ACCESS_TOKEN_EXTRA_PUBLIC_KEYS,
+        EMAIL_CODE_HMAC_KEY,
     ];
 
     fn load(set: &[(&str, &str)]) -> Result<Config, Vec<SettingError>> {
@@ -222,6 +280,12 @@ mod tests {
             http_bind_addr: default("127.0.0.1:8080".parse().unwrap()),
             log_level: default(LogLevel::Info),
             log_format: default(LogFormat::Text),
+            email: default(EmailChoice::Off),
+            keys: KeySettings {
+                signing: None,
+                extra_public: None,
+                codes: None,
+            },
         };
         assert_eq!(config, expected);
     }
@@ -241,6 +305,23 @@ mod tests {
         let levels = ["error", "warn", "info", "debug", "trace"];
         assert_eq!(names::<LogLevel>(), levels);
         assert_eq!(names::<LogFormat>(), ["text", "json"]);
+        #[cfg(not(feature = "dev-email"))]
+        assert_eq!(names::<EmailChoice>(), ["none"]);
+        #[cfg(feature = "dev-email")]
+        assert_eq!(names::<EmailChoice>(), ["none", "dev-file"]);
+    }
+
+    #[test]
+    fn a_key_may_be_missing_but_not_empty_and_is_never_shown() {
+        for setting in KEYS {
+            assert_eq!(problem(setting, ""), Problem::Empty);
+            let config = load(&[(setting, "private")]).unwrap();
+            let keys = &config.keys;
+            let set = [&keys.signing, &keys.extra_public, &keys.codes];
+            let set: Vec<_> = set.into_iter().flatten().map(Secret::reveal).collect();
+            assert_eq!(set, ["private"]);
+            assert!(!format!("{config:?}").contains("private"));
+        }
     }
 
     #[test]
@@ -365,7 +446,7 @@ mod tests {
         #[cfg(unix)]
         let raw = std::os::unix::ffi::OsStringExt::from_vec(vec![0xFF]);
         let raw: OsString = raw;
-        for setting in SETTINGS {
+        for setting in SETTINGS.into_iter().chain(KEYS) {
             let read = |name: &str| match name {
                 DATABASE_PASSWORD => Some("password".into()),
                 _ => (name == setting).then(|| raw.clone()),

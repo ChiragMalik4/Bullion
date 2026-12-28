@@ -54,6 +54,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Only the api crate describes its types. "uuid" is the format of IDs.
 utoipa = { version = "6.0", default-features = false, features = ["macros", "uuid"] }
 utoipa-axum = "0.3"
+# Pure rules of the domain: encoded email domains, and one form for each password.
+idna = "1.1"
+unicode-normalization = "0.1.26"
+# Security (Phase 3, M3). Only the adapters in infrastructure/src/security use these.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = "0.4"
+hmac = "0.13"
+sha2 = { version = "0.11", default-features = false }
 # No "v7" feature here: only the IdGenerator adapter creates IDs (OQ-064).
 uuid = "1.30"
 
@@ -63,3 +73,9 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# Without this, one password hash takes ten times as long in a debug build.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

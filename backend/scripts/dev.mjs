@@ -12,11 +12,12 @@ const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const TESTS = ['--package', 'infrastructure', '--package', 'server', '--test', 'postgres'];
 
-/** What each command runs, and which passwords it gets. */
+/** What each command runs, and which passwords and keys it gets. */
 export const COMMANDS = {
   server: {
     cargo: ['run', '--package', 'server', '--bin', 'server'],
     passwords: ['DATABASE_PASSWORD'],
+    keys: ['ACCESS_TOKEN_SIGNING_KEY', 'ACCESS_TOKEN_EXTRA_PUBLIC_KEYS', 'EMAIL_CODE_HMAC_KEY'],
   },
   migrate: {
     cargo: ['run', '--package', 'server', '--bin', 'migrate'],
@@ -37,11 +38,16 @@ export const COMMANDS = {
   },
 };
 
-const SECRETS = ['DATABASE_PASSWORD', 'MIGRATION_DATABASE_PASSWORD', 'DATABASE_URL'];
+const SECRETS = [
+  'DATABASE_PASSWORD',
+  'MIGRATION_DATABASE_PASSWORD',
+  'DATABASE_URL',
+  ...COMMANDS.server.keys,
+];
 
-/** The environment for a command. Everything about databases that it does not need is left out. */
+/** The environment for a command, without the passwords and keys that it does not need. */
 export function environment(name, env) {
-  const { passwords, url } = COMMANDS[name];
+  const { passwords, keys = [], url } = COMMANDS[name];
   // The tools of SQLx would also follow PGHOST and its relatives. The server refuses the ones
   // that matter, so it must see them.
   const isHidden = (key) =>
@@ -52,6 +58,8 @@ export function environment(name, env) {
     if (!env[key]) throw new Error(`${key} is not set. Add it to .env; see .env.example.`);
   }
   for (const key of passwords) result[key] = env[key];
+  // Not required yet. The server checks them, and an empty one is an error.
+  for (const key of keys) if (env[key] !== undefined) result[key] = env[key];
   result.DATABASE_PORT = env.DATABASE_PORT ?? env.POSTGRES_PORT ?? '5432';
   result.DATABASE_NAME = env.DATABASE_NAME ?? env.POSTGRES_DB ?? 'bullion';
   if (url) {

@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{OTHERS, PROVIDERS, migrate, refusal};
+use common::{KEYS, OTHERS, PROVIDERS, migrate, refusal};
 
 #[test]
 fn an_unknown_provider_stops_the_start() {
@@ -46,8 +46,133 @@ fn every_wrong_setting_is_reported_without_its_value() {
         ("PGOPTIONS", misplaced),
     ]);
     let message = refusal(&all);
-    assert_eq!(message.matches("\n  - ").count(), 13, "{message}");
+    assert_eq!(message.matches("\n  - ").count(), 14, "{message}");
     assert!(!message.contains(misplaced), "{message}");
+}
+
+/// For tests only.
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+/// The public half of another key.
+const PUBLIC: &str = "2BmnV7YZ7jbynQMIIqdkwtLJV4UQqv9wSnZQ661VbwM";
+
+/// Although nothing uses the keys before M4.
+#[test]
+fn an_unusable_key_stops_the_start_without_showing_it() {
+    let published = "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A";
+    let [signing, extra, codes] = KEYS;
+    let too_long = format!("{PUBLIC}@2999-01-01T00:00:00Z");
+    let private = format!("{KEY}@2026-12-01T00:00:00Z");
+    for (settings, setting, why) in [
+        (vec![(signing, "")], signing, "set, but empty"),
+        (
+            vec![(signing, "change-me")],
+            signing,
+            "not in the expected form",
+        ),
+        (
+            vec![(signing, published)],
+            signing,
+            "published or not random",
+        ),
+        (
+            vec![(codes, "change-me")],
+            codes,
+            "not in the expected form",
+        ),
+        (vec![(codes, published)], codes, "published or not random"),
+        (vec![(signing, KEY), (codes, KEY)], codes, "the same key as"),
+        (
+            vec![(extra, PUBLIC)],
+            extra,
+            "set without ACCESS_TOKEN_SIGNING_KEY",
+        ),
+        (
+            vec![(signing, KEY), (extra, PUBLIC)],
+            extra,
+            "not in the expected form",
+        ),
+        (
+            vec![(signing, KEY), (extra, &too_long)],
+            extra,
+            "valid for too long",
+        ),
+        // The private half of a key by mistake: not every value is a public key.
+        (
+            vec![(signing, published), (extra, &private)],
+            signing,
+            "published",
+        ),
+    ] {
+        let message = refusal(&settings);
+        assert!(
+            message.contains(&format!("- {setting}: {why}")),
+            "{message}"
+        );
+        assert_eq!(message.matches("\n  - ").count(), 1, "{message}");
+        for (_, value) in settings {
+            assert!(value.is_empty() || !message.contains(value), "{message}");
+        }
+    }
+    let both = refusal(&[(signing, "one"), (codes, "two")]);
+    assert_eq!(both.matches("\n  - ").count(), 2, "{both}");
+}
+
+/// Keys that can be used, so that the start goes on and fails at the database.
+#[test]
+fn usable_keys_are_accepted() {
+    let ended = format!("{PUBLIC}@2026-12-01T00:00:00Z");
+    let other = "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    let message = refusal(&[
+        (KEYS[0], KEY),
+        (KEYS[1], &ended),
+        (KEYS[2], other),
+        ("DATABASE_PORT", "1"),
+    ]);
+    assert!(
+        message.contains("the database bullion on port 1"),
+        "{message}"
+    );
+}
+
+/// The adapter that writes codes to files is not in the normal program at all.
+#[cfg(not(feature = "dev-email"))]
+#[test]
+fn the_development_email_adapter_is_unknown() {
+    for name in ["dev-file", "dev", "file", "development"] {
+        let message = refusal(&[("EMAIL_SENDER", name)]);
+        let expected = "- EMAIL_SENDER: unknown value. Accepted: none\n";
+        assert!(message.contains(expected), "{message}");
+    }
+    let program = fs::read(env!("CARGO_BIN_EXE_server")).unwrap();
+    assert!(!contains(&program, b"bullion-development-email"));
+    // The search would find it: this text is in every build.
+    assert!(contains(&program, b"HTTP_BIND_ADDR"));
+}
+
+/// Run by CI with `--features dev-email`.
+#[cfg(feature = "dev-email")]
+#[test]
+fn the_development_email_adapter_needs_a_server_that_nobody_else_can_reach() {
+    let dev = ("EMAIL_SENDER", "dev-file");
+    for public in ["0.0.0.0:0", "[::]:0", "192.0.2.1:8080"] {
+        let message = refusal(&[dev, ("HTTP_BIND_ADDR", public)]);
+        let expected = "- HTTP_BIND_ADDR: other computers could reach the server.";
+        assert!(message.contains(expected), "{message}");
+    }
+    for local in ["127.0.0.1:0", "[::1]:0"] {
+        let settings = [dev, ("HTTP_BIND_ADDR", local), ("DATABASE_PORT", "1")];
+        let message = refusal(&settings);
+        assert!(
+            message.contains("the database bullion on port 1"),
+            "{message}"
+        );
+    }
+    let program = fs::read(env!("CARGO_BIN_EXE_server")).unwrap();
+    assert!(contains(&program, b"bullion-development-email"));
+}
+
+fn contains(program: &[u8], text: &[u8]) -> bool {
+    program.windows(text.len()).any(|part| part == text)
 }
 
 /// Each program asks for its own password only.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ALLOWED, findViolations } from './check-crate-deps.mjs';
+import { ALLOWED, findProfileViolations, findViolations } from './check-crate-deps.mjs';
 
 /** Builds the part of `cargo metadata` output that the check reads. */
 function metadata({ edges = ALLOWED, kinds = {}, external = {} } = {}) {
@@ -125,4 +125,49 @@ test('keeps an async runtime out of the normal build of the application crate', 
   assert.deepEqual(findViolations(graph), []);
   application.features.default = ['dep:tokio'];
   assert.deepEqual(findViolations(graph), ['application enables tokio in feature default']);
+});
+
+/** Adds features to a crate of the approved graph. */
+function withFeatures(features) {
+  const graph = metadata();
+  for (const crate of graph.packages) crate.features = features[crate.name] ?? {};
+  return graph;
+}
+
+test('keeps the development email adapter behind its own feature', () => {
+  const approved = {
+    infrastructure: { 'dev-email': [] },
+    server: { 'dev-email': ['infrastructure/dev-email'] },
+  };
+  assert.deepEqual(findViolations(withFeatures(approved)), []);
+
+  const isDefault = { ...approved, server: { ...approved.server, default: ['dev-email'] } };
+  assert.deepEqual(findViolations(withFeatures(isDefault)), [
+    'server enables dev-email in feature default',
+  ]);
+  const hidden = { ...approved, server: { ...approved.server, x: ['infrastructure/dev-email'] } };
+  assert.deepEqual(findViolations(withFeatures(hidden)), ['server enables dev-email in feature x']);
+  assert.deepEqual(findViolations(withFeatures({ api: { 'dev-email': [] } })), [
+    'api has an unexpected feature dev-email',
+  ]);
+
+  const direct = withFeatures(approved);
+  const server = direct.packages.find(({ name }) => name === 'server');
+  server.dependencies.find(({ name }) => name === 'infrastructure').features = ['dev-email'];
+  assert.deepEqual(findViolations(direct), ['server enables dev-email of infrastructure']);
+});
+
+test('no setting may make a release build look like a debug build', () => {
+  const found = (text) => findProfileViolations({ file: text });
+  assert.deepEqual(found('[features]\n# dev-email\ndev-email = []\n[profile.dev]\n'), []);
+  for (const text of [
+    '[profile.release]\ndebug-assertions = true\n',
+    '[env]\nCARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS = "true"\n',
+    'profile.release.debug-assertions = true\n',
+  ]) {
+    assert.deepEqual(found(text), ['file changes debug-assertions']);
+  }
+  assert.deepEqual(found('[alias]\nb = "build --features dev-email"\n'), [
+    'file mentions dev-email outside [features]',
+  ]);
 });

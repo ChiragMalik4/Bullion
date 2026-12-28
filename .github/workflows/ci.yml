@@ -41,6 +41,11 @@ jobs:
       # Without a database. Those that need one are in the job `database`.
       - name: Test
         run: cargo test --workspace --locked
+      # Only for development; the job `database` shows that a release build cannot have it.
+      - name: Clippy and tests of the development email adapter
+        run: |
+          cargo clippy --package infrastructure --package server --all-targets --features dev-email --locked -- -D warnings
+          cargo test --package infrastructure --package server --features dev-email --locked
 
   architecture:
     name: Architecture rules
@@ -206,6 +211,8 @@ jobs:
       - name: Build
         working-directory: backend
         run: cargo build --workspace --release --locked
+      - name: The release program has no development email adapter
+        run: npm run check:release
       # Checks the program that would be deployed, which is built without the fakes.
       - name: The release server refuses a fake provider and a wrong password
         working-directory: backend

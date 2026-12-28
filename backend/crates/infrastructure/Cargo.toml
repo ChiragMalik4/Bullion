@@ -10,16 +10,29 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Writes emails to files. Off by default, and refused in a release build by build.rs, by the
+# compiler, by check-crate-deps.mjs and by CI (ADR-0010).
+dev-email = []
+
 [dependencies]
 application.workspace = true
+argon2.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 domain.workspace = true
+ed25519-dalek.workspace = true
 futures-core.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 simulator.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-time = { workspace = true, features = ["std"] }
-tokio = { workspace = true, features = ["time"] }
+time = { workspace = true, features = ["parsing", "std"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 

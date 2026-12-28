@@ -38,6 +38,10 @@ typed_ids! {
     /// lock(UserId::from_uuid(uuid::Uuid::nil()));
     /// ```
     UserId,
+    /// One login on one device.
+    SessionId,
+    /// One access token.
+    TokenId,
     /// A user's virtual account.
     AccountId,
     /// One run of paper trading within an account.
