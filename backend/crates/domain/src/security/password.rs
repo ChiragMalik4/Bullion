@@ -34,8 +34,9 @@ pub struct Password(String);
 hidden!(Password);
 
 impl Password {
-    /// A new password, which must follow the policy.
-    pub fn choose(text: &str, email: &EmailAddress) -> Result<Self, PasswordError> {
+    /// A new password, which must follow the policy. Without `email`, because the address
+    /// itself is not valid, everything else is checked; such a password must not be used.
+    pub fn choose(text: &str, email: Option<&EmailAddress>) -> Result<Self, PasswordError> {
         let password = Self::enter(text)?;
         if password.0.chars().count() < PASSWORD_MIN_CHARS {
             return Err(PasswordError::TooShort);
@@ -43,7 +44,7 @@ impl Password {
         // The whole password, not words within it.
         let compared: String = password.0.to_lowercase().nfc().collect();
         let is_listed = BLOCKLIST.binary_search(&compared.as_str()).is_ok();
-        if is_listed || compared == email.canonical() {
+        if is_listed || email.is_some_and(|email| compared == email.canonical()) {
             return Err(PasswordError::TooCommon);
         }
         Ok(password)
@@ -74,7 +75,7 @@ mod tests {
 
     fn choose(text: &str) -> Result<Password, PasswordError> {
         let email = EmailAddress::parse("Asha.Rao@Example.com").unwrap();
-        Password::choose(text, &email)
+        Password::choose(text, Some(&email))
     }
 
     /// Not a repeated character, which can be on the list.
@@ -147,6 +148,15 @@ mod tests {
         ] {
             assert!(choose(fine).is_ok(), "{fine}");
         }
+    }
+
+    #[test]
+    fn everything_else_is_checked_without_an_address() {
+        let choose = |text| Password::choose(text, None);
+        assert_eq!(choose("short").unwrap_err(), PasswordError::TooShort);
+        let common = choose("passwordpassword").unwrap_err();
+        assert_eq!(common, PasswordError::TooCommon);
+        assert!(choose("asha.rao@example.com").is_ok());
     }
 
     #[test]

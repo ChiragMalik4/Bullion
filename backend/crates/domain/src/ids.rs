@@ -42,6 +42,11 @@ typed_ids! {
     SessionId,
     /// One access token.
     TokenId,
+    /// One stored refresh token. Not a secret, unlike the token.
+    RefreshTokenId,
+    WatchlistId,
+    /// One entry of the audit log.
+    AuditEntryId,
     /// A user's virtual account.
     AccountId,
     /// One run of paper trading within an account.
