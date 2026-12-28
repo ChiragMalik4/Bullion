@@ -135,7 +135,7 @@ async fn a_registration_is_stored_completely(pool: PgPool) {
     assert!(is_stored);
 
     // What the user reads later is what the answer said.
-    let read = database.users(LIMITS).find_profile(user.id).await;
+    let read = database.users().find_profile(user.id).await;
     assert_eq!(read, Ok(Some(user)));
     database.close().await;
 }
@@ -269,7 +269,7 @@ async fn without_a_database_nobody_is_registered(pool: PgPool) {
     relay.set(Line::Closed);
     let error = register(&service, ADDRESS).await.unwrap_err();
     assert_eq!(error, RegistrationError::Unavailable);
-    let users = database.users(LIMITS);
+    let users = database.users();
     let read = users
         .find_profile(UserId::from_uuid(uuid::Uuid::nil()))
         .await;

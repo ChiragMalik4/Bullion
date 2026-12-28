@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use sqlx::Connection as _;
 use sqlx::migrate::{MigrateError, Migrator};
+use sqlx::{Connection as _, PgConnection};
 use thiserror::Error;
 
+use super::reading::READ_LIMIT;
 use super::{Database, DatabaseAccess, DatabaseError, MIGRATOR, connect_once};
 
 static MIGRATIONS: Migrator = sqlx::migrate!("../../migrations");
@@ -27,9 +28,12 @@ pub enum SchemaProblem {
 impl Database {
     /// Whether exactly the migrations of this build have been applied.
     pub async fn check_schema(&self) -> Result<(), DatabaseError> {
-        let applied = sqlx::query!("SELECT version, checksum FROM _sqlx_migrations WHERE success")
-            .fetch_all(&self.pool)
-            .await;
+        let read = async |connection: &mut PgConnection| {
+            sqlx::query!("SELECT version, checksum FROM _sqlx_migrations WHERE success")
+                .fetch_all(connection)
+                .await
+        };
+        let applied = self.reads.read(READ_LIMIT, read).await;
         let applied = match applied.map_err(DatabaseError::from) {
             // The table is missing, or it is empty and the first migration, which allows the
             // server to read it, has failed.

@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod accounts;
+mod connections;
 mod contracts;
 mod failures;
 #[path = "../postponed/mod.rs"]

@@ -357,18 +357,3 @@ async fn a_failed_connection_has_a_clear_reason(pool: PgPool) {
         "{refused}"
     );
 }
-
-#[sqlx::test(migrations = "../../migrations")]
-#[ignore = "needs PostgreSQL"]
-async fn the_connections_have_the_documented_limits(pool: PgPool) {
-    let access = Access::new(&pool);
-    let database = access.connect().await;
-    assert_eq!(database.ping().await, Ok(()));
-    let sessions = "
-        SELECT usename::text FROM pg_stat_activity
-        WHERE datname = current_database() AND application_name = 'bullion-server'";
-    assert_eq!(column(&pool, sessions).await, ["bullion_app"]);
-    database.close().await;
-    assert_eq!(column(&pool, sessions).await, [""; 0]);
-    assert!(database.ping().await.is_err());
-}

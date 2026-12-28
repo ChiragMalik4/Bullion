@@ -43,7 +43,7 @@ pub struct PostgresHarness {
 }
 
 /// Lets a few callers at a time wait for a lock in PostgreSQL; the others wait here. The
-/// parallel cases start 50 tasks for the 10 connections of a server, which allows 3 s to get
+/// parallel cases start 50 tasks for the 6 connections of a server, which allows 3 s to get
 /// one. On a busy computer that is too short, because in a development build each login costs
 /// 0.1 to 0.3 s of computing, and a test has a single thread.
 struct Queued {
@@ -143,7 +143,7 @@ impl PersistenceHarness for PostgresHarness {
 #[async_trait]
 impl UserHarness for PostgresHarness {
     fn users(&self) -> Arc<dyn UserReader> {
-        Arc::new(self.database.users(LIMITS))
+        Arc::new(self.database.users())
     }
 
     /// Read by the owner of the tables: the server has no right to see most of this.

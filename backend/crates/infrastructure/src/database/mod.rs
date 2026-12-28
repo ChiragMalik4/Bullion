@@ -5,16 +5,22 @@
 //! change where or how Bullion connects is therefore set here.
 
 mod accounts;
+mod check;
 mod error;
 mod mode;
+mod reading;
 mod schema;
 
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::time::timeout;
+
+use self::check::Check;
+use self::reading::Reads;
 
 pub use accounts::{AccountLimits, PostgresAccounts, PostgresUsers};
 pub use error::DatabaseError;
@@ -29,8 +35,9 @@ const MIGRATOR: &str = "bullion_migrator";
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// For a free connection, so that a request fails instead of waiting for long.
 const ACQUIRE_LIMIT: Duration = Duration::from_secs(3);
-const PING_LIMIT: Duration = Duration::from_secs(2);
-const CONNECTIONS: u32 = 10;
+/// Each keeps its connection until its transaction ends.
+const FOR_TRANSACTIONS: u32 = 6;
+const FOR_READS: u32 = 4;
 
 /// Where the database is, and the password of the role that uses it. Never printed.
 #[derive(Clone, Copy)]
@@ -62,9 +69,15 @@ async fn connect_once(options: &PgConnectOptions) -> Result<PgConnection, Databa
 }
 
 /// The database of a running server, used as the role `bullion_app`.
+///
+/// Has at most 11 connections, for three purposes that cannot take them from each other:
+/// slow registrations or orders never stop a plain read, and neither makes the database look
+/// lost (ADR-0009).
 #[derive(Clone)]
 pub struct Database {
-    pool: PgPool,
+    transactions: PgPool,
+    reads: Reads,
+    check: Arc<Check>,
 }
 
 impl Database {
@@ -75,25 +88,31 @@ impl Database {
             ("idle_in_transaction_session_timeout", "30s"),
         ]);
         let first = connect_once(&options).await?;
-        first.close().await?;
-        let pool = PgPoolOptions::new()
-            .max_connections(CONNECTIONS)
-            .acquire_timeout(ACQUIRE_LIMIT)
-            .connect_lazy_with(options);
-        Ok(Self { pool })
+        let pool = |connections| {
+            PgPoolOptions::new()
+                .max_connections(connections)
+                .acquire_timeout(ACQUIRE_LIMIT)
+                .connect_lazy_with(options.clone())
+        };
+        Ok(Self {
+            transactions: pool(FOR_TRANSACTIONS),
+            reads: Reads::new(pool(FOR_READS)),
+            check: Arc::new(Check::new(options, first)),
+        })
     }
 
     /// Whether the database answers at this moment.
     pub async fn ping(&self) -> Result<(), DatabaseError> {
-        let answer = sqlx::query_scalar!("SELECT 1").fetch_one(&self.pool);
-        timeout(PING_LIMIT, answer)
-            .await
-            .map_err(|_| DatabaseError::TimedOut)??;
-        Ok(())
+        self.check.ping().await
     }
 
-    /// Ends every connection. Waits for the ones in use.
+    /// Ends every connection. Waits for the ones in use, but for none longer because of
+    /// another.
     pub async fn close(&self) {
-        self.pool.close().await;
+        tokio::join!(
+            self.transactions.close(),
+            self.reads.close(),
+            self.check.close()
+        );
     }
 }

@@ -6,7 +6,7 @@ use domain::{
     AccountId, Balances, DomainError, Holding, LedgerEntry, LedgerEntryKind, Money, Portfolio,
     PortfolioData, PortfolioId, PortfolioStatus, SecurityId,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -34,10 +34,10 @@ pub(super) async fn insert_account(
 }
 
 pub(super) async fn read_balances(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     account_id: AccountId,
     portfolio_id: PortfolioId,
-) -> Result<Option<Balances>, Failure> {
+) -> Result<Option<Balances>, sqlx::Error> {
     let row = sqlx::query!(
         "SELECT cash_balance_paise, realized_pnl_gross_paise, realized_pnl_net_paise,
                 charges_total_paise
@@ -45,7 +45,7 @@ pub(super) async fn read_balances(
         portfolio_id.as_uuid(),
         account_id.as_uuid()
     )
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await?;
     Ok(row.map(|row| Balances {
         cash: Money::from_paise(row.cash_balance_paise),

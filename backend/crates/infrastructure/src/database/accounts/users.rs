@@ -6,12 +6,11 @@ use application::ports::{
 };
 use async_trait::async_trait;
 use domain::{EmailAddress, UserId, UserName};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 
 use super::super::Database;
-use super::AccountLimits;
+use super::super::reading::{READ_LIMIT, Reads};
 use super::error::Failure;
-use super::session::in_time;
 
 pub(super) async fn insert_user(
     connection: &mut PgConnection,
@@ -100,44 +99,42 @@ pub(super) async fn insert_audit_entry(
 
 /// Reads users without a transaction.
 #[derive(Clone)]
-pub struct PostgresUsers {
-    pool: PgPool,
-    limits: AccountLimits,
-}
+pub struct PostgresUsers(Reads);
 
 impl Database {
-    pub fn users(&self, limits: AccountLimits) -> PostgresUsers {
-        PostgresUsers {
-            pool: self.pool.clone(),
-            limits,
-        }
+    pub fn users(&self) -> PostgresUsers {
+        PostgresUsers(self.reads.clone())
     }
 }
 
 #[async_trait]
 impl UserReader for PostgresUsers {
     async fn find_profile(&self, id: UserId) -> Result<Option<UserProfile>, RepositoryError> {
-        in_time(self.limits.answer, "read a user", async {
-            let row = sqlx::query!(
+        let read = async |connection: &mut PgConnection| {
+            sqlx::query!(
                 r#"SELECT email, email_verified_at IS NOT NULL AS "is_email_verified!",
                           display_name, created_at
                    FROM users WHERE id = $1"#,
                 id.as_uuid()
             )
-            .fetch_optional(&self.pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(None);
-            };
+            .fetch_optional(connection)
+            .await
+        };
+        let row = self.0.read(READ_LIMIT, read).await;
+        let row = row.map_err(|error| Failure::from(error).explain("read a user"))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let profile = || {
             let name = row.display_name.as_deref().map(UserName::parse);
-            Ok(Some(UserProfile {
+            Ok(UserProfile {
                 id,
                 email: EmailAddress::parse(&row.email)?,
                 is_email_verified: row.is_email_verified,
                 name: name.transpose()?,
                 created_at: row.created_at,
-            }))
-        })
-        .await
+            })
+        };
+        profile().map(Some).map_err(RepositoryError::InvalidRecord)
     }
 }

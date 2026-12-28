@@ -4,6 +4,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -30,6 +31,24 @@ const COMMIT: &[u8] = b"COMMIT\0";
 pub struct Relay {
     pub port: String,
     line: Arc<Mutex<Line>>,
+    lost: Arc<Lost>,
+}
+
+/// Connections that never carry anything again, while new ones work.
+#[derive(Default)]
+struct Lost {
+    /// How many connections there have been.
+    opened: AtomicUsize,
+    /// Every connection with a smaller number is lost.
+    below: AtomicUsize,
+    /// How many of them the server, or whatever connected here, has closed.
+    given_up: AtomicUsize,
+}
+
+impl Lost {
+    fn contains(&self, number: usize) -> bool {
+        number < self.below.load(Ordering::SeqCst)
+    }
 }
 
 impl Relay {
@@ -39,6 +58,8 @@ impl Relay {
         let line = Arc::new(Mutex::new(Line::Works));
         let target = format!("127.0.0.1:{port}");
         let state = line.clone();
+        let lost = Arc::new(Lost::default());
+        let losses = lost.clone();
         thread::spawn(move || {
             for client in listener.incoming() {
                 let client = client.unwrap();
@@ -46,11 +67,16 @@ impl Relay {
                     continue;
                 }
                 let server = TcpStream::connect(&target).unwrap();
-                pass_on(&client, &server, &state);
-                pass_on(&server, &client, &state);
+                let number = losses.opened.fetch_add(1, Ordering::SeqCst);
+                pass_on(&client, &server, &state, number, &losses, true);
+                pass_on(&server, &client, &state, number, &losses, false);
             }
         });
-        Self { port: own, line }
+        Self {
+            port: own,
+            line,
+            lost,
+        }
     }
 
     pub fn line(&self) -> Line {
@@ -60,17 +86,57 @@ impl Relay {
     pub fn set(&self, line: Line) {
         *self.line.lock().unwrap() = line;
     }
+
+    /// From now on nothing arrives over the present connections, whatever happens later. They
+    /// stay open, and new ones work.
+    pub fn lose_connections(&self) {
+        let opened = self.lost.opened.load(Ordering::SeqCst);
+        self.lost.below.store(opened, Ordering::SeqCst);
+    }
+
+    /// How many of the lost connections were closed by the side that opened them.
+    pub fn given_up(&self) -> usize {
+        self.lost.given_up.load(Ordering::SeqCst)
+    }
 }
 
-fn pass_on(from: &TcpStream, to: &TcpStream, state: &Arc<Mutex<Line>>) {
+/// Waits until a lost connection is closed by the side that opened it.
+fn wait_for_the_end(from: &mut TcpStream, lost: &Lost) {
+    let mut buffer = [0; 4096];
+    loop {
+        match from.read(&mut buffer) {
+            Ok(count) if count > 0 => {}
+            Err(error) if is_timeout(error.kind()) => {}
+            _ => break,
+        }
+    }
+    lost.given_up.fetch_add(1, Ordering::SeqCst);
+}
+
+fn pass_on(
+    from: &TcpStream,
+    to: &TcpStream,
+    state: &Arc<Mutex<Line>>,
+    number: usize,
+    lost: &Arc<Lost>,
+    is_from_client: bool,
+) {
     let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
-    let state = state.clone();
+    let (state, lost) = (state.clone(), lost.clone());
     // Wakes up regularly to look at the state.
     from.set_read_timeout(Some(Duration::from_millis(50)))
         .unwrap();
     thread::spawn(move || {
         let mut buffer = [0; 4096];
         loop {
+            if lost.contains(number) {
+                if is_from_client {
+                    wait_for_the_end(&mut from, &lost);
+                    break;
+                }
+                // The other direction closes both.
+                return;
+            }
             let line = *state.lock().unwrap();
             match line {
                 Line::Closed => break,
@@ -84,6 +150,13 @@ fn pass_on(from: &TcpStream, to: &TcpStream, state: &Arc<Mutex<Line>>) {
             // The line may have failed while this waited for something to arrive.
             while *state.lock().unwrap() == Line::Silent {
                 thread::sleep(Duration::from_millis(50));
+            }
+            // The connection may have been lost, too, and even closed because of that.
+            if lost.contains(number) && !matches!(read, Ok(0)) {
+                continue;
+            }
+            if lost.contains(number) && is_from_client {
+                lost.given_up.fetch_add(1, Ordering::SeqCst);
             }
             if let Ok(count) = read
                 && !arrives(&buffer[..count], &mut state.lock().unwrap())
