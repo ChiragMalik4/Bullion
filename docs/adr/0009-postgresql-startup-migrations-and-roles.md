@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2. |
+| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2, for registration in M4. M4 also replaced the single pool by the [connections](#connections) below (M4-4). |
 | **Date** | 2026-12-27 |
 | **Related** | [ADR-0003](0003-postgresql-database.md) · [ADR-0008](0008-unit-of-work-and-account-lock.md) · [ARCHITECTURE §7.3, §7.5](../ARCHITECTURE.md#73-startup-validation) · [DATABASE_DESIGN §7](../DATABASE_DESIGN.md#7-migrations) |
 
@@ -26,6 +26,22 @@ The composition root connects to the database. Provider adapters still perform n
 - SQLx fills whatever it is not told from variables such as `PGHOST`, or from a password file. Bullion sets each of these options itself and refuses to start if `PGOPTIONS` is set.
 - **Security boundary.** The connection is not encrypted. PostgreSQL is published on `127.0.0.1` only, and the programs connect only to `127.0.0.1`; no setting changes that. This keeps the port away from other machines. It does not protect the traffic from software on the same computer, and between the published port and the container it passes through the virtual network of Docker, also unencrypted. That is accepted for local development and CI. **Remote database connections are not supported** until TLS and production hosting are designed (OQ-083).
 
+### Connections
+**Confirmed 2026-12-28 (M4-4).** One pool for everything let a few slow requests stop `/me` and make `/ready` report a lost database. The server now has three separate parts. Each logs in as `bullion_app` with the same options, and none can borrow a connection from another.
+
+| Part | At most | Used by | If none is free |
+|---|---|---|---|
+| Transactions | 6 | Registration; account locks from Phase 7 | Refused after 3 s |
+| Reads | 4 | `/me`, balances, the checks at startup | Refused after 3 s |
+| Check | 1, not a pool | Only the check behind `/ready` | – |
+
+- **At most 11 connections** in total. PostgreSQL accepts 100.
+- **A read has 5 seconds,** except the reading of balances, which keeps its limit of 12 seconds (M2-8). A read that takes longer, or whose caller has gone, closes its connection instead of returning it, so its place is free again at once.
+- **The check keeps the connection that proved the access at startup.** If it does not answer within 2 seconds, it is dropped, and the next check opens a new one. A pool of one did not recover in a test: SQLx tests a returned connection without a time limit, so a silent line kept the only place.
+- **PostgreSQL can list more than 11 for a moment.** It notices a closed connection only when its statement ends, at the latest after its limit of 10 seconds. Replacing all 4 reads after 5 seconds can thus leave up to 4 more.
+
+> **Known limitation: silent lines.** If a line stops answering without being closed, a *transaction* on it keeps its place until its own limits end it, and the untimed test of SQLx can keep it longer. The same can happen to a read if the line goes silent in the instant after its answer. This is unlikely on `127.0.0.1`. **It must be solved before the database moves to another machine** (OQ-083).
+
 ### Migrations
 - The command is `migrate`, a second program of the `server` crate, with the migrations built in. It needs only `MIGRATION_DATABASE_PASSWORD`. Repeating it changes nothing.
 - Each migration runs in one transaction with its entry in `_sqlx_migrations`, so a failed one leaves nothing behind. Parallel runs wait for each other; after ten seconds without the lock, a run gives up.
@@ -42,12 +58,14 @@ The composition root connects to the database. Provider adapters still perform n
 |---|---|
 | `_sqlx_migrations` | `SELECT` |
 | `market_data_mode` | `SELECT`, `INSERT` |
-| `users` | None. PostgreSQL checks foreign keys with the rights of the owner. |
+| `users` | `INSERT`, and `SELECT` of `id`, `email`, `email_verified_at`, `display_name` and `created_at` only. **Not of the password hash.** |
+| `auth_sessions`, `refresh_tokens`, `watchlists`, `audit_log` | `INSERT` only |
 | `accounts` | `SELECT`, `INSERT`, and `UPDATE` of `account_kind` only |
 | `portfolios` | `SELECT`, `INSERT`, and `UPDATE` of `status`, the balances and totals, `version` and `archived_at`. Not of the owner, the capital or the creation time. |
 | `cash_ledger_entries` | `SELECT`, `INSERT` |
 
 - **Why `accounts` has an `UPDATE` right (M2-6).** `SELECT … FOR UPDATE` needs one. `account_kind` permits a single value, so the server can lock an account but change nothing in it.
+- **Why some tables have only `INSERT` (M4-5).** Registration creates these records, and nothing reads or changes them yet. The server therefore cannot refresh or end a session. M5 adds the rights that it needs, with its own approval.
 - Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
 - Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.
 - `npm run db:roles` creates both, locally and in CI. It can be repeated, also with a database that already has data, and changes the passwords to those in `.env`.
@@ -59,7 +77,7 @@ The composition root connects to the database. Provider adapters still perform n
 - All of this happens inside the Linux container, so it is the same on Windows and Linux. Tests check it with the real container.
 
 ### Losing the database
-The server asks the database every five seconds, with a limit of two seconds, and `/ready` reports the latest answer as the check `DATABASE`. The requests to `/ready` themselves never reach the database, because the address is public. Each change is logged once. The connections come back without a restart.
+The server asks the database every five seconds, with a limit of two seconds, and `/ready` reports the latest answer as the check `DATABASE`. The requests to `/ready` themselves never reach the database, because the address is public. Each change is logged once. The check has a [connection of its own](#connections), so busy requests cannot make it fail. The connections come back without a restart.
 
 ### Tests
 Tests that need PostgreSQL are in `tests/postgres*` and marked `#[ignore = "needs PostgreSQL"]`. `cargo test` therefore runs without a database and lists them as ignored; `npm run db:test` runs exactly these. A missing database is an error there, never a reason to skip.

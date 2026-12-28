@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first two milestones, the database foundation and accounts on PostgreSQL, are merged. The third, security building blocks, is implemented and awaits review; nothing uses them yet. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. There are no product features yet: the app shows one placeholder screen, and the backend answers `/health` and `/ready`, which reports that no feature works yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first three milestones, the database foundation, accounts on PostgreSQL and the security building blocks, are merged. The fourth, registration and `/me`, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, and answer who is signed in. Login does not exist yet, so access ends after 15 minutes. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -77,6 +77,7 @@ Details: [Architecture §16](docs/ARCHITECTURE.md#16-repository-layout-confirmed
 | [API specification](docs/API_SPECIFICATION.md) | REST and WebSocket contracts |
 | [Market simulation](docs/MARKET_SIMULATION.md) | Simulator design and reproducibility |
 | [Compliance and data](docs/COMPLIANCE_AND_DATA.md) | Disclosures, licensing, privacy (DPDP), secrets |
+| [Privacy notice](docs/PRIVACY_NOTICE_DRAFT.md) | **Draft**, not legally reviewed and not for a public release |
 | [Roadmap](docs/DEVELOPMENT_ROADMAP.md) | Phases and completion criteria |
 | [Open questions](docs/OPEN_QUESTIONS.md) | Decision register |
 | [ADRs](docs/adr/) | Architecture decision records |
@@ -103,13 +104,13 @@ cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 
 Change the three passwords in `.env` before starting the database for the first time. `.env` is ignored by Git. If yours is older than Phase 3, add `DATABASE_PASSWORD` and `MIGRATION_DATABASE_PASSWORD` from `.env.example`; an existing database can stay.
 
-Optional until login exists: add the keys for access tokens and email codes. Close every editor that has `.env` open first. The command changes nothing that is already there and lets only you and the administrators read `.env`:
+Add the keys for access tokens and email codes. The backend does not start without the first one. Close every editor that has `.env` open first. The command changes nothing that is already there and lets only you and the administrators read `.env`:
 
 ```sh
 npm run auth:keys
 ```
 
-Then create the database roles and the tables. Run the last command again whenever a migration was added:
+Then create the database roles and the tables. Run the last command again whenever a migration was added. If your set-up is older than registration, run `npm run auth:keys` and `npm run db:migrate` once:
 
 ```sh
 npm run db:up
@@ -131,11 +132,22 @@ npm run backend
 npm run mobile
 ```
 
-The backend starts only with a running database that has exactly its own migrations.
+The backend starts only with a running database that has exactly its own migrations, and with a signing key.
+
+Register a user (Bash). Use an invented address and password:
+
+```sh
+curl http://127.0.0.1:8080/api/v1/auth/register -H 'Content-Type: application/json' -d '{
+  "email": "asha@example.com", "password": "an invented long password",
+  "adult_declaration": true, "notice_version": "draft-1" }'
+curl http://127.0.0.1:8080/api/v1/me -H 'Authorization: Bearer <access_token from above>'
+```
+
+**Keep the backend on `127.0.0.1`.** There is no TLS yet, so on any other address passwords and tokens would cross the network unencrypted. A phone connected by USB reaches the backend with `adb reverse tcp:8080 tcp:8080`. Do not put the backend behind a proxy yet: all users would share one rate limit ([ADR-0010](docs/adr/0010-security-policy.md#the-address-of-the-client)).
 
 ### Backend settings
 
-The server reads environment variables only. `npm run backend` passes on those it needs from `.env`; with `cargo run -p server`, set `DATABASE_PASSWORD` yourself. Everything else has a default. If you change `POSTGRES_PORT` or `POSTGRES_DB`, the npm scripts follow.
+The server reads environment variables only. `npm run backend` passes on those it needs from `.env`; with `cargo run -p server`, set `DATABASE_PASSWORD` and `ACCESS_TOKEN_SIGNING_KEY` yourself. Everything else has a default. If you change `POSTGRES_PORT` or `POSTGRES_DB`, the npm scripts follow.
 
 | Variable | Accepted | Default |
 |---|---|---|
@@ -148,7 +160,8 @@ The server reads environment variables only. `npm run backend` passes on those i
 | `DATABASE_PORT` | Port of PostgreSQL on 127.0.0.1; no other address is supported | `5432` |
 | `DATABASE_NAME` | Letters, digits, `_` and `-` | `bullion` |
 | `DATABASE_PASSWORD` | Password of the role `bullion_app` | None, required |
-| `ACCESS_TOKEN_SIGNING_KEY`, `EMAIL_CODE_HMAC_KEY` | Two different keys, made by `npm run auth:keys` for local development | None; may be missing for now |
+| `ACCESS_TOKEN_SIGNING_KEY` | A key made by `npm run auth:keys` for local development | None, required |
+| `EMAIL_CODE_HMAC_KEY` | Another key, made by the same command | None; may be missing for now |
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only while a key is replaced ([ADR-0010](docs/adr/0010-security-policy.md#keys)) | None |
 | `EMAIL_SENDER` | `none`; `dev-file` only in a debug build with the feature `dev-email` | `none` |
 | `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |

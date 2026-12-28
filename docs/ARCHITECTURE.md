@@ -112,7 +112,7 @@ flowchart TB
     simcrate --> Domain
 ```
 
-This is the planned system. Of the services, only `ReadinessService` and `RequestIdService` exist so far, and neither is drawn. `MarketClock` does not exist yet. The security ports, their adapters and the rate limiter exist since M3 of Phase 3, but nothing uses them. Four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3, but no service uses it yet. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
+This is the planned system. Of the services, `ReadinessService`, `RequestIdService`, `AuthenticationService` (checks tokens and limits), `RegistrationService` and `ProfileService` exist so far. The last three are the first parts of the drawn `AuthService`. `MarketClock` does not exist yet. Of the security ports, only those for email codes and `EmailSender` are still unused. Four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3. Registration opens accounts with it since M4. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
 
 Arrows show compile-time dependencies. The `server` crate may depend on all the others; only its two main edges are drawn. The full list is in §16.
 
@@ -327,7 +327,7 @@ These are the defaults. The accepted values are:
 - A misspelled variable **name** cannot be detected. The startup summary therefore shows every setting in use and whether it was set or is the default.
 - The server reads the environment only and loads no `.env` file. The one in the repository root is for Docker Compose and the npm scripts. `npm run backend` starts the server with the settings that it needs from there, and without the password of the migration role.
 
-Server settings (Confirmed, OQ-093). Every setting except the password and the keys has a default suitable for local development.
+Server settings (Confirmed, OQ-093). Every setting except the password and the signing key is optional and has a default suitable for local development.
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -336,7 +336,7 @@ Server settings (Confirmed, OQ-093). Every setting except the password and the k
 | `DATABASE_NAME` | `bullion` | Letters, digits, `_` and `-` |
 | `DATABASE_PASSWORD` | None, required | Of the role `bullion_app`. The summary shows only `(hidden)`. |
 | `EMAIL_SENDER` | `none` | `dev-file` only in a debug build with the feature `dev-email` ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)) |
-| `ACCESS_TOKEN_SIGNING_KEY` | None, may be missing until M4 | Secret, shown only as `(hidden)`, like the next two ([ADR-0010](adr/0010-security-policy.md#keys)) |
+| `ACCESS_TOKEN_SIGNING_KEY` | None, required | `npm run auth:keys` makes one for local development. Secret, shown only as `(hidden)`, like the next two ([ADR-0010](adr/0010-security-policy.md#keys)) |
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | None | Only during a key rotation |
 | `EMAIL_CODE_HMAC_KEY` | None, may be missing until M6 | Must differ from the signing key |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
@@ -520,7 +520,7 @@ The hub is in-process. Running more than one backend instance would require cros
 Decision records: [ADR-0006](adr/0006-authentication-and-sessions.md), and [ADR-0010](adr/0010-security-policy.md) for the exact rules and numbers. Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012, P3-D11).
 
 - **Identity** (`users`, credentials, sessions) is handled by `AuthService` and is unrelated to `AccountProvider`.
-- **Registration** uses email and password. Passwords are hashed with Argon2id. The user must declare that they are 18 or older; no date of birth is collected (OQ-044, ⚖ Review). The version of the accepted notice and the time are recorded (P3-D10).
+- **Registration** uses email and password, and signs the user in at once. Passwords are hashed with Argon2id. The user must declare that they are 18 or older; no date of birth is collected (OQ-044, ⚖ Review). The version of the accepted notice and the time are recorded (P3-D10).
 - **Email verification** is required before a user can place paper trades. The user types a **six-digit code** sent to their address (Confirmed, OQ-086; rules in §9.2). An unverified user can sign in, browse, use watchlists and preview orders; `POST /orders` returns `403 EMAIL_NOT_VERIFIED` and stores nothing.
 - **Password reset** goes through the registered email, with a code handled in the same way but for its own purpose (M3-5). A successful reset revokes every session.
 - **Access token:** a JWT signed with **Ed25519**, valid for **15 minutes**, with `iss`, `aud`, `sub` (user), `sid` (session), `jti`, `iat` and `exp`, and with `alg` = `Ed25519`, `kid` and `typ` in its header. The verifier has one fixed algorithm. A token that names another one, also by the older name `EdDSA`, is refused. The content is signed, not encrypted.
@@ -738,11 +738,11 @@ The simulated adapters are in-process and need little of this. These rules bind 
 | Layer | Error type | Example |
 |---|---|---|
 | Domain | `DomainError` (typed enum) | `Overflow`, `InvalidQuantity`, `IllegalStateTransition`. Too little cash is not an error but a `FundsCheck` result, which becomes a rejection code. |
-| Application | `AppError` (planned, arrives with the first use-case services), wrapping domain, repository and provider errors | `MarketClosed`, `QuoteStale`, `NotFound`, `Conflict` |
+| Application | One typed error for each service, such as `RegistrationError`. It says what the caller can do, not which component failed. | `EmailTaken`, `Unavailable`, `OutcomeUnknown` |
 | Infrastructure | `RepositoryError`, `ProviderError` | Unique violation, connection lost, vendor timeout |
 | Interface | HTTP problem details ([API_SPECIFICATION.md §3.5](API_SPECIFICATION.md)) / WS `error` frame; order business rejections are `201` with a `rejection_code` | `422 IDEMPOTENCY_KEY_REUSED` |
 
-Rules: map errors once at the interface boundary; use stable machine-readable `code` values; log at the boundary with the request ID; never leak SQL, stack traces or vendor payloads; `5xx` responses carry the standard problem fields and the request ID, but no `detail`.
+Rules: map errors once at the interface boundary; use stable machine-readable `code` values; log at the boundary with the request ID; never leak SQL, stack traces or vendor payloads; `500 INTERNAL_ERROR` carries the standard problem fields and the request ID, but no `detail`.
 
 **At the HTTP boundary** (since M6), a request passes these layers in the `api` crate, from the outside to the inside:
 
@@ -754,7 +754,9 @@ Rules: map errors once at the interface boundary; use stable machine-readable `c
 
 Logs never contain a path, query, header, body, client address or rejected request ID (NFR-OBS-01). `route` is the template, such as `/api/v1/orders/{id}`, or `unmatched`. An accepted client ID is logged, so clients must not put personal data in it.
 
-A request body is read only through `JsonBody`, which applies the limits of [API_SPECIFICATION.md §3.5](API_SPECIFICATION.md#35-errors). No endpoint uses it before Phase 3.
+A request body is read only through `JsonBody`, which applies the limits of [API_SPECIFICATION.md §3.5](API_SPECIFICATION.md#35-errors). Registration is the first to use it.
+
+**The caller** (since M4 of Phase 3): the server passes the address of the TCP connection on. The extractor `Admitted` counts a request against the limit of that address before the body is read, and `Authenticated` accepts exactly one bearer token and counts the request against the limit of its user. A handler that needs a user cannot be written without `Authenticated`.
 
 `check:ownership` also fails if the `api` crate names a port, `ApprovedProviders` or the access to a transaction (§7.2).
 
@@ -763,7 +765,8 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 - TLS everywhere outside local development. The database can only be reached on `127.0.0.1`, unencrypted, until TLS and hosting are designed ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)). HSTS is set at the reverse proxy.
 - Argon2id with 19 MiB, 2 passes and 1 lane, at most 4 at once and 16 waiting ([ADR-0010](adr/0010-security-policy.md#passwords)). Unknown-email and wrong-password failures take the same time and return the same error.
 - Email codes follow the limits in §9.2. Password-reset requests give the same answer whether or not the email is registered.
-- Rate limits and login delays in the memory of the process, for **one instance only** ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). They need the real address of the client; how it is found behind a proxy is settled in the plan of M4.
+- Rate limits and login delays in the memory of the process, for **one instance only** ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). They use the address of the TCP connection and trust no proxy (M4-3). Hosting behind one needs a decision first (OQ-106).
+- Registration reveals whether an email address is registered (M4-1). This must be reviewed before a public release (OQ-107).
 - Failed logins never lock an account, and known leaked passwords are not blocked. Both differ from NIST SP 800-63B-4 and must be reviewed before a public release (OQ-105).
 - Input validation at the interface layer; parameterised SQL only (SQLx).
 - The application's database role cannot change the schema or alter ledger entries; migrations use another role (Confirmed, P3-D6, [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).

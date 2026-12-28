@@ -84,7 +84,9 @@ GET /api/v1/orders?limit=50&cursor=<opaque>
 - Ordering is newest first unless documented otherwise. Cursors are stable under concurrent inserts.
 
 ### 3.5 Errors
-RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The individual codes below are Proposed, except the seven that the server uses since M6 (Confirmed 2026-12-26): `MALFORMED_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR`.
+RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The individual codes below are Proposed, except those that the server uses:
+- since M6 of Phase 2 (Confirmed 2026-12-26): `MALFORMED_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR`;
+- since M4 of Phase 3 (Confirmed 2026-12-28, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`.
 
 ```json
 {
@@ -112,7 +114,7 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 422 | `VALIDATION_FAILED`, `CODE_INVALID_OR_EXPIRED`, `IDEMPOTENCY_KEY_REUSED`, `INTERVAL_NOT_SUPPORTED`, `DEPTH_NOT_AVAILABLE`, `RANGE_TOO_LARGE`, `WATCHLIST_LIMIT_REACHED` |
 | 429 | `RATE_LIMITED`, `CODE_RESEND_TOO_SOON` (both with `Retry-After`) |
-| 503 | `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (for the last two, retry with the same `Idempotency-Key`) |
+| 503 | `SERVICE_UNAVAILABLE` (with `Retry-After`), `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (orders: for the last two, retry with the same `Idempotency-Key`) |
 | 504 | `PROVIDER_TIMEOUT` |
 | 500 | `INTERNAL_ERROR` (no details) |
 
@@ -126,6 +128,10 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | `REQUEST_TIMEOUT` | 408 | **The client was too slow:** the complete request body did not arrive in time (10 s without progress, Confirmed, OQ-096). | Retry; use the same `Idempotency-Key` on orders |
 | `PROVIDER_TIMEOUT` | 504 | **An external provider was too slow:** the backend received the request in full, but a provider it called did not answer in time. The provider is not named. Reserved: no external provider exists yet. | Retry later |
 
+- **`SERVICE_UNAVAILABLE` means that nothing was stored:** the server is busy, or its database is away. Trying again later is safe.
+- **`COMMIT_OUTCOME_UNKNOWN` means that everything or nothing was stored,** and the server does not know which. It has no `Retry-After`. An order is repeated with the same `Idempotency-Key`. A registration has no such key and must never be repeated automatically (§5.2).
+- A `401` always has the header `WWW-Authenticate: Bearer`.
+- The fields in `errors[]` have the codes `REQUIRED`, `INVALID`, `TOO_SHORT`, `TOO_LONG`, `TOO_COMMON`, `MUST_BE_TRUE` and `NOT_CURRENT`. More follow with later endpoints, so a client must accept unknown ones.
 - `REQUEST_TIMEOUT` is never used for slow work inside the backend or for a slow provider. `PROVIDER_UNAVAILABLE` (503) means a provider refused, failed or is switched off, rather than timed out.
 - **There is no general time limit that cuts off a running handler.** It could stop an order in the middle of its commit and report a failure for something that succeeded. Each slow step has its own limit and code instead: `ACCOUNT_BUSY` for the account lock, `COMMIT_OUTCOME_UNKNOWN` for a lost commit, `PROVIDER_TIMEOUT` for a provider.
 - If the headers do not arrive within 10 s, there is no request to answer and the connection is simply closed. An idle connection is closed after the same time.
@@ -139,7 +145,7 @@ Order business rejections are **not** HTTP errors: they return `201` with `statu
 Validated at the interface layer before reaching services: UUID formats, enum membership, positive integer quantities, string lengths, time ranges (`from < to`, maximum span per interval), `limit` bounds. All violations are reported together in `errors[]`.
 
 ### 3.7 Rate limits
-Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins). They exist since M3 of Phase 3, but no endpoint applies them yet.
+Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins). Registration and `/me` apply them since M4 of Phase 3. The address is that of the TCP connection; forwarding headers are ignored.
 
 | What | Limit |
 |---|---|
@@ -246,7 +252,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 ### 5.2 Authentication
 | Method | Path | Auth | Body → Response |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | — | `{email, password, display_name?}` → `201 {user, tokens}`; sends a verification email |
+| POST | `/api/v1/auth/register` | — | `{email, password, display_name?, adult_declaration, notice_version}` → `201 {user, tokens}`. Sends a verification email from M6 on. |
 | POST | `/api/v1/auth/verify-email` | Bearer | `{code: "042917"}` → `200 {user}` |
 | POST | `/api/v1/auth/verify-email/resend` | Bearer | → `202 {resend_available_at}`, or `429 CODE_RESEND_TOO_SOON` |
 | POST | `/api/v1/auth/login` | — | `{email, password, device_label?}` → `200 {user, tokens}`; creates a session |
@@ -256,17 +262,31 @@ Candle arrays use short keys because series can be large; this is the only excep
 | DELETE | `/api/v1/auth/sessions/{id}` | Bearer | → `204`; signs that device out |
 | POST | `/api/v1/auth/password/forgot` | — | `{email}` → always `202`, whether or not the email is registered |
 | POST | `/api/v1/auth/password/reset` | — | `{email, code, new_password}` → `204`; revokes every session |
-| GET | `/api/v1/me` | Bearer | → `{id, email, email_verified, display_name, created_at}` |
+| GET | `/api/v1/me` | Bearer | → `{id, email, email_verified, display_name?, created_at}` |
 | DELETE | `/api/v1/me` | Bearer | `{password}` (re-authentication) → `204`. Permanently deletes the user and all their data ([DATABASE_DESIGN.md §4.8](DATABASE_DESIGN.md#48-portfolio-reset-and-account-deletion)). |
 
 `tokens = { "access_token": "…", "access_expires_at": "…", "refresh_token": "…", "refresh_expires_at": "…", "token_type": "Bearer" }`. Access tokens last 15 minutes. `refresh_expires_at` is 30 days ahead and moves forward with every successful refresh.
 
-- **Registration also needs** the declaration that the user is 18 or older (OQ-044) and the version of the notice they accepted (P3-D10), both Confirmed. Without the declaration, nothing is stored. The names of the fields are settled in the plan of M4, so the table does not show them.
+**Built so far:** `register` and `GET /me`, in M4 of Phase 3. The others follow in M5 to M7. `contracts/openapi.json` always describes exactly what exists.
+
+**Fields of a registration (Confirmed 2026-12-28, M4-6)**
+
+| Field | Rule |
+|---|---|
+| `email` | [ADR-0010](adr/0010-security-policy.md#email-addresses). Compared without its case, shown as entered. |
+| `password` | The password policy below |
+| `display_name` | Optional. 1–50 characters after NFC; no spaces at the ends, no control characters and none that turn the direction of the text. |
+| `adult_declaration` | Must be `true`: the user declares to be 18 or older (OQ-044) |
+| `notice_version` | Must be the current version of the notice (P3-D10), now the [draft](PRIVACY_NOTICE_DRAFT.md) `draft-1` |
+
+- **Order of the checks:** the limit of the IP before the body is read; the JSON; all fields together; the password hash; then one transaction that stores everything or nothing.
+- **Never repeat a registration automatically (Confirmed, M4-10).** After `COMMIT_OUTCOME_UNKNOWN`, or without any answer, the user may or may not exist. The user decides to try again. `409` then usually means that the first attempt worked, but it proves nothing: somebody else may have registered the address. Until login exists (M5), there is no way into such an account.
+- **`401` of `/me`:** `TOKEN_EXPIRED` for a genuine token that is too old; `UNAUTHENTICATED` for everything else, including a missing or repeated header and an unknown user.
 - **Unverified email:** everything works except placing orders, which returns `403 EMAIL_NOT_VERIFIED`.
 - **Refresh:** presenting a refresh token that was already used revokes the session, and the user must sign in again. The app must never send two refreshes at once ([ARCHITECTURE.md §9](ARCHITECTURE.md#9-authentication-boundaries)).
 - **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes and work once. A user has 5 wrong attempts in 15 minutes and 20 in 24 hours for each purpose, and a new code does not reset them (Confirmed, OQ-100). All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
 - **`password/forgot` always returns `202`,** even during the cooldown or for an unknown address, so it reveals nothing. No email is sent in those cases.
-- **Registration reveals** whether an email is already registered (`409`). This is accepted for clarity and limited by rate limiting; login and password reset do not reveal it.
+- **Registration reveals** whether an email is already registered (`409`). This is accepted for clarity and limited by rate limiting (M4-1), but must be reviewed before a public release (OQ-107). Login and password reset do not reveal it.
 
 Password policy (Confirmed, OQ-100): 15–128 characters, not in a built-in list of obvious passwords and not the user's own email address; no composition rules. The list is no protection against leaked passwords ([ADR-0010](adr/0010-security-policy.md#passwords)). Registration creates the user, the virtual account, its first portfolio with the initial credit, the watchlist `Watchlist` and the first session in one transaction (Confirmed, P3-D4).
 

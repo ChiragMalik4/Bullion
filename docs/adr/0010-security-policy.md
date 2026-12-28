@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. **Nothing uses them yet:** M4 to M6 connect them. |
-| **Date** | 2026-12-28 |
+| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`; M5 and M6 connect the rest. |
+| **Date** | 2026-12-28; session lifetime and the address of the client added on the same day with the plan of M4 (M4-3, M4-8) |
 | **Before a public release** | A review of [two known gaps](#two-gaps-to-review-before-a-public-release) is mandatory (OQ-105). |
 | **Related** | [ADR-0006](0006-authentication-and-sessions.md) · [ARCHITECTURE §9, §14](../ARCHITECTURE.md#9-authentication-boundaries) · [API_SPECIFICATION §3.7, §5.2](../API_SPECIFICATION.md#37-rate-limits) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) |
 
@@ -31,7 +31,7 @@ A password is never trimmed, cut or changed to lower case, and there are no rule
 No data from another collection is in the repository, because no right to redistribute it could be confirmed (SecLists, the list of Mark Burnett that it credits, zxcvbn, the UK NCSC list, Have I Been Pwned downloads). Such data may be added only with a clear right.
 
 **Hashing.** Argon2id with 19 MiB, 2 passes, 1 lane, a random salt of 16 bytes and a result of 32 bytes.
-- At most **4** hashes run at once, away from the threads that serve requests. At most **16** wait, first come, first served, for up to **2 seconds**. Otherwise the answer is `Busy`: nothing was compared, so it never counts as a failed login. M4 answers `503`.
+- At most **4** hashes run at once, away from the threads that serve requests. At most **16** wait, first come, first served, for up to **2 seconds**. Otherwise the answer is `Busy`: nothing was compared, so it never counts as a failed login. The API answers `503 SERVICE_UNAVAILABLE`.
 - A request cancelled while waiting frees its place. One cancelled while hashing keeps its slot until the hash is finished, so cancelling cannot raise the limit.
 - For an unknown email address, a dummy hash is checked with the same settings and the same queue. It is made at startup.
 - If the settings are raised later, older hashes stay valid and are renewed at the next login. Until then, their timing differs.
@@ -52,6 +52,10 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 6. The signature, strictly. No claim is read before.
 7. All claims, without unknown or repeated ones.
 8. Refused from the exact second of `exp`. An `iat` more than 60 seconds ahead is refused.
+
+## Sessions and refresh tokens
+- A session lasts **30 days** from the login or the last refresh ([ADR-0006](0006-authentication-and-sessions.md), P3-D11). The number is in `policy.rs` since M4.
+- A refresh token is 32 random bytes from the operating system, written as 43 characters of base64url. Only the SHA-256 of these 43 characters is stored. It needs no salt, because 256 random bits cannot be guessed.
 
 ## Email codes
 - Six digits, all 1,000,000 equally likely, from the random generator of the operating system.
@@ -91,7 +95,18 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 
 **Remaining risks.** Someone who shares the victim's IP address, which is common on mobile networks, can trigger the first two login limits. An attacker with many IPs is slowed only by the limit of each IP, the length of the password and Argon2id.
 
-> **For the plan of M4.** Limits for each IP are worth nothing if the server sees the address of a proxy, and can be avoided if it believes any address that a client sends. The plan must say how the real address is found.
+### The address of the client
+**Bullion trusts no proxy (Confirmed 2026-12-28, M4-3).** It uses the address of the TCP connection. `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and similar headers have no effect on any decision, because every client can send them.
+- **Behind a proxy, all users would share one limit.** That is too strict, but cannot be bypassed.
+- The server then warns, at most once a minute and without an address.
+- Which proxy is trusted, and how, must be decided **before the server is hosted** (OQ-106).
+
+## Registration reveals known addresses
+A new address gets `201`, a known one `409` (M4-1). This is a deliberate choice for clarity, and **must be reviewed before any public release (OQ-107)**. These only limit it:
+- `400`, `422` and `429` are decided before the database is asked, so they are the same for every address.
+- Both `201` and `409` cost one password hash first. Equal timing is not claimed.
+- One IP can test 10 addresses a minute, and testing an unknown one creates a user.
+- No log line contains the address.
 
 ## Two gaps to review before a public release
 Bullion claims no conformance with NIST SP 800-63B-4 for these two subjects. **The review of both is mandatory before any public release (OQ-105).**
@@ -107,7 +122,7 @@ Bullion claims no conformance with NIST SP 800-63B-4 for these two subjects. **T
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only during a rotation: `<public key>@<end>`, separated by commas. The end is an RFC 3339 time, at most 24 hours ahead. |
 | `EMAIL_CODE_HMAC_KEY` | 32 random bytes in base64url without padding, different from the signing key |
 
-- **Missing:** accepted while nothing uses it. From M4 the server requires the signing key, and from M6 the code key.
+- **Missing:** the server requires the signing key since M4. The code key may be missing until M6 uses it.
 - **Empty, malformed, published in a standard, or both the same:** the server refuses to start. No message contains the value.
 - `kid` is the fingerprint of the public key (RFC 7638), so nobody has to choose one.
 
@@ -170,7 +185,8 @@ Checked in this order. The first failure ends it, and nothing is corrected:
 - Passwords of 15 characters are inconvenient on a phone; password managers help.
 - 4 hashes at once limit how many logins one server can serve.
 - The debug build optimises `argon2` and `blake2`, because the tests would otherwise be very slow.
-- The two gaps above, one instance only, and the risks marked for M4 and M6.
+- The two gaps above, one instance only, no hosting behind a proxy yet, and the risk marked for M6.
+- One IP can create 10 accounts a minute, and nothing removes unverified ones. This needs a decision before a public release.
 
 ## Alternatives considered
 - **The SecLists data as blocklist:** stronger, but without a confirmed right to redistribute it. Not chosen by the owner.

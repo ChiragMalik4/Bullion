@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). |
+| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3; login, refresh, logout, codes and password reset do not yet. |
 | **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28 |
 | **Related** | [ADR-0010](0010-security-policy.md) · [ARCHITECTURE §9](../ARCHITECTURE.md#9-authentication-boundaries) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) · [API_SPECIFICATION §5.2](../API_SPECIFICATION.md#52-authentication) |
 
@@ -17,6 +17,7 @@ Users sign in with one set of credentials on several Android devices and must se
 - Tokens are kept in Android's secure storage.
 - Email goes through an `EmailSender` port. The service is deferred (OQ-085). In development only, an adapter may write codes to a local file that Git ignores. Codes are never logged, and production must not be able to activate that adapter (P3-D9). Six safeguards ensure it (OQ-101, [ADR-0010](0010-security-policy.md#development-email-oq-101)).
 - The numbers and exact rules for passwords, Argon2id, tokens, codes, limits and keys are in [ADR-0010](0010-security-policy.md).
+- **As built in M4:** registration also signs the user in. It creates the first session and returns its two tokens once. Until M5, the refresh token cannot be used, so access ends with the access token after 15 minutes. `/me` checks the token without looking up the session.
 - All account data lives on the backend; devices hold only a copy for display.
 
 **Not settled by this record:** whether self-declaration is legally enough, and the text of the privacy notice. Both need legal review before a public release (OQ-042). ⚖ Review.

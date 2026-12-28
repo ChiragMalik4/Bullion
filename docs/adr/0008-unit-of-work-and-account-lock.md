@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3. Orders, trades, holdings and the services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4. Orders, trades, holdings and their services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-28 (M4-8) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -18,7 +18,7 @@ Each use case gets a transaction type that offers only what it needs. All are po
 |---|---|---|---|
 | `OrderUnitOfWork` | `OrderAccountAccess::lock_for_order` | `OrderService` | Order persistence, read-only trades and account data, a sealed settlement handle, `commit`, `rollback` |
 | `AccountUnitOfWork` | `AccountManagement::lock_for_management` | The reset use case | Account data for writing, `commit`, `rollback` |
-| `RegistrationUnitOfWork` | `RegistrationUnitOfWorkFactory::begin` | The registration use case (Phase 3) | Creating a new account, `commit`, `rollback`. User operations are added in Phase 3. |
+| `RegistrationUnitOfWork` | `RegistrationUnitOfWorkFactory::begin` | `RegistrationService` | Creating a new user and a new account, `commit`, `rollback` |
 
 The first two exist only with the account already locked, so there is no unlocked state to misuse. The third has no access to existing accounts.
 
@@ -39,6 +39,7 @@ trait AccountUnitOfWork: Send {
     async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
 }
 trait RegistrationUnitOfWork: Send {
+    fn new_user(&mut self) -> &mut dyn NewUserStore;
     fn new_account(&mut self) -> &mut dyn NewAccountStore;
     async fn commit(self: Box<Self>) -> Result<(), CommitError>;
     async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
@@ -56,6 +57,15 @@ trait SettlementStore: AccountStore {             // reachable only by Settlemen
 trait NewAccountStore: Send {                     // the account data exists only after its row does
     async fn insert_account(&mut self, account: NewAccount)
         -> Result<&mut dyn AccountStore, RepositoryError>;
+}
+trait NewUserStore: Send {                        // the same for the user (M4-8)
+    async fn insert_user(&mut self, user: &NewUser)
+        -> Result<&mut dyn NewUserRecords, RepositoryError>;
+}
+trait NewUserRecords: Send {
+    async fn insert_watchlist(&mut self, watchlist: &NewWatchlist) -> Result<(), RepositoryError>;
+    async fn insert_session(&mut self, session: &NewSession) -> Result<(), RepositoryError>;
+    async fn record_registration(&mut self, record: &RegistrationRecord) -> Result<(), RepositoryError>;
 }
 ```
 
@@ -128,13 +138,18 @@ trait AccountPersistence: Send + Sync {           // given only to the account a
 ### Creating an account
 A new account has no row to lock, and the user must be stored in the same transaction. The registration use case therefore starts the transaction itself.
 
-1. It calls `RegistrationUnitOfWorkFactory::begin()` and stores the user (operations added in Phase 3).
+1. It calls `RegistrationUnitOfWorkFactory::begin()` and stores the user with `insert_user`. Only then does it reach the first watchlist, the session and the audit entry.
 2. It calls `AccountManagement::open_account` with the borrowed `NewAccountStore`. This inserts the account row, opens the active portfolio and appends the initial ledger credit. The ledger and portfolio repositories become reachable only after the account row is inserted.
 3. It commits, or rolls back. `AccountProvider` only borrows the store and can do neither.
 
 No lock is needed: the uncommitted row is invisible to every other transaction. If `open_account` fails, the use case must roll back, and the user is undone too.
 
-**One transaction (Confirmed 2026-12-27, P3-D4).** Registration also stores the identity, the default watchlist and the first auth session in this transaction. `RegistrationUnitOfWork` therefore gains access to these records in Phase 3. It must stay as narrow as its access to accounts: it can only add records of the new user and reaches nothing that already exists. The traits are settled in the plan of M4, and the ownership check is extended with them. No email is sent while the transaction is open.
+**One transaction (Confirmed 2026-12-27, P3-D4).** Registration also stores the identity, the default watchlist and the first auth session in this transaction. `RegistrationUnitOfWork` therefore has access to these records since M4 of Phase 3 (M4-8). No email is sent while the transaction is open.
+- **As narrow as the access to accounts.** It can only add records of the user it has just stored. `NewUserRecords` takes no user ID, so a record cannot be given to anybody else. Nothing that already exists can be read or changed. The ownership check covers these calls.
+- **`RegistrationService` gets only `AccountManagement`** and never sees the other parts of `AccountProvider`. `ApprovedProviders` hands it over inside `application`, so the composition root does not need the port.
+- **Everything that can fail is prepared before the transaction:** the password hash, the IDs, the refresh token and the signed access token. After the commit, nothing is left that could fail.
+- **An unknown outcome is never repeated automatically, by the server or the app (M4-10).** A registration has no idempotency key. The unique email address prevents a second user, and a new attempt by the user gives `409` if the first was stored.
+- **Reading a user** goes through `UserReader`, a plain read outside every transaction that never returns the password hash.
 
 ### Deleting an account
 **Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the three transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data. The interface is OQ-102 and will amend this record before it is built.
@@ -206,6 +221,8 @@ An application-level **`SettlementService`** coordinates settlement. `AccountPro
 - No access to an existing account's data for writing without its lock, and none to a new account's data before its row is inserted.
 - No use of a repository, and no second commit, after the transaction has ended.
 
+- Registration cannot store a record of a user before the user, or for another user, and cannot reach an existing account.
+
 **Not enforced by the compiler; kept by tests and review**
 - **What each constructor asks for.** `OrderService` must take `OrderAccountAccess`, never `AccountManagement`, `AccountProvider` or `AccountPersistence`. Adding one of those is a visible change to its constructor and to the composition root. From Phase 7 the ownership check also covers the real services.
 - `AccountPersistence` goes only to the account adapter.
@@ -254,6 +271,7 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 | `trading_persistence_contract` | – | All 19 |
 
 - The in-memory fakes keep running every case.
+- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL.
 - **The provider is partly available (P3-D3).** Opening, locking and reading balances work. `portfolio_reset` is `false`. Order checks, holdings and reset are refused without changing anything. `unavailable_contract` is meant for providers that do nothing, so it no longer fits the `virtual` adapter; tests of its own check each refusal.
 - A postponed case is left out by name in one visible list, `backend/crates/infrastructure/tests/postponed/mod.rs`, with Phase 7 as the reason. A test proves that each case either runs or is in the list. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
 - A repository whose table does not exist yet returns `RepositoryError::Unsupported`, and the provider `AccountError::Unsupported` (M2-1).
@@ -264,7 +282,7 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 OrderService ──> OrderAccountAccess, SettlementService, ExecutionProvider, QuoteSource
 SettlementService ──> SettlementStore (through SettlementAccess), domain rules
 Reset use case ──> AccountManagement, AccountQueries, QuoteSource
-Registration use case ──> RegistrationUnitOfWorkFactory, AccountManagement
+RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement
 Account adapter (virtual) ──> AccountPersistence
 Persistence adapter (PostgreSQL, or the in-memory fake) ──> implements AccountPersistence,
                           RegistrationUnitOfWorkFactory, the units of work and the repositories
@@ -289,7 +307,7 @@ Phase 2 defines the traits (M3), then an in-memory fake with its own lock and ro
 - `lock_for_order` in the virtual adapter does little more than call the persistence port.
 - `SettlementService` writes tables of two modules. It is the only component that may ([ADR-0004](0004-modular-monolith.md)).
 - The traits were designed before their SQLx adapter existed. M2 of Phase 3 implemented the account part without changing a trait or an ownership rule; the trading part is still unproven.
-- **A busy account can use up the connections.** Every transaction that waits for a lock holds one of the server's 10 connections for up to 3 s. Ten requests for one account can block all others, and the database check of `/ready` as well. No endpoint uses accounts yet. The plans of M4 and Phase 7 must deal with this.
+- **A busy account can use up the connections for transactions.** Every transaction that waits for a lock holds one of 6 connections for up to 3 s. Since M4, reads and the database check of `/ready` have connections of their own ([ADR-0009](0009-postgresql-startup-migrations-and-roles.md#connections)), so only other transactions are affected. No endpoint locks an account yet. The plan of Phase 7 must add a limit for each account.
 - **PostgreSQL does not check that the cash equals the sum of the ledger.** Tests do. Whether the database should is OQ-104, for the plan of Phase 7.
 
 ## Alternatives considered

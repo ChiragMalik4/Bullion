@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 and M2 are merged. The plan of M3 was approved on 2026-12-28; M3 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1, M2 and M3 are merged. The plan of M4 was approved on 2026-12-28; M4 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -140,19 +140,21 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 
 #### M3 — Security building blocks
 - **Objective:** reviewed cryptography and limits before any endpoint uses them.
-- **Status:** plan approved on 2026-12-28 with the decisions M3-1 to M3-11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)), which settle OQ-100 and OQ-101. Implemented, awaiting review. The rules are in [ADR-0010](adr/0010-security-policy.md).
+- **Status:** plan approved on 2026-12-28 with the decisions M3-1 to M3-11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)), which settle OQ-100 and OQ-101. Merged on 2026-12-28. The rules are in [ADR-0010](adr/0010-security-policy.md).
 - **Scope:** ports and adapters for password hashing, access tokens with `kid`, secure random values, keyed hashes of codes, and `EmailSender` with the development adapter; the rate limiter; domain types for email, password and sessions; the key settings. No endpoint.
 - **Modules:** `domain`, `application` (ports, rate limiter), `infrastructure` (security), `server` (config, composition), `.env.example`, `.gitignore`.
 - **Tests:** expired and altered tokens, another algorithm and an unknown `kid` are refused; codes keep leading zeros; limits at their exact edges with a fixed clock; secrets appear in no debug output or log; the development adapter cannot be activated in a production build.
 - **Done when:** every approved number is in one place and tested; hashing does not block the async threads; the release build contains no way to write codes to a file.
 
 #### M4 — Registration and `/me`
+- **Status:** plan approved on 2026-12-28 in its third revision, with the decisions M4-0 to M4-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m4)). Implemented, awaiting review.
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
-- **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; `AppError` and field errors; limits on registration.
-- **To settle in the plan:** requests that wait for one locked account can use up all connections of the server and make `/ready` report the database as lost ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the M2 approval.
-- **Also to settle in the plan:** how the server finds the real address of a client behind a proxy, without which limits for each IP are worth nothing ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). Condition of the M3 approval.
+- **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; field errors; limits on registration.
+- **Settled in the plan:**
+  - Transactions, reads and the database check have separate connections ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connections)). This was a condition of the M2 approval. A limit for each account stays a condition for Phase 7.
+  - No proxy is trusted ([ADR-0010](adr/0010-security-policy.md#the-address-of-the-client)). This was a condition of the M3 approval. Hosting behind a proxy needs OQ-106.
 - **Limitation:** no verification email is sent until M6, where users registered earlier can request a code.
-- **Modules:** `application` (`AuthService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
+- **Modules:** `application` (`RegistrationService`, `ProfileService`, `AuthenticationService`, registration transaction), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0008.
 - **Tests:** a failure at each step stores nothing; parallel registrations with one email, also in other letter case, create one user; a missing declaration is refused; the ledger invariant; a token of an unknown user is refused safely.
 - **Done when:** a registration stores all records or none; cash equals the ledger sum of ₹10,00,000; the notice version and time are stored; the ownership check covers the new access.
 
@@ -250,7 +252,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Chart history plus the live candle is continuous across the boundary (tested end to end).
 
 ## Phase 7 — Paper trading and ledger
-**Gate:** OQ-014, OQ-017, OQ-022 and OQ-104 (whether PostgreSQL enforces that the cash equals the ledger). (OQ-099 and OQ-103, on watchlist entries and the default watchlist, were Confirmed on 2026-12-27.)
+**Gate:** OQ-014, OQ-017, OQ-022 and OQ-104 (whether PostgreSQL enforces that the cash equals the ledger). The plan must also add a limit for each account, so that one busy account cannot hold every connection for transactions ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). (OQ-099 and OQ-103, on watchlist entries and the default watchlist, were Confirmed on 2026-12-27.)
 **To settle in the plan:** how requests that wait for one locked account are kept from using up all connections of the server ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the approval of M2 of Phase 3.
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
@@ -301,7 +303,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Every document matches the implementation; deviations recorded in ADRs.
 
 ## Phase 10 — Deployment and portfolio presentation
-**Gate:** OQ-083 (hosting provider), OQ-084 (Android signing and distribution), OQ-085 (email service), OQ-042 (legal review), and a repeat of the regulatory source check ([COMPLIANCE_AND_DATA.md §11](COMPLIANCE_AND_DATA.md#11-source-verification-record)).
+**Gate:** OQ-106 (trusted proxies), OQ-107 (registration reveals known addresses), OQ-105 (two gaps of the security policy), a solution for [silent database lines](adr/0009-postgresql-startup-migrations-and-roles.md#connections) if the database is on another machine, OQ-083 (hosting provider), OQ-084 (Android signing and distribution), OQ-085 (email service), OQ-042 (legal review), and a repeat of the regulatory source check ([COMPLIANCE_AND_DATA.md §11](COMPLIANCE_AND_DATA.md#11-source-verification-record)).
 **Order matters:** the backend and PostgreSQL must be running in the cloud, with a working email service, before the APK is given to anyone else. Email verification is required for trading, so without a real email service nobody else could use the app.
 
 **Deliverables:** production Docker image; deployment pipeline; PostgreSQL with backups; TLS; secrets in the platform store; a hosted deployment using the exchange calendar; a signed APK with checksum, for example on GitHub Releases; installation and update instructions ([ARCHITECTURE §18.1](ARCHITECTURE.md#181-installing-and-updating-the-apk)); README with architecture diagram, screenshots (simulated labels visible) and a demo video; a market-data provider-swap demonstration (for example a second stub adapter selected through configuration).

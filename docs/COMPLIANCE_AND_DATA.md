@@ -128,7 +128,7 @@ The outcome is recorded as an ADR, plus a row in the table above.
 |---|---|---|
 | Email | Login, verification, password reset | Until account deletion |
 | Password hash | Authentication | Until account deletion |
-| IP addresses and email addresses of login attempts, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by the first request after at most 15 minutes, or when the server stops |
+| IP addresses of registrations and logins, and email addresses of login attempts, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by the first request after at most 15 minutes, or when the server stops |
 | Consent record (notice version, time) and the 18+ declaration | Evidence of consent and of the declaration (Confirmed, P3-D10, OQ-044) | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
 | Display name (optional) | UI | Until account deletion |
 | Sessions and refresh token hashes, optional device label | Session management across devices | Until expiry + 7 days, or account deletion. Used refresh token hashes: 30 days. |
@@ -170,7 +170,8 @@ As of this document's date, the main obligations are therefore published but not
 
 **Outstanding before any public release (Confirmed 2026-12-27).** None of this has been done. Development may continue meanwhile, but no build may be given to the public.
 - Legal review (OQ-042), including the 18+ self-declaration, the consent record and the retention obligations.
-- A final privacy notice. Until then, registration records the version of a **draft** notice, which is not suitable for a public release.
+- A final privacy notice. Until then, registration records the version of a **draft** notice, [`draft-1`](PRIVACY_NOTICE_DRAFT.md), which has not been legally reviewed and is not suitable for a public release.
+- A decision on what registration reveals (OQ-107): anyone can find out whether an email address is registered.
 
 ### 8.3 Other considerations (⚖ Review)
 - IT Act, 2000 and associated rules on reasonable security practices.
