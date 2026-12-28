@@ -183,11 +183,13 @@ async fn work_after_an_abandoned_operation_is_never_committed(pool: PgPool) {
     let before = column(&h.owner, EVERYTHING).await;
     let mut tx = lock(&h, &trader).await;
     let next = spend(&trader.portfolio, 1);
-    // Sent at the first poll, and not waited for.
-    let _ = timeout(Duration::ZERO, tx.store().portfolios().save(&next, 1)).await;
-    let _ = tx.commit().await;
+    // Sent at the first poll, and not waited for. A fast database may already have answered by
+    // then. Nothing was abandoned in that case, and the commit must keep the change.
+    let save = timeout(Duration::ZERO, tx.store().portfolios().save(&next, 1)).await;
+    let committed = tx.commit().await;
+    assert_eq!(committed.is_ok(), save.is_ok());
     let after = column(&h.owner, EVERYTHING).await;
-    assert_eq!(after, before);
+    assert_eq!(after != before, save.is_ok());
     h.database.close().await;
 }
 

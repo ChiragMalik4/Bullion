@@ -222,14 +222,19 @@ fn parallel_requests_never_exceed_the_shared_allowance_of_a_full_table() {
     assert_eq!(accepted, 100);
 }
 
+/// Ends with a failure if there is no limit, instead of using more and more memory.
+fn until_refused(mut is_allowed: impl FnMut() -> bool) {
+    assert!((0..10_000).any(|_| !is_allowed()), "there is no limit");
+}
+
 /// Fills every table to its approved size.
 #[test]
 fn a_deliberately_filled_limiter_stays_within_its_memory_and_keeps_every_restriction() {
     let (clock, limiter) = limiter();
     let guilty = client("192.0.2.1");
-    while limiter.auth_request(guilty).is_ok() {}
-    while fail(&limiter, guilty, "asha@example.com").is_some() {}
-    while limiter.user_request(user(1)).is_ok() {}
+    until_refused(|| limiter.auth_request(guilty).is_ok());
+    until_refused(|| fail(&limiter, guilty, "asha@example.com").is_some());
+    until_refused(|| limiter.user_request(user(1)).is_ok());
     clock.set(Duration::from_secs(1));
 
     let moment: Moment = 1_000_000_000;
@@ -243,9 +248,13 @@ fn a_deliberately_filled_limiter_stays_within_its_memory_and_keeps_every_restric
             let key = keys.next().unwrap();
             table.record_latest([key, 0], moment).unwrap();
         }
-        while table.wait(&[u64::MAX, 0], moment).is_none() {
-            table.record([u64::MAX, 0], moment);
-        }
+        until_refused(|| {
+            let is_allowed = table.wait(&[u64::MAX, 0], moment).is_none();
+            if is_allowed {
+                table.record([u64::MAX, 0], moment);
+            }
+            is_allowed
+        });
         most += table.bytes();
     }
     assert!(most <= MOST_BYTES && MOST_BYTES <= LIMITER_MAX_BYTES);
