@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`; M5 and M6 connect the rest. |
-| **Date** | 2026-12-28; session lifetime and the address of the client added on the same day with the plan of M4 (M4-3, M4-8) |
+| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8) |
 | **Before a public release** | A review of [two known gaps](#two-gaps-to-review-before-a-public-release) is mandatory (OQ-105). |
 | **Related** | [ADR-0006](0006-authentication-and-sessions.md) · [ARCHITECTURE §9, §14](../ARCHITECTURE.md#9-authentication-boundaries) · [API_SPECIFICATION §3.7, §5.2](../API_SPECIFICATION.md#37-rate-limits) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) |
 
@@ -96,7 +96,7 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 **Remaining risks.** Someone who shares the victim's IP address, which is common on mobile networks, can trigger the first two login limits. An attacker with many IPs is slowed only by the limit of each IP, the length of the password and Argon2id.
 
 ### The address of the client
-**Bullion trusts no proxy (Confirmed 2026-12-28, M4-3).** It uses the address of the TCP connection. `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and similar headers have no effect on any decision, because every client can send them.
+**Bullion trusts no proxy (Confirmed 2026-12-29, M4-3).** It uses the address of the TCP connection. `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and similar headers have no effect on any decision, because every client can send them.
 - **Behind a proxy, all users would share one limit.** That is too strict, but cannot be bypassed.
 - The server then warns, at most once a minute and without an address.
 - Which proxy is trusted, and how, must be decided **before the server is hosted** (OQ-106).

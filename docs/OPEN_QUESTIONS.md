@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M3 merged, and the plan of M4 approved on 2026-12-28; M4 implemented and awaiting review |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M3 merged, and the plan of M4 approved on 2026-12-29; M4 implemented and awaiting review |
 | **Last updated** | 2026-12-29 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
@@ -58,7 +58,7 @@ This register is the single source of truth for decision status. Other documents
 | C-34 | The plan of M1 of Phase 3 with the details M1-1 to M1-10, listed in section G. | M1 plan review, 2026-12-27 |
 | C-35 | The plan of M2 of Phase 3 with the details M2-1 to M2-10, listed in section G. | M2 plan review, 2026-12-28 |
 | C-36 | The plan of M3 of Phase 3 with the decisions M3-1 to M3-11, listed in section G. | M3 plan review, 2026-12-28 |
-| C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-28 |
+| C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-29 |
 
 ## B. Product scope
 
@@ -249,7 +249,7 @@ This register is the single source of truth for decision status. Other documents
 
 ### Details settled with the plan of M4
 
-**Confirmed** by the owner on 2026-12-28 with the third revision of the plan. The plan was approved; the implementation awaits its review.
+**Confirmed** by the owner on 2026-12-29 with the third revision of the plan. The plan was approved; the implementation awaits its review.
 
 | ID | Decision |
 |---|---|
@@ -295,4 +295,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-27 | M1 plan of Phase 3 approved by the owner with two corrections, after four assumptions were verified. Confirmed: M1-1 to M1-10 (section G, C-34). Milestone M1 authorised, and with it the start of Phase 3. M1 is implemented and awaits the owner's review; M2 is not authorised. |
 | 2026-12-28 | M1 of Phase 3 merged. M2 plan approved by the owner. Confirmed: M2-1 to M2-10 (section G, C-35), and the SQLx feature `uuid` (M1-10 amended). Added OQ-104 (Proposed) for Phase 7. M2 is implemented and awaits the owner's review; M3 is not authorised. |
 | 2026-12-28 | M2 of Phase 3 merged. M3 plan approved by the owner in its fourth revision. Confirmed: OQ-100, OQ-101 and M3-1 to M3-11 (section G, C-36). Added OQ-105 (Deferred): the review of two gaps, mandatory before a public release. M3 is implemented and awaits the owner's review; M4 is not authorised. |
-| 2026-12-29 | M3 of Phase 3 merged. M4 plan approved by the owner in its third revision on 2026-12-28. Confirmed: M4-0 to M4-10 (section G, C-37); M4-5 replaces M2-2. Added OQ-106 (Proposed) and OQ-107 (Deferred). No other status changed. M4 is implemented and awaits the owner's review; M5 is not authorised. |
+| 2026-12-29 | M3 of Phase 3 merged. M4 plan approved by the owner in its third revision. Confirmed: M4-0 to M4-10 (section G, C-37); M4-5 replaces M2-2. Added OQ-106 (Proposed) and OQ-107 (Deferred). No other status changed. M4 is implemented and awaits the owner's review; M5 is not authorised. |

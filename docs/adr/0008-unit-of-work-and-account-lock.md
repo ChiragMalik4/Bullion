@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4. Orders, trades, holdings and their services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-28 (M4-8) |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context

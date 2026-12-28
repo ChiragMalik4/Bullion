@@ -86,7 +86,7 @@ GET /api/v1/orders?limit=50&cursor=<opaque>
 ### 3.5 Errors
 RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The individual codes below are Proposed, except those that the server uses:
 - since M6 of Phase 2 (Confirmed 2026-12-26): `MALFORMED_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR`;
-- since M4 of Phase 3 (Confirmed 2026-12-28, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`.
+- since M4 of Phase 3 (Confirmed 2026-12-29, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`.
 
 ```json
 {
@@ -269,7 +269,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 
 **Built so far:** `register` and `GET /me`, in M4 of Phase 3. The others follow in M5 to M7. `contracts/openapi.json` always describes exactly what exists.
 
-**Fields of a registration (Confirmed 2026-12-28, M4-6)**
+**Fields of a registration (Confirmed 2026-12-29, M4-6)**
 
 | Field | Rule |
 |---|---|

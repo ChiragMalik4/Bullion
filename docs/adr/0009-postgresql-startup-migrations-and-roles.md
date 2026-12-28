@@ -27,7 +27,7 @@ The composition root connects to the database. Provider adapters still perform n
 - **Security boundary.** The connection is not encrypted. PostgreSQL is published on `127.0.0.1` only, and the programs connect only to `127.0.0.1`; no setting changes that. This keeps the port away from other machines. It does not protect the traffic from software on the same computer, and between the published port and the container it passes through the virtual network of Docker, also unencrypted. That is accepted for local development and CI. **Remote database connections are not supported** until TLS and production hosting are designed (OQ-083).
 
 ### Connections
-**Confirmed 2026-12-28 (M4-4).** One pool for everything let a few slow requests stop `/me` and make `/ready` report a lost database. The server now has three separate parts. Each logs in as `bullion_app` with the same options, and none can borrow a connection from another.
+**Confirmed 2026-12-29 (M4-4).** One pool for everything let a few slow requests stop `/me` and make `/ready` report a lost database. The server now has three separate parts. Each logs in as `bullion_app` with the same options, and none can borrow a connection from another.
 
 | Part | At most | Used by | If none is free |
 |---|---|---|---|

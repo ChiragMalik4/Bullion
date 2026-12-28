@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1, M2 and M3 are merged. The plan of M4 was approved on 2026-12-28; M4 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1, M2 and M3 are merged. The plan of M4 was approved on 2026-12-29; M4 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -140,14 +140,14 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 
 #### M3 — Security building blocks
 - **Objective:** reviewed cryptography and limits before any endpoint uses them.
-- **Status:** plan approved on 2026-12-28 with the decisions M3-1 to M3-11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)), which settle OQ-100 and OQ-101. Merged on 2026-12-28. The rules are in [ADR-0010](adr/0010-security-policy.md).
+- **Status:** plan approved on 2026-12-28 with the decisions M3-1 to M3-11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)), which settle OQ-100 and OQ-101. Merged on 2026-12-29. The rules are in [ADR-0010](adr/0010-security-policy.md).
 - **Scope:** ports and adapters for password hashing, access tokens with `kid`, secure random values, keyed hashes of codes, and `EmailSender` with the development adapter; the rate limiter; domain types for email, password and sessions; the key settings. No endpoint.
 - **Modules:** `domain`, `application` (ports, rate limiter), `infrastructure` (security), `server` (config, composition), `.env.example`, `.gitignore`.
 - **Tests:** expired and altered tokens, another algorithm and an unknown `kid` are refused; codes keep leading zeros; limits at their exact edges with a fixed clock; secrets appear in no debug output or log; the development adapter cannot be activated in a production build.
 - **Done when:** every approved number is in one place and tested; hashing does not block the async threads; the release build contains no way to write codes to a file.
 
 #### M4 — Registration and `/me`
-- **Status:** plan approved on 2026-12-28 in its third revision, with the decisions M4-0 to M4-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m4)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-29 in its third revision, with the decisions M4-0 to M4-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m4)). Implemented, awaiting review.
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
 - **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; field errors; limits on registration.
 - **Settled in the plan:**
