@@ -97,7 +97,8 @@ pub(crate) enum TokenType {
     summary = "Creates a user with a virtual account of ₹10,00,000, and signs them in",
     description = "Never repeat this request automatically. After `COMMIT_OUTCOME_UNKNOWN`, or \
                    if no answer arrives, the user may or may not exist. Let the user try again: \
-                   `EMAIL_ALREADY_REGISTERED` then means that the first attempt worked.",
+                   `EMAIL_ALREADY_REGISTERED` then usually means that the first attempt worked, \
+                   but somebody else may have registered the address.",
     request_body = RegisterRequest,
     responses(
         (status = 201, body = Registration, description = "The user exists and is signed in."),
