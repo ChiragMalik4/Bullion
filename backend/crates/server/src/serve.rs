@@ -164,6 +164,7 @@ mod tests {
     use axum::Extension;
     use axum::routing::get;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpSocket;
     use tokio::sync::{Barrier, Notify};
     use tokio::task::JoinHandle;
     use tokio::time::{Instant, timeout};
@@ -273,21 +274,27 @@ mod tests {
         timeout(PATIENCE, work).await.expect("nothing happened")
     }
 
-    /// Also if the client claims to be somebody else.
+    /// Also if the client claims to be somebody else. macOS has only the first address of this
+    /// computer.
     #[tokio::test]
+    #[cfg_attr(target_os = "macos", ignore = "needs 127.0.0.2")]
     async fn every_request_has_the_address_of_its_connection() {
-        let local = PeerAddress::new([127, 0, 0, 1].into());
-        let handler = async move |Extension(peer): Extension<PeerAddress>| {
-            if peer == local { "done" } else { "wrong" }
-        };
+        let handler = async |Extension(peer): Extension<PeerAddress>| format!("{peer:?} done");
         let server = Program::start(SHORT, LONG, Router::new().route("/", get(handler))).await;
-        assert!(server.is_working().await);
-        let mut stream = server.send(GET).await;
-        assert!(is_success(&response(&mut stream).await));
-        // The next request of the same connection.
-        let claims = "GET / HTTP/1.1\r\nHost: test\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n";
-        stream.write_all(claims.as_bytes()).await.unwrap();
-        assert!(is_success(&response(&mut stream).await));
+        for address in ["127.0.0.1", "127.0.0.2"] {
+            let socket = TcpSocket::new_v4().unwrap();
+            let source = SocketAddr::new(address.parse().unwrap(), 0);
+            socket.bind(source).unwrap();
+            let mut stream = socket.connect(server.address).await.unwrap();
+            let expected = format!("{:?}", PeerAddress::new(source.ip()));
+            // Two requests of one connection.
+            for _ in 0..2 {
+                let claims = "GET / HTTP/1.1\r\nHost: test\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n";
+                stream.write_all(claims.as_bytes()).await.unwrap();
+                let reply = response(&mut stream).await;
+                assert!(reply.contains(&expected), "{reply}");
+            }
+        }
     }
 
     #[test]
