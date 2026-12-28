@@ -7,10 +7,16 @@ use super::client::{Reply, Server};
 use super::{Fixture, with_routes};
 use crate::body::JsonBody;
 
-const JSON: (&str, &str) = ("Content-Type", "application/json");
+pub(super) const JSON: (&str, &str) = ("Content-Type", "application/json");
 
 /// Checks every field, so that nothing can be missing or added unnoticed.
-fn assert_problem(reply: &Reply, status: u16, code: &str, title: &str, detail: Option<&str>) {
+pub(super) fn assert_problem(
+    reply: &Reply,
+    status: u16,
+    code: &str,
+    title: &str,
+    detail: Option<&str>,
+) {
     let slug = code.to_lowercase().replace('_', "-");
     let mut expected = json!({
         "type": format!("https://bullion.invalid/problems/{slug}"),

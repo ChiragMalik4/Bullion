@@ -10,7 +10,7 @@ use utoipa::openapi::{ComponentsBuilder, InfoBuilder, OpenApi, OpenApiBuilder};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::health::{CheckName, FeatureName, UnavailableReason};
-use crate::problem::{Problem, ProblemCode};
+use crate::problem::{InvalidField, InvalidFieldCode, Problem, ProblemCode};
 use crate::request_id::RequestIdText;
 use crate::router::documented_routes;
 
@@ -35,8 +35,10 @@ pub fn openapi_json() -> Result<String, Failure> {
     let mut document = serde_json::to_value(described())?;
     share_request_id(&mut document)?;
     share_responses(&mut document)?;
+    describe_access_tokens(&mut document);
     open::<CheckName>(&mut document)?;
     open::<FeatureName>(&mut document)?;
+    open::<InvalidFieldCode>(&mut document)?;
     open::<ProblemCode>(&mut document)?;
     open::<UnavailableReason>(&mut document)?;
     Ok(serde_json::to_string_pretty(&document)? + "\n")
@@ -52,6 +54,8 @@ fn described() -> OpenApi {
     // Used only by the shared parts, so no operation brings them along.
     let shared = ComponentsBuilder::new()
         .schema(Problem::name(), Problem::schema())
+        .schema(InvalidField::name(), InvalidField::schema())
+        .schema(InvalidFieldCode::name(), InvalidFieldCode::schema())
         .schema(ProblemCode::name(), ProblemCode::schema())
         .schema(RequestIdText::name(), RequestIdText::schema());
     let mut document = OpenApiBuilder::new()
@@ -78,11 +82,34 @@ fn share_request_id(document: &mut Value) -> Result<(), Failure> {
         "description": "The ID of the client if it was usable, otherwise `req_` and a UUIDv7.",
         "required": true,
         "schema": schema,
+    }, "RetryAfter": {
+        "description": "How many seconds to wait before the next attempt. Missing with \
+                        `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically.",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1, "maximum": 86400 },
+    }, "WwwAuthenticate": {
+        "description": "Always `Bearer`.",
+        "required": true,
+        "schema": { "type": "string" },
     }});
     for operation in operations(document)? {
         operation["parameters"] = json!([{ "$ref": "#/components/parameters/RequestId" }]);
-        for response in object(&mut operation["responses"])?.values_mut() {
-            response["headers"] = request_id_header();
+        for (status, response) in object(&mut operation["responses"])? {
+            let mut headers = request_id_header();
+            let is_problem = response["content"]
+                .get("application/problem+json")
+                .is_some();
+            match status.as_str() {
+                "401" => {
+                    let header = json!({ "$ref": "#/components/headers/WwwAuthenticate" });
+                    headers["WWW-Authenticate"] = header;
+                }
+                "429" | "503" if is_problem => {
+                    headers["Retry-After"] = json!({ "$ref": "#/components/headers/RetryAfter" });
+                }
+                _ => {}
+            }
+            response["headers"] = headers;
         }
     }
     Ok(())
@@ -95,6 +122,13 @@ fn request_id_header() -> Value {
 /// The answers that every operation can give. There is no `default` response: it would claim
 /// that answers without a body are problem details.
 fn share_responses(document: &mut Value) -> Result<(), Failure> {
+    let problem = |description: &str| {
+        json!({
+            "description": description,
+            "headers": request_id_header(),
+            "content": problem_content(),
+        })
+    };
     document["components"]["responses"] = json!({
         "BareBadRequest": {
             "description": "The request is not valid HTTP. No body and no `X-Request-Id`.",
@@ -106,22 +140,38 @@ fn share_responses(document: &mut Value) -> Result<(), Failure> {
             "description": "The headers are too many or too large. No body and no \
                             `X-Request-Id`.",
         },
-        "InternalError": {
-            "description": "The server failed. The code is `INTERNAL_ERROR`.",
-            "headers": request_id_header(),
-            "content": { "application/problem+json": {
-                "schema": { "$ref": "#/components/schemas/Problem" },
-            }},
+        // Without the header, because one of its two forms has none.
+        "BadRequest": {
+            "description": "Either the body is not the expected JSON, with the code \
+                            `MALFORMED_REQUEST` and an `X-Request-Id`, or the request is not \
+                            valid HTTP. Then there is no body and no `X-Request-Id`.",
+            "content": problem_content(),
         },
+        "BodyTimeout": problem("The body did not arrive in time. The code is `REQUEST_TIMEOUT`."),
+        "BodyTooLarge": problem("The body is too large. The code is `PAYLOAD_TOO_LARGE`."),
+        "BodyNotJson": problem(
+            "The body is not `application/json`. The code is `UNSUPPORTED_MEDIA_TYPE`.",
+        ),
+        "InternalError": problem("The server failed. The code is `INTERNAL_ERROR`."),
     });
     for operation in operations(document)? {
-        let responses = object(&mut operation["responses"])?;
-        for (status, name) in [
-            ("400", "BareBadRequest"),
+        let mut shared = vec![
             ("414", "BareUriTooLong"),
             ("431", "BareHeadersTooLarge"),
             ("500", "InternalError"),
-        ] {
+        ];
+        if operation.get("requestBody").is_some() {
+            shared.extend([
+                ("400", "BadRequest"),
+                ("408", "BodyTimeout"),
+                ("413", "BodyTooLarge"),
+                ("415", "BodyNotJson"),
+            ]);
+        } else {
+            shared.push(("400", "BareBadRequest"));
+        }
+        let responses = object(&mut operation["responses"])?;
+        for (status, name) in shared {
             let shared = json!({ "$ref": format!("#/components/responses/{name}") });
             if responses.insert(status.to_owned(), shared).is_some() {
                 return Err(format!("an operation describes {status} itself").into());
@@ -129,6 +179,21 @@ fn share_responses(document: &mut Value) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+fn problem_content() -> Value {
+    json!({ "application/problem+json": {
+        "schema": { "$ref": "#/components/schemas/Problem" },
+    }})
+}
+
+/// Operations that need a token name this scheme.
+fn describe_access_tokens(document: &mut Value) {
+    document["components"]["securitySchemes"] = json!({ "AccessToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The `access_token` of a registration, valid until `access_expires_at`.",
+    }});
 }
 
 /// Declares that an enum can grow. With `enum`, a future value would break the contract.

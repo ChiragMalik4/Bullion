@@ -8,7 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use api::PeerAddress;
 use axum::Router;
+use axum::http::Request;
+use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::{Service as _, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -59,16 +62,18 @@ pub async fn serve(
     let graceful = GracefulShutdown::new();
     let mut connections = JoinSet::new();
     loop {
-        let stream = tokio::select! {
+        let (stream, peer) = tokio::select! {
             _ = signals.wait_for(|count| *count > 0) => break,
             // Forgets the connections that ended.
             Some(_) = connections.join_next() => continue,
-            stream = accept(&listener) => stream,
+            accepted = accept(&listener) => accepted,
         };
         let app = TowerToHyperService::new(app.clone());
         let running = running.clone();
-        let counted = service_fn(move |request| {
+        let counted = service_fn(move |mut request: Request<Incoming>| {
             let one = running.one();
+            // Of the connection, never of a header, which the client writes (OQ-106).
+            request.extensions_mut().insert(peer);
             let response = app.call(request);
             async move {
                 let _one = one;
@@ -106,10 +111,10 @@ pub async fn serve(
 
 /// The next connection. Never gives up: an error concerns either one client or a temporary
 /// shortage, for example of file handles.
-async fn accept(listener: &TcpListener) -> TcpStream {
+async fn accept(listener: &TcpListener) -> (TcpStream, PeerAddress) {
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => return stream,
+            Ok((stream, address)) => return (stream, PeerAddress::new(address.ip())),
             Err(error) if is_about_one_client(error.kind()) => {}
             Err(error) => {
                 warn!(reason = %error.kind(), "cannot accept connections");
@@ -156,6 +161,7 @@ mod tests {
     use std::net::SocketAddr;
     use std::sync::atomic::AtomicBool;
 
+    use axum::Extension;
     use axum::routing::get;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::sync::{Barrier, Notify};
@@ -265,6 +271,23 @@ mod tests {
 
     async fn within<T>(work: impl Future<Output = T>) -> T {
         timeout(PATIENCE, work).await.expect("nothing happened")
+    }
+
+    /// Also if the client claims to be somebody else.
+    #[tokio::test]
+    async fn every_request_has_the_address_of_its_connection() {
+        let local = PeerAddress::new([127, 0, 0, 1].into());
+        let handler = async move |Extension(peer): Extension<PeerAddress>| {
+            if peer == local { "done" } else { "wrong" }
+        };
+        let server = Program::start(SHORT, LONG, Router::new().route("/", get(handler))).await;
+        assert!(server.is_working().await);
+        let mut stream = server.send(GET).await;
+        assert!(is_success(&response(&mut stream).await));
+        // The next request of the same connection.
+        let claims = "GET / HTTP/1.1\r\nHost: test\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n";
+        stream.write_all(claims.as_bytes()).await.unwrap();
+        assert!(is_success(&response(&mut stream).await));
     }
 
     #[test]

@@ -1,10 +1,12 @@
 //! Errors as RFC 9457 problem details (`API_SPECIFICATION` §3.5).
 //!
-//! A handler returns a [`ProblemCode`]; [`render`] writes the body. Every text is fixed, so
-//! nothing about the cause can reach the client.
+//! A handler returns a [`ProblemCode`], or a [`Refusal`] if there is more to say; [`render`]
+//! writes the body. Every text is fixed, so nothing about the cause can reach the client.
 
 use std::any::Any;
+use std::time::Duration;
 
+use application::{ProfileError, RegistrationError, TooMany, Unauthenticated};
 use axum::Json;
 use axum::extract::{Extension, Request};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -22,11 +24,18 @@ use crate::request_id::{RequestId, RequestIdText};
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum ProblemCode {
     MalformedRequest,
+    Unauthenticated,
+    TokenExpired,
     NotFound,
     MethodNotAllowed,
     RequestTimeout,
+    EmailAlreadyRegistered,
     PayloadTooLarge,
     UnsupportedMediaType,
+    ValidationFailed,
+    RateLimited,
+    ServiceUnavailable,
+    CommitOutcomeUnknown,
     #[serde(rename = "INTERNAL_ERROR")]
     Internal,
 }
@@ -52,17 +61,122 @@ pub(crate) struct Problem<'a> {
     #[schema(nullable = false)]
     detail: Option<&'static str>,
     request_id: RequestIdText<'a>,
+    /// Every invalid field. Only with `VALIDATION_FAILED`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false, nullable = false)]
+    errors: Vec<InvalidField>,
+}
+
+/// A field that has to be corrected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct InvalidField {
+    /// Its name in the request.
+    pub(crate) field: &'static str,
+    pub(crate) code: InvalidFieldCode,
+}
+
+/// What is wrong with a field. More codes will be added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum InvalidFieldCode {
+    Required,
+    Invalid,
+    TooShort,
+    TooLong,
+    TooCommon,
+    MustBeTrue,
+    NotCurrent,
+}
+
+/// A problem with what the client needs to correct it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    code: ProblemCode,
+    errors: Vec<InvalidField>,
+    retry_after: Option<Duration>,
+}
+
+/// How long to wait if the server is busy or its database is away. The server looks for its
+/// database again after the same time.
+const BUSY: Duration = Duration::from_secs(5);
+
+impl From<ProblemCode> for Refusal {
+    fn from(code: ProblemCode) -> Self {
+        Self {
+            code,
+            errors: Vec::new(),
+            retry_after: (code == ProblemCode::ServiceUnavailable).then_some(BUSY),
+        }
+    }
+}
+
+impl From<TooMany> for Refusal {
+    fn from(too_many: TooMany) -> Self {
+        Self {
+            code: ProblemCode::RateLimited,
+            errors: Vec::new(),
+            retry_after: Some(too_many.retry_after),
+        }
+    }
+}
+
+impl From<Unauthenticated> for Refusal {
+    fn from(reason: Unauthenticated) -> Self {
+        match reason {
+            Unauthenticated::Expired => ProblemCode::TokenExpired.into(),
+            Unauthenticated::Invalid => ProblemCode::Unauthenticated.into(),
+            Unauthenticated::TooMany(too_many) => too_many.into(),
+        }
+    }
+}
+
+impl From<RegistrationError> for Refusal {
+    fn from(error: RegistrationError) -> Self {
+        let code = match error {
+            RegistrationError::Invalid(errors) => {
+                return Self {
+                    code: ProblemCode::ValidationFailed,
+                    errors: errors.into_iter().map(InvalidField::from).collect(),
+                    retry_after: None,
+                };
+            }
+            RegistrationError::EmailTaken => ProblemCode::EmailAlreadyRegistered,
+            RegistrationError::Unavailable => ProblemCode::ServiceUnavailable,
+            RegistrationError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            RegistrationError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
+impl From<ProfileError> for Refusal {
+    fn from(error: ProfileError) -> Self {
+        let code = match error {
+            // Says no more than any other token that cannot be used.
+            ProfileError::UnknownUser => ProblemCode::Unauthenticated,
+            ProfileError::Unavailable => ProblemCode::ServiceUnavailable,
+            ProfileError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
 }
 
 impl ProblemCode {
     const fn status(self) -> StatusCode {
         match self {
             Self::MalformedRequest => StatusCode::BAD_REQUEST,
+            Self::Unauthenticated | Self::TokenExpired => StatusCode::UNAUTHORIZED,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
+            Self::EmailAlreadyRegistered => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::ServiceUnavailable | Self::CommitOutcomeUnknown => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -70,11 +184,18 @@ impl ProblemCode {
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::MalformedRequest => "MALFORMED_REQUEST",
+            Self::Unauthenticated => "UNAUTHENTICATED",
+            Self::TokenExpired => "TOKEN_EXPIRED",
             Self::NotFound => "NOT_FOUND",
             Self::MethodNotAllowed => "METHOD_NOT_ALLOWED",
             Self::RequestTimeout => "REQUEST_TIMEOUT",
+            Self::EmailAlreadyRegistered => "EMAIL_ALREADY_REGISTERED",
             Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
             Self::UnsupportedMediaType => "UNSUPPORTED_MEDIA_TYPE",
+            Self::ValidationFailed => "VALIDATION_FAILED",
+            Self::RateLimited => "RATE_LIMITED",
+            Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
+            Self::CommitOutcomeUnknown => "COMMIT_OUTCOME_UNKNOWN",
             Self::Internal => "INTERNAL_ERROR",
         }
     }
@@ -82,11 +203,18 @@ impl ProblemCode {
     const fn title(self) -> &'static str {
         match self {
             Self::MalformedRequest => "Malformed request",
+            Self::Unauthenticated => "Not signed in",
+            Self::TokenExpired => "Access token expired",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
             Self::RequestTimeout => "Request timeout",
+            Self::EmailAlreadyRegistered => "Email address already registered",
             Self::PayloadTooLarge => "Payload too large",
             Self::UnsupportedMediaType => "Unsupported media type",
+            Self::ValidationFailed => "Validation failed",
+            Self::RateLimited => "Too many requests",
+            Self::ServiceUnavailable => "Service unavailable",
+            Self::CommitOutcomeUnknown => "Outcome unknown",
             Self::Internal => "Internal error",
         }
     }
@@ -94,11 +222,20 @@ impl ProblemCode {
     const fn detail(self) -> Option<&'static str> {
         match self {
             Self::MalformedRequest => Some("The request could not be read."),
+            Self::Unauthenticated => Some("A valid access token is needed."),
+            Self::TokenExpired => Some("The access token has expired."),
             Self::NotFound => Some("There is nothing at this address."),
             Self::MethodNotAllowed => Some("This address does not support the method."),
             Self::RequestTimeout => Some("The request body did not arrive in time."),
             Self::PayloadTooLarge => Some("The request body is too large."),
+            Self::EmailAlreadyRegistered => Some("There is already a user with this address."),
             Self::UnsupportedMediaType => Some("The request body must be application/json."),
+            Self::ValidationFailed => Some("At least one field is not valid."),
+            Self::RateLimited => Some("Wait before you try again."),
+            Self::ServiceUnavailable => Some("Nothing was changed. Try again later."),
+            Self::CommitOutcomeUnknown => {
+                Some("It is not known whether the change was stored. Do not repeat it blindly.")
+            }
             Self::Internal => None,
         }
     }
@@ -126,6 +263,12 @@ impl IntoResponse for ProblemCode {
     }
 }
 
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        (self.code.status(), Extension(self.code), Extension(self)).into_response()
+    }
+}
+
 impl IntoResponseParts for NotAProblem {
     type Error = std::convert::Infallible;
 
@@ -150,6 +293,8 @@ pub(crate) async fn render(
     let Some(code) = named.or_else(|| ProblemCode::from_status(response.status())) else {
         return response;
     };
+    let refusal = extensions.get::<Refusal>().cloned();
+    let refusal = refusal.unwrap_or_else(|| code.into());
     let problem = Problem {
         r#type: format!(
             "https://bullion.invalid/problems/{}",
@@ -160,6 +305,7 @@ pub(crate) async fn render(
         code,
         detail: code.detail(),
         request_id: id.as_text(),
+        errors: refusal.errors,
     };
     let mut rendered = (code.status(), Extension(code), Json(problem)).into_response();
     let headers = rendered.headers_mut();
@@ -168,6 +314,15 @@ pub(crate) async fn render(
         HeaderValue::from_static("application/problem+json"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(wait) = refusal.retry_after {
+        // Rounded up: after this time, the next request is really possible.
+        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        headers.insert(header::RETRY_AFTER, seconds.max(1).into());
+    }
+    if code.status() == StatusCode::UNAUTHORIZED {
+        let scheme = HeaderValue::from_static("Bearer");
+        headers.insert(header::WWW_AUTHENTICATE, scheme);
+    }
     rendered
 }
 

@@ -38,6 +38,12 @@ const DATABASE: [&str; 6] = [
     "PGOPTIONS",
 ];
 
+/// 32 bytes that everybody can see here. For tests only.
+pub const SIGNING_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+/// As a value: the setting is not there at all.
+pub const NOT_SET: &str = "(not set)";
+
 const PATIENCE: Duration = Duration::from_secs(20);
 
 const SERVER: &str = env!("CARGO_BIN_EXE_server");
@@ -90,7 +96,13 @@ impl Running {
         server.env("HTTP_BIND_ADDR", "127.0.0.1:0");
         // Enough to be valid. Tests with a database pass the real ones.
         server.env("DATABASE_PASSWORD", "test-value");
-        server.envs(settings.iter().copied());
+        server.env("ACCESS_TOKEN_SIGNING_KEY", SIGNING_KEY);
+        for (name, value) in settings {
+            match *value {
+                NOT_SET => server.env_remove(name),
+                value => server.env(name, value),
+            };
+        }
         server.stdin(Stdio::null());
         server.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut program = server.spawn().unwrap();
@@ -138,14 +150,12 @@ impl Running {
 
     /// Sends a request and returns the complete reply.
     pub fn send(&self, first: &str, headers: &str) -> String {
-        let mut stream = TcpStream::connect(self.address.unwrap()).unwrap();
-        stream.set_read_timeout(Some(PATIENCE)).unwrap();
-        let request =
-            format!("{first} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\r\n");
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
-        reply
+        send(self.address(), first, headers, "")
+    }
+
+    /// For requests from other threads.
+    pub fn address(&self) -> SocketAddr {
+        self.address.unwrap()
     }
 
     pub fn id(&self) -> u32 {
@@ -174,6 +184,18 @@ impl Running {
         assert_eq!(stderr, "");
         stdout
     }
+}
+
+/// Sends a request and returns the complete reply.
+pub fn send(server: SocketAddr, first: &str, headers: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(server).unwrap();
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    let request =
+        format!("{first} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n{headers}\r\n{body}");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
 }
 
 impl Drop for Running {

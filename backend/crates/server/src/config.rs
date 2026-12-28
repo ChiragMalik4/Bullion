@@ -140,11 +140,11 @@ pub struct Config {
     pub keys: KeySettings,
 }
 
-/// Not required until something uses them: the first two from M4 of Phase 3 on, the last one
-/// from M6. If they are set, they must be usable.
+/// Only the first is required. The last one will be from M6 of Phase 3 on. If they are set,
+/// they must be usable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeySettings {
-    pub signing: Option<Secret>,
+    pub signing: Secret,
     /// Public, but hidden too: somebody might enter the wrong half of a key.
     pub extra_public: Option<Secret>,
     pub codes: Option<Secret>,
@@ -165,7 +165,8 @@ impl Config {
         let log_level = reader.choice(LOG_LEVEL, LogLevel::Info);
         let log_format = reader.choice(LOG_FORMAT, LogFormat::Text);
         let email = reader.choice(EMAIL_SENDER, EmailChoice::Off);
-        let signing = reader.optional_secret(ACCESS_TOKEN_SIGNING_KEY, KEY_FORM);
+        let secret = |text: &str| Some(Secret::new(text));
+        let signing = reader.required(ACCESS_TOKEN_SIGNING_KEY, KEY_FORM, secret);
         let extra_public = reader.optional_secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, EXTRA_KEYS_FORM);
         let codes = reader.optional_secret(EMAIL_CODE_HMAC_KEY, KEY_FORM);
 
@@ -243,9 +244,12 @@ mod tests {
     ];
 
     fn load(set: &[(&str, &str)]) -> Result<Config, Vec<SettingError>> {
-        let password = (DATABASE_PASSWORD, "password");
+        let required = [
+            (DATABASE_PASSWORD, "password"),
+            (ACCESS_TOKEN_SIGNING_KEY, "key"),
+        ];
         Config::load(|name| {
-            let mut set = set.iter().chain([&password]);
+            let mut set = set.iter().chain(&required);
             let found = set.find(|(key, _)| *key == name);
             found.map(|(_, value)| value.into())
         })
@@ -282,7 +286,7 @@ mod tests {
             log_format: default(LogFormat::Text),
             email: default(EmailChoice::Off),
             keys: KeySettings {
-                signing: None,
+                signing: Secret::new("key"),
                 extra_public: None,
                 codes: None,
             },
@@ -312,14 +316,31 @@ mod tests {
     }
 
     #[test]
-    fn a_key_may_be_missing_but_not_empty_and_is_never_shown() {
+    fn the_signing_key_is_required_and_the_message_says_how_to_make_one() {
+        let password = |name: &str| (name == DATABASE_PASSWORD).then(|| "password".into());
+        let errors = Config::load(password).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].problem, Problem::Missing);
+        assert_eq!(
+            errors[0].to_string(),
+            "ACCESS_TOKEN_SIGNING_KEY: not set. Accepted: 32 random bytes in base64url, as \
+             `npm run auth:keys` makes them"
+        );
+    }
+
+    #[test]
+    fn a_key_is_never_empty_and_never_shown() {
         for setting in KEYS {
             assert_eq!(problem(setting, ""), Problem::Empty);
             let config = load(&[(setting, "private")]).unwrap();
             let keys = &config.keys;
-            let set = [&keys.signing, &keys.extra_public, &keys.codes];
-            let set: Vec<_> = set.into_iter().flatten().map(Secret::reveal).collect();
-            assert_eq!(set, ["private"]);
+            let set = [
+                Some(&keys.signing),
+                keys.extra_public.as_ref(),
+                keys.codes.as_ref(),
+            ];
+            let set = set.into_iter().flatten().map(Secret::reveal);
+            assert_eq!(set.filter(|key| *key == "private").count(), 1);
             assert!(!format!("{config:?}").contains("private"));
         }
     }
@@ -448,8 +469,9 @@ mod tests {
         let raw: OsString = raw;
         for setting in SETTINGS.into_iter().chain(KEYS) {
             let read = |name: &str| match name {
-                DATABASE_PASSWORD => Some("password".into()),
-                _ => (name == setting).then(|| raw.clone()),
+                _ if name == setting => Some(raw.clone()),
+                DATABASE_PASSWORD | ACCESS_TOKEN_SIGNING_KEY => Some("secret".into()),
+                _ => None,
             };
             let errors = Config::load(read).unwrap_err();
             assert_eq!(errors.len(), 1);

@@ -70,6 +70,9 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
     let app = api::router(AppState::new(
         services.readiness.clone(),
         services.request_ids,
+        services.authentication,
+        services.registration,
+        services.profiles,
     ));
     let database = services.database;
     let watch = database_monitor::watch(database.clone(), services.readiness.clone());

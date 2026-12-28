@@ -34,7 +34,7 @@ impl Write for Shared {
 }
 
 /// Records everything, also what no LOG_LEVEL but `trace` would show.
-fn record() {
+pub(super) fn record() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         let log = tracing_subscriber::fmt().json().flatten_event(true);
@@ -44,13 +44,13 @@ fn record() {
     });
 }
 
-fn text() -> String {
+pub(super) fn text() -> String {
     let log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
     String::from_utf8(log.clone()).unwrap()
 }
 
 /// The lines of one request. Waits a moment, as the reply may arrive before the last line.
-async fn lines_of(request_id: &str) -> Vec<Value> {
+pub(super) async fn lines_of(request_id: &str) -> Vec<Value> {
     let find = async {
         loop {
             let text = text();

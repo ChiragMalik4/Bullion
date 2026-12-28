@@ -2,6 +2,7 @@
 //! Run with `npm run db:test`.
 #![allow(clippy::unwrap_used, reason = "test code")]
 
+mod auth;
 #[path = "../common/mod.rs"]
 mod common;
 mod http;

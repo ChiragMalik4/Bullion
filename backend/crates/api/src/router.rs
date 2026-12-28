@@ -5,7 +5,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::problem::{self, ProblemCode};
-use crate::{AppState, health, request_id, request_log};
+use crate::{AppState, auth, client, health, request_id, request_log};
 
 /// The complete HTTP interface.
 pub fn router(state: AppState) -> Router {
@@ -18,6 +18,8 @@ pub(crate) fn documented_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
+        .routes(routes!(auth::register))
+        .routes(routes!(auth::me))
 }
 
 /// Adds the fallbacks and the middleware that every route gets.
@@ -26,7 +28,8 @@ pub(crate) fn assemble(routes: Router<AppState>, state: AppState) -> Router {
         .fallback(async || ProblemCode::NotFound)
         // Axum adds the `Allow` header, after the layers below.
         .method_not_allowed_fallback(async || ProblemCode::MethodNotAllowed)
-        // The last layer runs first: ID, log, problem details, panics.
+        // The last layer runs first: ID, log, problem details, panics, proxies.
+        .layer(from_fn_with_state(state.clone(), client::ignore_proxies))
         .layer(CatchPanicLayer::custom(problem::from_panic))
         .layer(from_fn(problem::render))
         .layer(from_fn(request_log::log))
