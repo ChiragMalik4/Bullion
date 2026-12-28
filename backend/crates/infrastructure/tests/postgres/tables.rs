@@ -9,21 +9,31 @@ const NOT_NULL: &str = "23502";
 const UNIQUE: &str = "23505";
 const FOREIGN_KEY: &str = "23503";
 
-/// One user with an account, a funded portfolio and an archived one.
+/// One user with an account, a funded portfolio and an archived one, and with what else a
+/// registration creates.
 const STORED: &str = "
-    INSERT INTO users VALUES (uuid(1)), (uuid(2));
+    INSERT INTO users VALUES
+        (uuid(1), 'Asha@example.com', NULL, '$argon2id$x', 'Asha', now(), 'draft-1', now(), now()),
+        (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-1', now(), now());
+    INSERT INTO auth_sessions VALUES (uuid(1), uuid(1), now(), now() + interval '1 day');
+    INSERT INTO auth_sessions VALUES (uuid(2), uuid(1), now(), now() + interval '1 day');
+    INSERT INTO refresh_tokens VALUES (uuid(1), uuid(1), hash(1), now());
+    INSERT INTO watchlists VALUES (uuid(1), uuid(1), 'Watchlist', 0, true, now());
+    INSERT INTO audit_log VALUES (uuid(1), uuid(1), 'USER_REGISTERED', 'req_1', now());
     INSERT INTO accounts VALUES (uuid(1), uuid(1), 'PAPER', now());
     INSERT INTO portfolios VALUES
         (uuid(1), uuid(1), 'ACTIVE', 100, 100, 0, 0, 0, 1, now(), NULL),
         (uuid(2), uuid(1), 'ARCHIVED', 100, 100, 0, 0, 0, 2, now(), now());
     INSERT INTO cash_ledger_entries VALUES (uuid(1), uuid(1), 'INITIAL_CREDIT', 100, 100, now())";
 
-/// SQL with short IDs: `uuid(1)`.
+/// SQL with short IDs and hashes: `uuid(1)`, `hash(1)`.
 fn with_ids(sql: &str) -> String {
     let mut sql = sql.to_owned();
     for id in 1..=9 {
         let uuid = format!("'00000000-0000-7000-8000-00000000000{id}'::uuid");
         sql = sql.replace(&format!("uuid({id})"), &uuid);
+        let hash = format!("decode(repeat('0{id}', 32), 'hex')");
+        sql = sql.replace(&format!("hash({id})"), &hash);
     }
     sql
 }
@@ -136,6 +146,177 @@ async fn wrong_records_are_refused(pool: PgPool) {
     }
 }
 
+/// A user of the table, with these values for address, hash, name and version of the notice.
+fn user(email: &str, hash: &str, name: &str, notice: &str) -> String {
+    format!("uuid(3), {email}, NULL, {hash}, {name}, now(), {notice}, now(), now()")
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
+    run(&pool, &with_ids(STORED)).await.unwrap();
+    const HASH: &str = "'$argon2id$x'";
+    const NEW: &str = "'new@example.com'";
+    let insert = async |table: &str, values: &str| {
+        let sql = with_ids(&format!("INSERT INTO {table} VALUES ({values})"));
+        run(&pool, &sql).await
+    };
+    let long = "'x' || repeat('é', 50)";
+    for (values, code) in [
+        (user("NULL", HASH, "NULL", "'draft-1'"), NOT_NULL),
+        (user("''", HASH, "NULL", "'draft-1'"), CHECK),
+        (user("'a b@example.com'", HASH, "NULL", "'draft-1'"), CHECK),
+        (
+            user("E'a\\n@example.com'", HASH, "NULL", "'draft-1'"),
+            CHECK,
+        ),
+        (user("'é@example.com'", HASH, "NULL", "'draft-1'"), CHECK),
+        (user("repeat('a', 255)", HASH, "NULL", "'draft-1'"), CHECK),
+        // The address of the first user, also in another case.
+        (
+            user("'Asha@example.com'", HASH, "NULL", "'draft-1'"),
+            UNIQUE,
+        ),
+        (
+            user("'aSHA@EXAMPLE.com'", HASH, "NULL", "'draft-1'"),
+            UNIQUE,
+        ),
+        (user(NEW, "NULL", "NULL", "'draft-1'"), NOT_NULL),
+        (user(NEW, "'a password'", "NULL", "'draft-1'"), CHECK),
+        (user(NEW, HASH, "''", "'draft-1'"), CHECK),
+        (user(NEW, HASH, long, "'draft-1'"), CHECK),
+        (user(NEW, HASH, "NULL", "NULL"), NOT_NULL),
+        (user(NEW, HASH, "NULL", "''"), CHECK),
+    ] {
+        assert_eq!(
+            insert("users", &values).await,
+            Err(code.to_owned()),
+            "{values}"
+        );
+    }
+    for (table, values, code) in [
+        // Unknown user, an end before the start.
+        (
+            "auth_sessions",
+            "uuid(3), uuid(9), now(), now() + interval '1 day'",
+            FOREIGN_KEY,
+        ),
+        ("auth_sessions", "uuid(3), uuid(1), now(), now()", CHECK),
+        (
+            "auth_sessions",
+            "uuid(3), NULL, now(), now() + interval '1 day'",
+            NOT_NULL,
+        ),
+        // A used hash, a second token of a session, a hash that is not a SHA-256.
+        ("refresh_tokens", "uuid(3), uuid(2), hash(1), now()", UNIQUE),
+        ("refresh_tokens", "uuid(3), uuid(1), hash(2), now()", UNIQUE),
+        ("refresh_tokens", "uuid(3), uuid(2), '\\x00', now()", CHECK),
+        (
+            "refresh_tokens",
+            "uuid(3), uuid(9), hash(2), now()",
+            FOREIGN_KEY,
+        ),
+        // A second default, a used name or position.
+        (
+            "watchlists",
+            "uuid(3), uuid(1), 'Other', 1, true, now()",
+            UNIQUE,
+        ),
+        (
+            "watchlists",
+            "uuid(3), uuid(1), 'WATCHLIST', 1, false, now()",
+            UNIQUE,
+        ),
+        (
+            "watchlists",
+            "uuid(3), uuid(1), 'Other', 0, false, now()",
+            UNIQUE,
+        ),
+        ("watchlists", "uuid(3), uuid(2), '', 0, true, now()", CHECK),
+        (
+            "watchlists",
+            "uuid(3), uuid(2), repeat('x', 41), 0, true, now()",
+            CHECK,
+        ),
+        (
+            "watchlists",
+            "uuid(3), uuid(2), 'Other', -1, true, now()",
+            CHECK,
+        ),
+        (
+            "watchlists",
+            "uuid(3), uuid(9), 'Other', 0, true, now()",
+            FOREIGN_KEY,
+        ),
+        (
+            "audit_log",
+            "uuid(3), uuid(1), 'OTHER', 'req_1', now()",
+            CHECK,
+        ),
+        (
+            "audit_log",
+            "uuid(3), uuid(1), 'USER_REGISTERED', '', now()",
+            CHECK,
+        ),
+        (
+            "audit_log",
+            "uuid(3), uuid(1), 'USER_REGISTERED', repeat('x', 65), now()",
+            CHECK,
+        ),
+        (
+            "audit_log",
+            "uuid(3), uuid(9), 'USER_REGISTERED', 'req_1', now()",
+            FOREIGN_KEY,
+        ),
+    ] {
+        assert_eq!(
+            insert(table, values).await,
+            Err(code.to_owned()),
+            "{table}: {values}"
+        );
+    }
+    // At the limits.
+    let name = "repeat('é', 50)";
+    let longest = "repeat('a', 254)";
+    let valid = insert("users", &user(longest, HASH, name, "'draft-1'")).await;
+    assert_eq!(valid, Ok(1));
+}
+
+/// Nobody could register before this migration. A user from somewhere else has neither an
+/// address nor a password, so it must not go on.
+#[sqlx::test(migrations = false)]
+#[ignore = "needs PostgreSQL"]
+async fn the_registration_needs_an_empty_table_of_users(pool: PgPool) {
+    let mut before = sqlx::migrate!("../../migrations");
+    before.migrations.to_mut().truncate(3);
+    before.run(&pool).await.unwrap();
+    let id = with_ids("INSERT INTO users VALUES (uuid(1))");
+    run(&pool, &id).await.unwrap();
+    assert!(sqlx::migrate!("../../migrations").run(&pool).await.is_err());
+    let applied = "SELECT max(version)::text FROM _sqlx_migrations";
+    assert_eq!(column(&pool, applied).await, ["3"]);
+    let tables = "SELECT count(*)::text FROM pg_tables WHERE tablename = 'watchlists'";
+    assert_eq!(column(&pool, tables).await, ["0"]);
+
+    run(&pool, "DELETE FROM users").await.unwrap();
+    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+}
+
+/// A user without an account, for example because it was deleted on purpose before, leaves
+/// only an audit entry that names nobody.
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn what_belongs_only_to_a_user_goes_with_them(pool: PgPool) {
+    run(&pool, &with_ids(STORED)).await.unwrap();
+    let account = "DELETE FROM cash_ledger_entries; DELETE FROM portfolios; DELETE FROM accounts";
+    run(&pool, account).await.unwrap();
+    run(&pool, "DELETE FROM users").await.unwrap();
+    let left = "SELECT 'session' FROM auth_sessions UNION ALL SELECT 'token' FROM refresh_tokens
+                UNION ALL SELECT 'watchlist' FROM watchlists
+                UNION ALL SELECT 'entry ' || coalesce(actor_user_id::text, '-') FROM audit_log";
+    assert_eq!(column(&pool, left).await, ["entry -"]);
+}
+
 /// A user or an account that is deleted by mistake takes nothing along, even if the owner of
 /// the tables does it.
 #[sqlx::test(migrations = "../../migrations")]
@@ -155,14 +336,40 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
     let everything = "
         SELECT a::text FROM accounts a UNION ALL SELECT p::text FROM portfolios p
         UNION ALL SELECT e::text FROM cash_ledger_entries e UNION ALL SELECT u::text FROM users u
+        UNION ALL SELECT s::text FROM auth_sessions s UNION ALL SELECT t::text FROM refresh_tokens t
+        UNION ALL SELECT w::text FROM watchlists w UNION ALL SELECT l::text FROM audit_log l
         ORDER BY 1";
     let before = column(&pool, everything).await;
     let server = Access::new(&pool).as_server(&pool).await;
     for sql in [
         "SELECT * FROM users",
-        "INSERT INTO users VALUES (uuid(3))",
+        "SELECT password_hash FROM users",
+        "SELECT adult_declared_at FROM users",
+        "SELECT notice_version FROM users",
+        "SELECT notice_accepted_at FROM users",
+        "SELECT id FROM users WHERE password_hash <> ''",
+        "INSERT INTO users SELECT * FROM users RETURNING password_hash",
+        "SELECT id FROM users FOR UPDATE",
         "UPDATE users SET id = id",
+        "UPDATE users SET email = 'x'",
+        "UPDATE users SET email_verified_at = now()",
+        "UPDATE users SET password_hash = '$argon2id$y'",
         "DELETE FROM users",
+        "TRUNCATE users CASCADE",
+        "SELECT id FROM auth_sessions",
+        "UPDATE auth_sessions SET expires_at = expires_at",
+        "DELETE FROM auth_sessions",
+        "SELECT id FROM refresh_tokens",
+        "SELECT token_hash FROM refresh_tokens",
+        "UPDATE refresh_tokens SET token_hash = hash(9)",
+        "DELETE FROM refresh_tokens",
+        "SELECT id FROM watchlists",
+        "UPDATE watchlists SET name = 'x'",
+        "DELETE FROM watchlists",
+        "SELECT id FROM audit_log",
+        "UPDATE audit_log SET request_id = 'x'",
+        "DELETE FROM audit_log",
+        "TRUNCATE audit_log",
         "UPDATE accounts SET id = id",
         "UPDATE accounts SET user_id = uuid(2)",
         "UPDATE accounts SET created_at = now()",

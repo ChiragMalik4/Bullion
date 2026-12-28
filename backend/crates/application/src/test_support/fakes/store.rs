@@ -11,10 +11,11 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::faults::{CommitFault, Faults};
 use super::transactions::{InMemoryRegistration, InMemoryTransaction};
+use crate::UserProfile;
 use crate::ports::{
-    AccountError, AccountPersistence, AccountUnitOfWork, NewAccount, OrderUnitOfWork,
-    RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, RepositoryError, StoredOrder,
-    UnitOfWorkError,
+    AccountError, AccountPersistence, AccountUnitOfWork, NewAccount, NewSession, NewUser,
+    NewWatchlist, OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWork,
+    RegistrationUnitOfWorkFactory, RepositoryError, StoredOrder, UnitOfWorkError, UserReader,
 };
 
 /// An in-memory stand-in for the database. Clones share the same data.
@@ -45,6 +46,17 @@ pub(super) struct Committed {
     pub users: HashSet<UserId>,
     pub listings: HashMap<InstrumentId, SecurityId>,
     pub accounts: HashMap<AccountId, AccountData>,
+    /// Those that a registration stored. Their IDs are also in `users`.
+    pub registered: Vec<RegisteredUser>,
+}
+
+/// Everything that a registration stored for one user, except the account.
+#[derive(Debug, Clone)]
+pub struct RegisteredUser {
+    pub user: NewUser,
+    pub watchlists: Vec<NewWatchlist>,
+    pub sessions: Vec<NewSession>,
+    pub records: Vec<RegistrationRecord>,
 }
 
 /// Everything stored for one account.
@@ -123,6 +135,21 @@ impl InMemoryStore {
     /// Adds a listing, which orders and trades need, and its security.
     pub fn add_listing(&self, id: InstrumentId, security_id: SecurityId) {
         self.0.committed().listings.insert(id, security_id);
+    }
+
+    /// Every user that a registration stored.
+    pub fn registered(&self) -> Vec<RegisteredUser> {
+        self.0.committed().registered.clone()
+    }
+
+    /// The accounts of a user with their portfolios and ledger entries.
+    pub fn accounts_of(&self, id: UserId) -> Vec<(NewAccount, Vec<Portfolio>, Vec<LedgerEntry>)> {
+        let committed = self.0.committed();
+        let accounts = committed.accounts.values();
+        accounts
+            .filter(|a| a.account.user_id == id)
+            .map(|a| (a.account, a.portfolios.clone(), a.ledger.clone()))
+            .collect()
     }
 
     /// The committed history of an order, oldest change first.
@@ -224,6 +251,23 @@ impl AccountPersistence for InMemoryStore {
                 .cloned()
                 .collect()
         })
+    }
+}
+
+#[async_trait]
+impl UserReader for InMemoryStore {
+    async fn find_profile(&self, id: UserId) -> Result<Option<UserProfile>, RepositoryError> {
+        self.0.faults.operation()?;
+        let committed = self.0.committed();
+        let mut users = committed.registered.iter().map(|r| &r.user);
+        let user = users.find(|user| user.id == id);
+        Ok(user.map(|user| UserProfile {
+            id: user.id,
+            email: user.email.clone(),
+            is_email_verified: false,
+            name: user.name.clone(),
+            created_at: user.created_at,
+        }))
     }
 }
 

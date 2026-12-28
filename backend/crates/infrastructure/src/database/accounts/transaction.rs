@@ -1,16 +1,19 @@
 use application::SettlementAccess;
 use application::ports::{
     AccountError, AccountReader, AccountStore, AccountUnitOfWork, CommitError, HoldingRepository,
-    LedgerRepository, NewAccount, NewAccountStore, OrderRepository, OrderUnitOfWork,
-    PortfolioRepository, RegistrationUnitOfWork, RepositoryError, SettlementStore, TradeReader,
+    LedgerRepository, NewAccount, NewAccountStore, NewSession, NewUser, NewUserRecords,
+    NewUserStore, NewWatchlist, OrderRepository, OrderUnitOfWork, PortfolioRepository,
+    RegistrationRecord, RegistrationUnitOfWork, RepositoryError, SettlementStore, TradeReader,
     TradeRepository, UnitOfWorkError,
 };
 use async_trait::async_trait;
-use domain::AccountId;
+use domain::{AccountId, UserId};
+use sqlx::PgConnection;
 
 use super::error::{Failure, LOCK_TIMEOUT, code};
 use super::repositories::insert_account;
 use super::session::Session;
+use super::users::{insert_audit_entry, insert_session, insert_user, insert_watchlist};
 
 /// A transaction on one account, which is locked or was created by it. Callers see it only
 /// as one of the port traits.
@@ -122,26 +125,101 @@ impl SettlementStore for AccountTransaction {
     }
 }
 
-/// The transaction of a registration. Nothing is locked: nobody else sees the new account
+/// The transaction of a registration. Nothing is locked: nobody else sees the new records
 /// before the commit.
-pub(super) enum RegistrationTransaction {
-    Started(Session),
+pub(super) struct RegistrationTransaction {
+    state: State,
+    /// The user that this transaction has stored.
+    user_id: Option<UserId>,
+}
+
+enum State {
+    WithoutAccount(Session),
     WithAccount(AccountTransaction),
     /// Only while the state changes, which nothing can interrupt.
     Changing,
 }
 
-impl RegistrationTransaction {
-    pub fn new(session: Session) -> Self {
-        Self::Started(session)
-    }
-
+impl State {
     fn into_session(self) -> Option<Session> {
         match self {
-            Self::Started(session) => Some(session),
+            Self::WithoutAccount(session) => Some(session),
             Self::WithAccount(transaction) => Some(transaction.session),
             Self::Changing => None,
         }
+    }
+}
+
+impl RegistrationTransaction {
+    pub fn new(session: Session) -> Self {
+        Self {
+            state: State::WithoutAccount(session),
+            user_id: None,
+        }
+    }
+
+    const fn session(&mut self) -> Result<&mut Session, RepositoryError> {
+        match &mut self.state {
+            State::WithoutAccount(session) => Ok(session),
+            State::WithAccount(transaction) => Ok(&mut transaction.session),
+            State::Changing => Err(RepositoryError::Unavailable),
+        }
+    }
+
+    /// Runs an operation for the user of this transaction.
+    async fn for_user(
+        &mut self,
+        name: &'static str,
+        operation: impl AsyncFnOnce(&mut PgConnection, UserId) -> Result<(), Failure>,
+    ) -> Result<(), RepositoryError> {
+        let user_id = self.user_id;
+        let session = self.session()?;
+        // Cannot happen: only `insert_user` hands out these operations.
+        let Some(user_id) = user_id else {
+            return session.refuse(RepositoryError::MissingReference);
+        };
+        session
+            .run(name, async |c: &mut _| operation(c, user_id).await)
+            .await
+    }
+}
+
+#[async_trait]
+impl NewUserStore for RegistrationTransaction {
+    async fn insert_user(
+        &mut self,
+        user: &NewUser,
+    ) -> Result<&mut dyn NewUserRecords, RepositoryError> {
+        let is_first = self.user_id.is_none() && matches!(self.state, State::WithoutAccount(_));
+        let session = self.session()?;
+        if !is_first {
+            return session.refuse(RepositoryError::Duplicate);
+        }
+        let insert = async |c: &mut _| insert_user(c, user).await;
+        session.run("insert a user", insert).await?;
+        self.user_id = Some(user.id);
+        Ok(self)
+    }
+}
+
+#[async_trait]
+impl NewUserRecords for RegistrationTransaction {
+    async fn insert_watchlist(&mut self, watchlist: &NewWatchlist) -> Result<(), RepositoryError> {
+        let insert = async |c: &mut _, user| insert_watchlist(c, user, watchlist).await;
+        self.for_user("insert a watchlist", insert).await
+    }
+
+    async fn insert_session(&mut self, session: &NewSession) -> Result<(), RepositoryError> {
+        let insert = async |c: &mut _, user| insert_session(c, user, session).await;
+        self.for_user("insert a session", insert).await
+    }
+
+    async fn record_registration(
+        &mut self,
+        record: &RegistrationRecord,
+    ) -> Result<(), RepositoryError> {
+        let insert = async |c: &mut _, user| insert_audit_entry(c, user, record).await;
+        self.for_user("record a registration", insert).await
     }
 }
 
@@ -151,22 +229,27 @@ impl NewAccountStore for RegistrationTransaction {
         &mut self,
         account: NewAccount,
     ) -> Result<&mut dyn AccountStore, RepositoryError> {
-        match self {
-            Self::Started(session) => {
+        let is_foreign = self.user_id.is_some_and(|id| id != account.user_id);
+        match &mut self.state {
+            State::WithoutAccount(session) if is_foreign => {
+                return session.refuse(RepositoryError::WrongAccount);
+            }
+            State::WithoutAccount(session) => {
                 let insert = async |c: &mut _| insert_account(c, account).await;
                 session.run("insert an account", insert).await?;
             }
-            Self::WithAccount(open) => return open.session.refuse(RepositoryError::Duplicate),
-            Self::Changing => return Err(RepositoryError::Unavailable),
+            State::WithAccount(open) => return open.session.refuse(RepositoryError::Duplicate),
+            State::Changing => return Err(RepositoryError::Unavailable),
         }
-        if let Some(session) = std::mem::replace(self, Self::Changing).into_session() {
-            *self = Self::WithAccount(AccountTransaction {
+        let before = std::mem::replace(&mut self.state, State::Changing);
+        if let Some(session) = before.into_session() {
+            self.state = State::WithAccount(AccountTransaction {
                 session,
                 account_id: account.id,
             });
         }
-        match self {
-            Self::WithAccount(transaction) => Ok(transaction),
+        match &mut self.state {
+            State::WithAccount(transaction) => Ok(transaction),
             _ => Err(RepositoryError::Unavailable),
         }
     }
@@ -174,19 +257,23 @@ impl NewAccountStore for RegistrationTransaction {
 
 #[async_trait]
 impl RegistrationUnitOfWork for RegistrationTransaction {
+    fn new_user(&mut self) -> &mut dyn NewUserStore {
+        self
+    }
+
     fn new_account(&mut self) -> &mut dyn NewAccountStore {
         self
     }
 
     async fn commit(self: Box<Self>) -> Result<(), CommitError> {
-        match self.into_session() {
+        match self.state.into_session() {
             Some(session) => session.commit().await,
             None => Err(CommitError::RolledBack),
         }
     }
 
     async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError> {
-        match self.into_session() {
+        match self.state.into_session() {
             Some(session) => session.rollback().await,
             None => Ok(()),
         }

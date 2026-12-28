@@ -82,9 +82,20 @@ pub struct RegistrationStandIn {
 }
 
 impl RegistrationStandIn {
-    pub async fn register(&self, account: NewAccount, capital: Money) -> Result<(), Failure> {
+    pub async fn register(
+        &self,
+        user: &NewUser,
+        watchlist: &NewWatchlist,
+        session: &NewSession,
+        account: NewAccount,
+        capital: Money,
+    ) -> Result<(), Failure> {
         let mut tx = self.transactions.begin().await.map_err(Failure::Begin)?;
         // PROBE REGISTRATION
+        let own = tx.new_user().insert_user(user).await;
+        let own = own.map_err(Failure::Repository)?;
+        own.insert_watchlist(watchlist).await.map_err(Failure::Repository)?;
+        own.insert_session(session).await.map_err(Failure::Repository)?;
         let opened = self
             .accounts
             .open_account(tx.new_account(), account, capital)
@@ -99,11 +110,12 @@ pub async fn account_provider(
     reader: &mut dyn AccountReader,
     store: &mut dyn AccountStore,
     new_account: &mut dyn NewAccountStore,
+    user: &NewUser,
     portfolio: &Portfolio,
 ) -> Result<(), RepositoryError> {
     reader.active_portfolio().await?;
     store.portfolios().insert(portfolio).await?;
-    let _ = &new_account;
+    let _ = (&new_account, user);
     // PROBE PROVIDER
     Ok(())
 }

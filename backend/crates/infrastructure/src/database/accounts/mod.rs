@@ -8,6 +8,7 @@ mod postponed;
 mod repositories;
 mod session;
 mod transaction;
+mod users;
 
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use sqlx::PgPool;
 use self::repositories::read_balances;
 use self::session::{Session, in_time};
 use self::transaction::{AccountTransaction, RegistrationTransaction};
+pub use self::users::PostgresUsers;
 use super::Database;
 
 /// How long the adapter waits before it gives up.

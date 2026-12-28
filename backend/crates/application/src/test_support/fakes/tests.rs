@@ -39,6 +39,7 @@ mod persistence_contract {
     use super::*;
     crate::account_persistence_contract!(run);
     crate::trading_persistence_contract!(run);
+    crate::user_registration_contract!(run);
 }
 
 mod account_contract {

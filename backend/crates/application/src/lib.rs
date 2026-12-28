@@ -3,6 +3,7 @@
 //! Depends only on `domain`. Who may use which port, and what the compiler enforces,
 //! is described in ADR-0008.
 
+mod auth;
 mod capabilities;
 mod data_mode;
 mod features;
@@ -15,6 +16,11 @@ mod settlement;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+pub use auth::{
+    AuthenticationService, Caller, FieldError, FieldProblem, ProfileError, ProfileService,
+    Registered, RegistrationError, RegistrationField, RegistrationPorts, RegistrationRequest,
+    RegistrationService, SessionTokens, Unauthenticated, UserProfile,
+};
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,
     DepthFeatures, ExecutionCapabilities, ExecutionFeatures, ExecutionModel,

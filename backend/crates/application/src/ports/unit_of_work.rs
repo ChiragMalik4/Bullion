@@ -16,7 +16,7 @@ use domain::{AccountId, UserId};
 use time::OffsetDateTime;
 
 use super::{
-    AccountReader, CommitError, HoldingRepository, LedgerRepository, OrderRepository,
+    AccountReader, CommitError, HoldingRepository, LedgerRepository, NewUserStore, OrderRepository,
     PortfolioRepository, RepositoryError, TradeReader, TradeRepository, UnitOfWorkError,
 };
 use crate::SettlementAccess;
@@ -58,13 +58,17 @@ pub trait AccountUnitOfWork: Send {
     async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
 }
 
-/// The transaction of a registration: the user, the account, its first portfolio and
-/// the initial credit are stored together or not at all.
+/// The transaction of a registration: the user with their watchlist, first session and audit
+/// entry, the account, its first portfolio and the initial credit are stored together or not
+/// at all.
 ///
-/// Gives no access to existing accounts. The operations for users are added with
-/// authentication.
+/// Can only add records. It gives no access to existing users or accounts. If it has stored
+/// a user, an account of anybody else is refused with
+/// [`WrongAccount`](RepositoryError::WrongAccount).
 #[async_trait]
 pub trait RegistrationUnitOfWork: Send {
+    fn new_user(&mut self) -> &mut dyn NewUserStore;
+
     fn new_account(&mut self) -> &mut dyn NewAccountStore;
 
     async fn commit(self: Box<Self>) -> Result<(), CommitError>;

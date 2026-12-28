@@ -29,5 +29,5 @@ pub use security::{
     FakeAccessTokens, FakeCodeHasher, FakePasswordHasher, ManualClock, RecordingEmails,
     SequentialSecrets,
 };
-pub use store::InMemoryStore;
+pub use store::{InMemoryStore, RegisteredUser};
 pub use support::{FixedClock, FixedQuotes, SequentialIds};

@@ -33,10 +33,14 @@ async fn migrating_twice_changes_nothing(pool: PgPool) {
     let expected = [
         "_sqlx_migrations",
         "accounts",
+        "audit_log",
+        "auth_sessions",
         "cash_ledger_entries",
         "market_data_mode",
         "portfolios",
+        "refresh_tokens",
         "users",
+        "watchlists",
     ];
     assert_eq!(column(&pool, tables).await, expected);
 }
@@ -242,6 +246,8 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         "accounts INSERT bullion_app",
         "accounts SELECT bullion_app",
         "accounts.account_kind UPDATE",
+        "audit_log INSERT bullion_app",
+        "auth_sessions INSERT bullion_app",
         "cash_ledger_entries INSERT bullion_app",
         "cash_ledger_entries SELECT bullion_app",
         "market_data_mode INSERT bullion_app",
@@ -255,6 +261,14 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         "portfolios.realized_pnl_net_paise UPDATE",
         "portfolios.status UPDATE",
         "portfolios.version UPDATE",
+        "refresh_tokens INSERT bullion_app",
+        "users INSERT bullion_app",
+        "users.created_at SELECT",
+        "users.display_name SELECT",
+        "users.email SELECT",
+        "users.email_verified_at SELECT",
+        "users.id SELECT",
+        "watchlists INSERT bullion_app",
     ];
     assert_eq!(column(&pool, rights).await, expected);
     let owners = "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = 'public'";

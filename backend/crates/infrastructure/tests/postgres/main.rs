@@ -7,6 +7,7 @@ mod contracts;
 mod failures;
 #[path = "../postponed/mod.rs"]
 mod postponed;
+mod registration;
 #[path = "../../../server/tests/postgres/relay.rs"]
 mod relay;
 mod schema;

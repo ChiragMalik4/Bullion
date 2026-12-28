@@ -22,6 +22,7 @@ mod quote_source;
 mod repositories;
 mod security;
 mod unit_of_work;
+mod users;
 
 pub use account::{
     AccountManagement, AccountProvider, AccountQueries, FundsCheck, OrderAccountAccess, OrderCheck,
@@ -55,4 +56,7 @@ pub use security::{
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,
     RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, SettlementStore,
+};
+pub use users::{
+    NewSession, NewUser, NewUserRecords, NewUserStore, NewWatchlist, RegistrationRecord, UserReader,
 };

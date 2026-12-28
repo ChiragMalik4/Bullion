@@ -18,6 +18,7 @@ pub mod accounts;
 pub mod idempotency;
 pub mod locking;
 pub mod trading;
+pub mod users;
 
 /// Connects the persistence cases to one adapter with its own empty storage.
 #[async_trait]

@@ -16,7 +16,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::time::timeout;
 
-pub use accounts::{AccountLimits, PostgresAccounts};
+pub use accounts::{AccountLimits, PostgresAccounts, PostgresUsers};
 pub use error::DatabaseError;
 pub use schema::{MigrationError, SchemaProblem, migrate};
 
