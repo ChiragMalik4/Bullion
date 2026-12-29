@@ -92,6 +92,7 @@ async fn register(
         display_name: Some("आशा".to_owned()),
         adult_declaration: Some(true),
         notice_version: Some(NOTICE_VERSION.to_owned()),
+        device_label: None,
     };
     service.register(request, "req_test").await
 }

@@ -17,9 +17,10 @@ mod settlement;
 pub mod test_support;
 
 pub use auth::{
-    AuthenticationService, Caller, FieldError, FieldProblem, ProfileError, ProfileService,
-    Registered, RegistrationError, RegistrationField, RegistrationPorts, RegistrationRequest,
-    RegistrationService, SessionTokens, Unauthenticated, UserProfile,
+    AuthenticationService, Caller, FieldError, FieldProblem, LoginError, LoginPorts, LoginRequest,
+    LoginService, ProfileError, ProfileService, Registered, RegistrationError, RegistrationPorts,
+    RegistrationRequest, RegistrationService, RequestField, SessionTokens, SignedIn,
+    Unauthenticated, UserProfile,
 };
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,

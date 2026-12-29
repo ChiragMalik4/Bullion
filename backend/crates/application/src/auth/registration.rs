@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
-use domain::policy::SESSION_LIFETIME;
 use domain::{
-    AccessClaims, AccessToken, AccountId, AuditEntryId, EmailAddress, FIRST_WATCHLIST_NAME,
-    INITIAL_CAPITAL, NOTICE_VERSION, Password, PasswordError, RefreshToken, RefreshTokenId,
-    SessionId, TokenId, UserId, UserName, WatchlistId,
+    AccountId, AuditEntryId, DeviceLabel, EmailAddress, FIRST_WATCHLIST_NAME, INITIAL_CAPITAL,
+    NOTICE_VERSION, Password, PasswordError, UserId, UserName, WatchlistId,
 };
-use time::OffsetDateTime;
 use tracing::error;
 
-use super::UserProfile;
+use super::fields::Wrong;
+use super::issue::Issuer;
+use super::{FieldError, FieldProblem, RequestField, SessionTokens, UserProfile};
 use crate::ApprovedProviders;
 use crate::ports::{
     AccessTokens, AccountError, AccountManagement, Clock, CommitError, IdGenerator, NewAccount,
@@ -26,34 +25,7 @@ pub struct RegistrationRequest {
     pub display_name: Option<String>,
     pub adult_declaration: Option<bool>,
     pub notice_version: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RegistrationField {
-    Email,
-    Password,
-    DisplayName,
-    AdultDeclaration,
-    NoticeVersion,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FieldProblem {
-    Required,
-    Invalid,
-    TooShort,
-    TooLong,
-    /// Too easy to guess.
-    TooCommon,
-    MustBeTrue,
-    /// Another version is the current one.
-    NotCurrent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FieldError {
-    pub field: RegistrationField,
-    pub problem: FieldProblem,
+    pub device_label: Option<String>,
 }
 
 /// Why nobody was registered. Only after `OutcomeUnknown` something may have been stored.
@@ -69,16 +41,6 @@ pub enum RegistrationError {
     OutcomeUnknown,
     /// A defect. Trying again does not help.
     Failed,
-}
-
-/// The secrets of a new session, for its device only. They are shown once.
-#[derive(Debug, Clone)]
-pub struct SessionTokens {
-    pub access_token: AccessToken,
-    pub access_expires_at: OffsetDateTime,
-    /// Nothing accepts it before M5 of Phase 3.
-    pub refresh_token: RefreshToken,
-    pub refresh_expires_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +74,7 @@ struct Valid {
     email: EmailAddress,
     password: Password,
     name: Option<UserName>,
+    device_label: Option<DeviceLabel>,
 }
 
 /// Everything to be stored for one new user, made before the transaction.
@@ -146,6 +109,7 @@ impl RegistrationService {
             email,
             password,
             name,
+            device_label,
         } = check(request).map_err(RegistrationError::Invalid)?;
         let ports = &self.0.ports;
         // Before the database is asked, so that a known address is not answered sooner.
@@ -159,15 +123,13 @@ impl RegistrationService {
         let now = ports.clock.now();
         let id = || ports.ids.new_id();
         let user_id = UserId::from_uuid(id());
-        let session_id = SessionId::from_uuid(id());
-        let claims = AccessClaims::new(user_id, session_id, TokenId::from_uuid(id()), now);
-        let access_expires_at = OffsetDateTime::from_unix_timestamp(claims.expires_at());
-        let tokens = SessionTokens {
-            access_token: ports.tokens.issue(&claims),
-            access_expires_at: access_expires_at.map_err(|e| failed("calculate a time", e))?,
-            refresh_expires_at: now + SESSION_LIFETIME,
-            refresh_token,
+        let issuer = Issuer {
+            tokens: &*ports.tokens,
+            secrets: &*ports.secrets,
+            ids: &*ports.ids,
         };
+        let started = issuer.start(user_id, device_label, refresh_token, now);
+        let (session, tokens) = started.map_err(|e| failed("calculate a time", e))?;
         let registered = Registered {
             user: UserProfile {
                 id: user_id,
@@ -199,16 +161,7 @@ impl RegistrationService {
                 name: FIRST_WATCHLIST_NAME,
                 created_at: now,
             },
-            session: NewSession {
-                id: session_id,
-                device_label: None,
-                created_at: now,
-                expires_at: registered.tokens.refresh_expires_at,
-                refresh_token_id: RefreshTokenId::from_uuid(id()),
-                refresh_token_hash: ports
-                    .secrets
-                    .refresh_token_hash(&registered.tokens.refresh_token),
-            },
+            session,
             record: RegistrationRecord {
                 id: AuditEntryId::from_uuid(id()),
                 request_id: request_id.to_owned(),
@@ -274,23 +227,11 @@ fn failed(step: &'static str, reason: impl std::error::Error) -> RegistrationErr
 
 /// Checks every field, also after the first wrong one.
 fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
-    use FieldProblem::{Invalid, MustBeTrue, NotCurrent, Required, TooCommon, TooLong, TooShort};
-    use RegistrationField::{AdultDeclaration, DisplayName, Email, NoticeVersion};
+    use FieldProblem::{MustBeTrue, NotCurrent, Required, TooCommon, TooLong, TooShort};
+    use RequestField::{AdultDeclaration, DisplayName, NoticeVersion};
 
-    let mut errors = Vec::new();
-    let mut wrong = |field, problem| errors.push(FieldError { field, problem });
-
-    let email = match request.email.as_deref().map(EmailAddress::parse) {
-        Some(Ok(email)) => Some(email),
-        Some(Err(_)) => {
-            wrong(Email, Invalid);
-            None
-        }
-        None => {
-            wrong(Email, Required);
-            None
-        }
-    };
+    let mut wrong = Wrong::default();
+    let email = wrong.email(request.email.as_deref());
     let password = match request.password {
         None => Err(Required),
         Some(text) => Password::choose(&text, email.as_ref()).map_err(|error| match error {
@@ -299,25 +240,27 @@ fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
             PasswordError::TooCommon => TooCommon,
         }),
     };
-    let password = password.map_err(|problem| wrong(RegistrationField::Password, problem));
-    let name = request.display_name.as_deref().map(UserName::parse);
-    let name = name.transpose().map_err(|_| wrong(DisplayName, Invalid));
+    let password = password.map_err(|problem| wrong.add(RequestField::Password, problem));
+    let name = request.display_name.as_deref();
+    let name = wrong.optional(DisplayName, name, UserName::parse);
     match request.adult_declaration {
         Some(true) => {}
-        Some(false) => wrong(AdultDeclaration, MustBeTrue),
-        None => wrong(AdultDeclaration, Required),
+        Some(false) => wrong.add(AdultDeclaration, MustBeTrue),
+        None => wrong.add(AdultDeclaration, Required),
     }
     match request.notice_version.as_deref() {
         Some(NOTICE_VERSION) => {}
-        Some(_) => wrong(NoticeVersion, NotCurrent),
-        None => wrong(NoticeVersion, Required),
+        Some(_) => wrong.add(NoticeVersion, NotCurrent),
+        None => wrong.add(NoticeVersion, Required),
     }
-    match (email, password, name) {
-        (Some(email), Ok(password), Ok(name)) if errors.is_empty() => Ok(Valid {
+    let device_label = wrong.device_label(request.device_label.as_deref());
+    match (email, password) {
+        (Some(email), Ok(password)) if wrong.0.is_empty() => Ok(Valid {
             email,
             password,
             name,
+            device_label,
         }),
-        _ => Err(errors),
+        _ => Err(wrong.0),
     }
 }

@@ -1,7 +1,7 @@
 //! Registration and the own profile (`API_SPECIFICATION` §5.2).
 
 use application::{
-    FieldError, FieldProblem, Registered, RegistrationField, RegistrationRequest, SessionTokens,
+    FieldError, FieldProblem, Registered, RegistrationRequest, RequestField, SessionTokens,
     UserProfile,
 };
 use axum::Json;
@@ -46,6 +46,10 @@ pub(crate) struct RegisterRequest {
     /// The version of the notice that the user has read and accepted. Must be the current one.
     #[schema(required = true, nullable = false, min_length = 1, max_length = 40)]
     notice_version: Option<String>,
+    /// What to call this device in the user's list of sessions. Same rules as `display_name`.
+    /// Only a description: it proves nothing and changes nothing else.
+    #[schema(nullable = false, min_length = 1, max_length = 50)]
+    device_label: Option<String>,
 }
 
 /// A new user who is signed in on this device.
@@ -141,6 +145,7 @@ pub(crate) async fn register(
         display_name: body.display_name,
         adult_declaration: body.adult_declaration,
         notice_version: body.notice_version,
+        device_label: body.device_label,
     };
     let Registered { user, tokens } = state.registration.register(request, id.as_str()).await?;
     let registration = Registration {
@@ -215,11 +220,12 @@ fn timestamp(time: OffsetDateTime) -> Result<String, ProblemCode> {
 impl From<FieldError> for InvalidField {
     fn from(error: FieldError) -> Self {
         let field = match error.field {
-            RegistrationField::Email => "email",
-            RegistrationField::Password => "password",
-            RegistrationField::DisplayName => "display_name",
-            RegistrationField::AdultDeclaration => "adult_declaration",
-            RegistrationField::NoticeVersion => "notice_version",
+            RequestField::Email => "email",
+            RequestField::Password => "password",
+            RequestField::DisplayName => "display_name",
+            RequestField::AdultDeclaration => "adult_declaration",
+            RequestField::NoticeVersion => "notice_version",
+            RequestField::DeviceLabel => "device_label",
         };
         let code = match error.problem {
             FieldProblem::Required => InvalidFieldCode::Required,
