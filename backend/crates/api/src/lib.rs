@@ -9,17 +9,15 @@ mod body;
 mod client;
 mod health;
 mod openapi;
+mod page;
 mod problem;
 mod request_id;
 mod request_log;
 mod router;
+mod sessions;
 mod state;
 #[cfg(test)]
 mod tests;
-
-// Approved dependency (ARCHITECTURE §16). The services hand out its types, which need no
-// name here so far.
-use domain as _;
 
 pub use client::PeerAddress;
 pub use health::{feature_name, reason_name};

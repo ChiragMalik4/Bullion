@@ -22,7 +22,7 @@ use crate::request_id::RequestId;
 
 // The comments on the types and operations below are published in the contract.
 
-const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+pub(crate) const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 // Every field is optional here, so that all missing ones can be reported together. No `Debug`:
 // it contains a password.
@@ -192,7 +192,7 @@ pub(crate) async fn me(
     Ok((NO_STORE, Json(user_of(&user)?)))
 }
 
-fn user_of(user: &UserProfile) -> Result<User, ProblemCode> {
+pub(crate) fn user_of(user: &UserProfile) -> Result<User, ProblemCode> {
     Ok(User {
         id: user.id.to_string(),
         email: user.email.original().to_owned(),
@@ -202,7 +202,7 @@ fn user_of(user: &UserProfile) -> Result<User, ProblemCode> {
     })
 }
 
-fn tokens_of(tokens: &SessionTokens) -> Result<Tokens, ProblemCode> {
+pub(crate) fn tokens_of(tokens: &SessionTokens) -> Result<Tokens, ProblemCode> {
     Ok(Tokens {
         access_token: tokens.access_token.reveal().to_owned(),
         access_expires_at: timestamp(tokens.access_expires_at)?,
@@ -213,7 +213,7 @@ fn tokens_of(tokens: &SessionTokens) -> Result<Tokens, ProblemCode> {
 }
 
 /// Fails only for years that no clock shows.
-fn timestamp(time: OffsetDateTime) -> Result<String, ProblemCode> {
+pub(crate) fn timestamp(time: OffsetDateTime) -> Result<String, ProblemCode> {
     time.format(&Rfc3339).map_err(|_| ProblemCode::Internal)
 }
 

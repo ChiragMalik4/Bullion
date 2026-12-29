@@ -9,6 +9,7 @@ mod log;
 mod openapi;
 mod problem;
 mod request_id;
+mod sessions;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -17,12 +18,13 @@ use std::time::Duration;
 use application::test_support::fakes::{
     FakeAccessTokens, FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider,
     FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher, FixedClock, InMemoryStore,
-    ManualClock, SequentialIds, SequentialSecrets,
+    ManualClock, RecordingPause, SequentialIds, SequentialSecrets,
 };
 use application::test_support::samples::{at, catalogue};
 use application::{
-    ApprovedProviders, AuthenticationService, MarketDataMode, ProfileService, Providers,
-    RateLimiter, ReadinessService, RegistrationPorts, RegistrationService, RequestIdService,
+    ApprovedProviders, AuthenticationService, LoginPorts, LoginService, MarketDataMode,
+    ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
+    RegistrationService, RequestIdService, SessionPorts, SessionService,
 };
 use axum::{Extension, Router};
 
@@ -64,24 +66,47 @@ impl Fixture {
         let approved = ApprovedProviders::approve(providers, MarketDataMode::Simulated, None);
         let approved = approved.ok().unwrap();
         let tokens = Arc::new(FakeAccessTokens::new(clock.clone()));
+        let passwords = Arc::new(FakePasswordHasher::default());
+        let secrets = Arc::new(SequentialSecrets::default());
+        let ids = Arc::new(SequentialIds::new(0));
         let ports = RegistrationPorts {
             transactions: Arc::new(store.clone()),
-            passwords: Arc::new(FakePasswordHasher::default()),
+            passwords: passwords.clone(),
             tokens: tokens.clone(),
-            secrets: Arc::new(SequentialSecrets::default()),
-            ids: Arc::new(SequentialIds::new(0)),
+            secrets: secrets.clone(),
+            ids: ids.clone(),
             clock: clock.clone(),
         };
         let time = Arc::new(ManualClock::default());
         let limiter = Arc::new(RateLimiter::new(time.clone()));
         let registration = RegistrationService::new(&approved, ports);
+        let logins = LoginPorts {
+            credentials: Arc::new(store.clone()),
+            sessions: Arc::new(store.clone()),
+            passwords,
+            tokens: tokens.clone(),
+            secrets: secrets.clone(),
+            ids: ids.clone(),
+            clock: clock.clone(),
+            pause: Arc::new(RecordingPause::open()),
+        };
+        let sessions = SessionPorts {
+            store: Arc::new(store.clone()),
+            reader: Arc::new(store.clone()),
+            tokens: tokens.clone(),
+            secrets,
+            ids,
+            clock: clock.clone(),
+        };
         let readiness = Arc::new(ReadinessService::new(Arc::new(approved)));
         let state = AppState::new(
             readiness.clone(),
             RequestIdService::new(Arc::new(SequentialIds::new(series))),
-            AuthenticationService::new(tokens.clone(), limiter),
+            AuthenticationService::new(tokens.clone(), limiter.clone()),
             registration,
             ProfileService::new(Arc::new(store.clone())),
+            LoginService::new(limiter, logins),
+            SessionService::new(sessions),
         );
         Self {
             execution,

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use application::{
-    AuthenticationService, ProfileService, ReadinessService, RegistrationService, RequestIdService,
+    AuthenticationService, LoginService, ProfileService, ReadinessService, RegistrationService,
+    RequestIdService, SessionService,
 };
 
 use crate::client::ProxyNotice;
@@ -14,6 +15,8 @@ pub struct AppState {
     pub(crate) authentication: AuthenticationService,
     pub(crate) registration: RegistrationService,
     pub(crate) profiles: ProfileService,
+    pub(crate) logins: LoginService,
+    pub(crate) sessions: SessionService,
     pub(crate) proxy_notice: ProxyNotice,
 }
 
@@ -24,6 +27,8 @@ impl AppState {
         authentication: AuthenticationService,
         registration: RegistrationService,
         profiles: ProfileService,
+        logins: LoginService,
+        sessions: SessionService,
     ) -> Self {
         Self {
             readiness,
@@ -31,6 +36,8 @@ impl AppState {
             authentication,
             registration,
             profiles,
+            logins,
+            sessions,
             proxy_notice: ProxyNotice::default(),
         }
     }

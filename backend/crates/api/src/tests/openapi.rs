@@ -89,6 +89,11 @@ fn nothing_becomes_public_by_accident() {
     let expected = [
         "get /api/v1/me",
         "post /api/v1/auth/register",
+        "post /api/v1/auth/login",
+        "post /api/v1/auth/refresh",
+        "post /api/v1/auth/logout",
+        "get /api/v1/auth/sessions",
+        "delete /api/v1/auth/sessions/{id}",
         "get /health",
         "get /ready",
     ];
@@ -103,14 +108,21 @@ fn nothing_becomes_public_by_accident() {
         "HealthStatus",
         "InvalidField",
         "InvalidFieldCode",
+        "LoginRequest",
+        "Page",
         "Problem",
         "ProblemCode",
         "Readiness",
         "ReadinessCheck",
+        "RefreshRequest",
+        "Refreshed",
         "RegisterRequest",
         "Registration",
         "RequestId",
         "ServerStatus",
+        "Session",
+        "SessionList",
+        "SignedIn",
         "TokenType",
         "Tokens",
         "UnavailableReason",
@@ -218,7 +230,8 @@ fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
         None => Some(Code::MalformedRequest),
         Some(Code::MalformedRequest) => Some(Code::Unauthenticated),
         Some(Code::Unauthenticated) => Some(Code::TokenExpired),
-        Some(Code::TokenExpired) => Some(Code::NotFound),
+        Some(Code::TokenExpired) => Some(Code::InvalidCredentials),
+        Some(Code::InvalidCredentials) => Some(Code::NotFound),
         Some(Code::NotFound) => Some(Code::MethodNotAllowed),
         Some(Code::MethodNotAllowed) => Some(Code::RequestTimeout),
         Some(Code::RequestTimeout) => Some(Code::EmailAlreadyRegistered),
@@ -286,7 +299,7 @@ async fn the_document_lists_exactly_the_check_names_of_the_server() {
 #[test]
 fn every_operation_describes_the_shared_parts() {
     let document = document();
-    let parameter = json!([{ "$ref": "#/components/parameters/RequestId" }]);
+    let parameter = json!({ "$ref": "#/components/parameters/RequestId" });
     let header = json!({ "X-Request-Id": { "$ref": "#/components/headers/RequestId" } });
     let mut ids = BTreeSet::new();
     for (name, operation) in operations(&document) {
@@ -294,7 +307,18 @@ fn every_operation_describes_the_shared_parts() {
             ids.insert(operation["operationId"].as_str().unwrap()),
             "{name}"
         );
-        assert_eq!(operation["parameters"], parameter, "{name}");
+        let parameters = operation["parameters"].as_array().unwrap();
+        assert_eq!(parameters[0], parameter, "{name}");
+        let own = parameters[1..]
+            .iter()
+            .map(|own| own["name"].as_str().unwrap());
+        let own: Vec<_> = own.collect();
+        let expected: &[&str] = match name.as_str() {
+            "get /api/v1/auth/sessions" => &["limit", "cursor"],
+            "delete /api/v1/auth/sessions/{id}" => &["id"],
+            _ => &[],
+        };
+        assert_eq!(own, expected, "{name}");
         let responses = &operation["responses"];
         assert!(responses.get("default").is_none(), "{name}");
         for (status, component) in BARE {
@@ -337,7 +361,9 @@ fn every_operation_describes_the_shared_parts() {
             let can_wait = is_problem && (status == "429" || status == "503");
             assert_eq!(has("Retry-After"), can_wait, "{name} {status}");
             let problem = json!({ "$ref": "#/components/schemas/Problem" });
-            for (content_type, content) in response["content"].as_object().unwrap() {
+            // Only an answer without a body has no content.
+            assert_eq!(response.get("content").is_none(), status == "204", "{name}");
+            for (content_type, content) in response["content"].as_object().into_iter().flatten() {
                 let is_problem = content["schema"] == problem;
                 let is_declared = content_type == "application/problem+json";
                 assert_eq!(is_problem, is_declared, "{name} {status}");
@@ -379,10 +405,19 @@ fn only_operations_with_an_owner_need_a_token() {
     assert!(document.get("security").is_none());
     for (name, operation) in operations(&document) {
         let needs_token = operation.get("security").is_some();
-        assert_eq!(needs_token, name == "get /api/v1/me", "{name}");
+        let with_token = [
+            "get /api/v1/me",
+            "post /api/v1/auth/logout",
+            "get /api/v1/auth/sessions",
+            "delete /api/v1/auth/sessions/{id}",
+        ];
+        assert_eq!(needs_token, with_token.contains(&name.as_str()), "{name}");
+        // These check something else than an access token.
+        let checks_secret = ["post /api/v1/auth/login", "post /api/v1/auth/refresh"];
+        let can_refuse = needs_token || checks_secret.contains(&name.as_str());
         assert_eq!(
             operation["responses"].get("401").is_some(),
-            needs_token,
+            can_refuse,
             "{name}"
         );
         if needs_token {
@@ -409,6 +444,41 @@ fn a_registration_describes_its_fields() {
     assert_eq!(limits("password"), (Some(15), Some(128)));
     assert_eq!(limits("email"), (None, Some(254)));
     assert_eq!(limits("display_name"), (Some(1), Some(50)));
+    assert_eq!(limits("device_label"), (Some(1), Some(50)));
+}
+
+/// A client can only follow the rules that it can read.
+#[test]
+fn the_rules_for_refreshing_and_paging_are_published() {
+    let document = document();
+    let refresh = &document["paths"]["/api/v1/auth/refresh"]["post"];
+    let text = refresh["description"].as_str().unwrap();
+    for rule in [
+        "**One refresh at a time.**",
+        "**After an unknown outcome, never send the same token again.**",
+        "no answer after the request was sent",
+        "Delete both tokens and let the user sign in again.",
+    ] {
+        assert!(text.contains(rule), "{rule}: {text}");
+    }
+    let unknown = &refresh["responses"]["503"]["description"];
+    assert!(unknown.as_str().unwrap().contains("Never send it again"));
+
+    let list = &document["paths"]["/api/v1/auth/sessions"]["get"];
+    let limit = &list["parameters"][1];
+    let schema = &limit["schema"];
+    let range = (&schema["minimum"], &schema["maximum"]);
+    assert_eq!(range, (&json!(1), &json!(200)));
+    assert_eq!(schema["type"], "integer");
+    assert!(limit["description"].as_str().unwrap().contains("50"));
+    for parameter in &list["parameters"].as_array().unwrap()[1..] {
+        assert_eq!(parameter["required"], false);
+    }
+    // Always there, and `null` on the last page.
+    let page = &document["components"]["schemas"]["Page"];
+    assert_eq!(page["required"], json!(["next_cursor", "limit"]));
+    let cursor = &page["properties"]["next_cursor"]["type"];
+    assert_eq!(cursor, &json!(["string", "null"]));
 }
 
 /// Compares a value with a schema. Stricter than JSON Schema in one way: a field that is not
@@ -423,7 +493,18 @@ fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) 
     if schema.get("x-extensible-enum").is_some() {
         assert!(value.is_string(), "{place}: {value} is not a string");
     }
-    match schema["type"].as_str().unwrap() {
+    // A type that can also be `null` is a list of two.
+    let kind = match schema["type"].as_array() {
+        Some(kinds) => {
+            assert_eq!(kinds.get(1), Some(&json!("null")), "{place}");
+            if value.is_null() {
+                return;
+            }
+            kinds[0].as_str().unwrap()
+        }
+        None => schema["type"].as_str().unwrap(),
+    };
+    match kind {
         "object" => {
             let properties = schema["properties"].as_object().unwrap();
             for name in schema["required"].as_array().unwrap_or(&vec![]) {
@@ -500,11 +581,15 @@ fn an_open_enum_accepts_any_string_and_a_closed_one_only_its_values() {
 /// Status, content type, header and body are those of the described response.
 pub(super) fn assert_described(document: &Value, response: &Value, reply: &Reply) {
     let response = resolve(document, response);
-    let content = response["content"].as_object().unwrap();
-    let content_type = reply.header("content-type").unwrap();
-    let schema = content.get(content_type);
-    let schema = &schema.unwrap_or_else(|| panic!("{content_type} is not described"))["schema"];
-    assert_matches(document, schema, &reply.json(), "");
+    if let Some(content) = response["content"].as_object() {
+        let content_type = reply.header("content-type").unwrap();
+        let schema = content.get(content_type);
+        let schema = &schema.unwrap_or_else(|| panic!("{content_type} is not described"))["schema"];
+        assert_matches(document, schema, &reply.json(), "");
+    } else {
+        assert_eq!((reply.status, reply.body.as_str()), (204, ""));
+        assert_eq!(reply.header("content-type"), None);
+    }
     let header = resolve(document, &response["headers"]["X-Request-Id"]);
     assert_matches(
         document,

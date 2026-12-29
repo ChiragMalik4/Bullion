@@ -26,7 +26,7 @@ impl PeerAddress {
 }
 
 /// A request to an endpoint that needs no token. Counted before its body is read.
-pub(crate) struct Admitted;
+pub(crate) struct Admitted(pub(crate) ClientNetwork);
 
 impl FromRequestParts<AppState> for Admitted {
     type Rejection = Refusal;
@@ -34,8 +34,9 @@ impl FromRequestParts<AppState> for Admitted {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Refusal> {
         let peer = parts.extensions.get::<PeerAddress>();
         let PeerAddress(address) = peer.ok_or(ProblemCode::Internal)?;
-        state.authentication.admit(ClientNetwork::of(*address))?;
-        Ok(Self)
+        let client = ClientNetwork::of(*address);
+        state.authentication.admit(client)?;
+        Ok(Self(client))
     }
 }
 

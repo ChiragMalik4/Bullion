@@ -14,6 +14,7 @@ version = "0.0.0"
 dependencies = [
  "application",
  "axum",
+ "base64",
  "domain",
  "futures-util",
  "serde",

@@ -219,6 +219,56 @@
           "NOT_CURRENT"
         ]
       },
+      "LoginRequest": {
+        "description": "A user who signs in.",
+        "properties": {
+          "device_label": {
+            "description": "What to call this device in the user's list of sessions. No spaces at the ends and no\ncontrol characters. Only a description: it proves nothing about the device, and a known\nlabel neither replaces a session nor skips a check.",
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
+      "Page": {
+        "description": "Where the next page is.",
+        "properties": {
+          "limit": {
+            "description": "The most entries that this page could have.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "next_cursor": {
+            "description": "Send it as `cursor` to get the next page. `null` on the last page. Its content has no\nmeaning for clients and can change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "next_cursor",
+          "limit"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error as RFC 9457 problem details.",
         "properties": {
@@ -271,6 +321,7 @@
           "MALFORMED_REQUEST",
           "UNAUTHENTICATED",
           "TOKEN_EXPIRED",
+          "INVALID_CREDENTIALS",
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
           "REQUEST_TIMEOUT",
@@ -328,12 +379,44 @@
         ],
         "type": "object"
       },
+      "RefreshRequest": {
+        "description": "A refresh token to be exchanged.",
+        "properties": {
+          "refresh_token": {
+            "description": "The newest one of this session. Each works once.",
+            "format": "password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "type": "object"
+      },
+      "Refreshed": {
+        "description": "The next secrets of a session. Store both before using them.",
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/Tokens"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "type": "object"
+      },
       "RegisterRequest": {
         "description": "A new user.",
         "properties": {
           "adult_declaration": {
             "description": "The user declares to be 18 or older. Must be `true`.",
             "type": "boolean"
+          },
+          "device_label": {
+            "description": "What to call this device in the user's list of sessions. Same rules as `display_name`.\nOnly a description: it proves nothing and changes nothing else.",
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
           },
           "display_name": {
             "description": "How the user wants to be called. No spaces at the ends and no control characters.",
@@ -398,6 +481,81 @@
           "NOT_READY"
         ],
         "type": "string"
+      },
+      "Session": {
+        "description": "One login of the user on one device.",
+        "properties": {
+          "created_at": {
+            "description": "When the user signed in.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "device_label": {
+            "description": "What the user or the app called the device. Proves nothing about it. Missing if\nnothing was given.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the session ends unless it is refreshed before.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_current": {
+            "description": "Whether it is the session of the access token.",
+            "type": "boolean"
+          },
+          "last_used_at": {
+            "description": "The login or the last refresh, not the last request.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "is_current"
+        ],
+        "type": "object"
+      },
+      "SessionList": {
+        "description": "A part of the user's live sessions, newest login first.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page"
+          }
+        },
+        "required": [
+          "data",
+          "page"
+        ],
+        "type": "object"
+      },
+      "SignedIn": {
+        "description": "A user who is signed in on this device.",
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/Tokens"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "user",
+          "tokens"
+        ],
+        "type": "object"
       },
       "TokenType": {
         "enum": [
@@ -482,7 +640,7 @@
     },
     "securitySchemes": {
       "AccessToken": {
-        "description": "The `access_token` of a registration, valid until `access_expires_at`.",
+        "description": "The `access_token` of a registration, login or refresh, valid until `access_expires_at`.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -495,6 +653,366 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "description": "Starts another session and ends none. After several failed logins with an email address, the answer takes up to 4 seconds longer. After `COMMIT_OUTCOME_UNKNOWN`, or if no answer arrives, the user may sign in again; a session that nobody has tokens for can then be in the list until it is ended or expires.",
+        "operationId": "login",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "The user is signed in.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`INVALID_CREDENTIALS`: the email address or the password is wrong. The answer never says which.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `errors` names every invalid field.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests or failed logins from this network.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was stored, try again later. `COMMIT_OUTCOME_UNKNOWN`: there may be a new session.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "summary": "Signs a user in on this device",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "description": "Can be repeated: a session that has ended already is just as good. With an expired access token, refresh first. Delete both tokens in any case, also without an answer.",
+        "operationId": "logout",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: the token cannot be used.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests of this user.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "Ends the session of the access token",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "description": "The session then lasts 30 days from now. Two rules for clients:\n\n**One refresh at a time.** Every part of an app, also in the background, must share one running refresh of a session and wait for its result. A refresh token works once. One that arrives again means that somebody has a copy, so it ends the session. Two requests at the same time with the same token do that, too.\n\n**After an unknown outcome, never send the same token again.** This is `COMMIT_OUTCOME_UNKNOWN`, any other `5xx` except `SERVICE_UNAVAILABLE`, or no answer after the request was sent. The token may be used up. Delete both tokens and let the user sign in again. The old session can stay in the list until the user ends it or it expires.",
+        "operationId": "refresh",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refreshed"
+                }
+              }
+            },
+            "description": "The old refresh token no longer works. Store both new tokens.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`UNAUTHENTICATED`: the token cannot be used, for whatever reason. Delete both tokens and let the user sign in again.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the token is missing.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests from this network. The token was not used and may be sent again after `Retry-After`.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: the token was not used and may be sent again after `Retry-After`. `COMMIT_OUTCOME_UNKNOWN`: the token may be used up. Never send it again; delete both tokens and let the user sign in again.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "summary": "Exchanges a refresh token for new tokens",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "description": "Never repeat this request automatically. After `COMMIT_OUTCOME_UNKNOWN`, or if no answer arrives, the user may or may not exist. Let the user try again: `EMAIL_ALREADY_REGISTERED` then usually means that the first attempt worked, but somebody else may have registered the address.",
@@ -619,6 +1137,266 @@
           }
         },
         "summary": "Creates a user with a virtual account of ₹10,00,000, and signs them in",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions": {
+      "get": {
+        "description": "Read page after page until `next_cursor` is `null`. A refresh moves no session, so every session that existed at the start and stays live appears once. Every page shows only what is live at that moment. A session that starts meanwhile may be missing, also if the clock of the server was set back: start again from the first page whenever the user opens or refreshes the list. The current session keeps its place and can be on any page.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "description": "The most sessions on one page. 50 if it is missing.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before. Missing for the first page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            },
+            "description": "One page of the list.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again; the session of the token may have ended.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `limit` or `cursor` is not valid or appears twice. Neither is ever corrected silently.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests of this user.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: try again later.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "The live sessions of the user, newest login first",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/{id}": {
+      "delete": {
+        "description": "It can be the current one. Can be repeated: a session that has ended already is just as good. The access token of an ended session still works for other requests until it expires, at most 15 minutes.",
+        "operationId": "end",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "description": "The `id` from the list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again; the session of the token may have ended.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`NOT_FOUND`: the user has no such session.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests of this user.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "Ends one of the user's sessions",
         "tags": [
           "Authentication"
         ]

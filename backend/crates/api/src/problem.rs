@@ -6,7 +6,9 @@
 use std::any::Any;
 use std::time::Duration;
 
-use application::{ProfileError, RegistrationError, TooMany, Unauthenticated};
+use application::{
+    FieldError, LoginError, ProfileError, RegistrationError, SessionError, TooMany, Unauthenticated,
+};
 use axum::Json;
 use axum::extract::{Extension, Request};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -26,6 +28,7 @@ pub(crate) enum ProblemCode {
     MalformedRequest,
     Unauthenticated,
     TokenExpired,
+    InvalidCredentials,
     NotFound,
     MethodNotAllowed,
     RequestTimeout,
@@ -100,6 +103,22 @@ pub(crate) struct Refusal {
 /// database again after the same time.
 const BUSY: Duration = Duration::from_secs(5);
 
+impl Refusal {
+    pub(crate) const fn invalid(errors: Vec<InvalidField>) -> Self {
+        Self {
+            code: ProblemCode::ValidationFailed,
+            errors,
+            retry_after: None,
+        }
+    }
+}
+
+impl From<Vec<FieldError>> for Refusal {
+    fn from(errors: Vec<FieldError>) -> Self {
+        Self::invalid(errors.into_iter().map(InvalidField::from).collect())
+    }
+}
+
 impl From<ProblemCode> for Refusal {
     fn from(code: ProblemCode) -> Self {
         Self {
@@ -133,17 +152,38 @@ impl From<Unauthenticated> for Refusal {
 impl From<RegistrationError> for Refusal {
     fn from(error: RegistrationError) -> Self {
         let code = match error {
-            RegistrationError::Invalid(errors) => {
-                return Self {
-                    code: ProblemCode::ValidationFailed,
-                    errors: errors.into_iter().map(InvalidField::from).collect(),
-                    retry_after: None,
-                };
-            }
+            RegistrationError::Invalid(errors) => return errors.into(),
             RegistrationError::EmailTaken => ProblemCode::EmailAlreadyRegistered,
             RegistrationError::Unavailable => ProblemCode::ServiceUnavailable,
             RegistrationError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
             RegistrationError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
+impl From<LoginError> for Refusal {
+    fn from(error: LoginError) -> Self {
+        let code = match error {
+            LoginError::Invalid(errors) => return errors.into(),
+            LoginError::TooMany(too_many) => return too_many.into(),
+            LoginError::WrongCredentials => ProblemCode::InvalidCredentials,
+            LoginError::Unavailable => ProblemCode::ServiceUnavailable,
+            LoginError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            LoginError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
+impl From<SessionError> for Refusal {
+    fn from(error: SessionError) -> Self {
+        let code = match error {
+            SessionError::Unauthenticated => ProblemCode::Unauthenticated,
+            SessionError::UnknownSession => ProblemCode::NotFound,
+            SessionError::Unavailable => ProblemCode::ServiceUnavailable,
+            SessionError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            SessionError::Failed => ProblemCode::Internal,
         };
         code.into()
     }
@@ -165,7 +205,9 @@ impl ProblemCode {
     const fn status(self) -> StatusCode {
         match self {
             Self::MalformedRequest => StatusCode::BAD_REQUEST,
-            Self::Unauthenticated | Self::TokenExpired => StatusCode::UNAUTHORIZED,
+            Self::Unauthenticated | Self::TokenExpired | Self::InvalidCredentials => {
+                StatusCode::UNAUTHORIZED
+            }
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
@@ -186,6 +228,7 @@ impl ProblemCode {
             Self::MalformedRequest => "MALFORMED_REQUEST",
             Self::Unauthenticated => "UNAUTHENTICATED",
             Self::TokenExpired => "TOKEN_EXPIRED",
+            Self::InvalidCredentials => "INVALID_CREDENTIALS",
             Self::NotFound => "NOT_FOUND",
             Self::MethodNotAllowed => "METHOD_NOT_ALLOWED",
             Self::RequestTimeout => "REQUEST_TIMEOUT",
@@ -205,6 +248,7 @@ impl ProblemCode {
             Self::MalformedRequest => "Malformed request",
             Self::Unauthenticated => "Not signed in",
             Self::TokenExpired => "Access token expired",
+            Self::InvalidCredentials => "Wrong credentials",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
             Self::RequestTimeout => "Request timeout",
@@ -222,8 +266,9 @@ impl ProblemCode {
     const fn detail(self) -> Option<&'static str> {
         match self {
             Self::MalformedRequest => Some("The request could not be read."),
-            Self::Unauthenticated => Some("A valid access token is needed."),
+            Self::Unauthenticated => Some("A valid token is needed."),
             Self::TokenExpired => Some("The access token has expired."),
+            Self::InvalidCredentials => Some("The email address or the password is wrong."),
             Self::NotFound => Some("There is nothing at this address."),
             Self::MethodNotAllowed => Some("This address does not support the method."),
             Self::RequestTimeout => Some("The request body did not arrive in time."),

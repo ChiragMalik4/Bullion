@@ -5,7 +5,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::problem::{self, ProblemCode};
-use crate::{AppState, auth, client, health, request_id, request_log};
+use crate::{AppState, auth, client, health, request_id, request_log, sessions};
 
 /// The complete HTTP interface.
 pub fn router(state: AppState) -> Router {
@@ -20,6 +20,11 @@ pub(crate) fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::ready))
         .routes(routes!(auth::register))
         .routes(routes!(auth::me))
+        .routes(routes!(sessions::login))
+        .routes(routes!(sessions::refresh))
+        .routes(routes!(sessions::logout))
+        .routes(routes!(sessions::list))
+        .routes(routes!(sessions::end))
 }
 
 /// Adds the fallbacks and the middleware that every route gets.
