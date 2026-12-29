@@ -12,10 +12,10 @@ mod security;
 // Replace this line with real imports when the simulator gains code.
 use simulator as _;
 
-pub use clock::{SystemClock, SystemMonotonicClock};
+pub use clock::{SystemClock, SystemMonotonicClock, TokioPause};
 pub use database::{
     AccountLimits, Database, DatabaseAccess, DatabaseError, MigrationError, PostgresAccounts,
-    PostgresUsers, SchemaProblem, migrate,
+    PostgresCredentials, PostgresSessions, PostgresUsers, SchemaProblem, migrate,
 };
 pub use ids::UuidV7Generator;
 pub use providers::{

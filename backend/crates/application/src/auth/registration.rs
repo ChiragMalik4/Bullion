@@ -201,6 +201,7 @@ impl RegistrationService {
             },
             session: NewSession {
                 id: session_id,
+                device_label: None,
                 created_at: now,
                 expires_at: registered.tokens.refresh_expires_at,
                 refresh_token_id: RefreshTokenId::from_uuid(id()),

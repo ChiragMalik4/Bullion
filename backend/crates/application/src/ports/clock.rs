@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use async_trait::async_trait;
 use time::OffsetDateTime;
 
 /// The only source of the current time.
@@ -15,4 +16,10 @@ pub trait Clock: Send + Sync {
 pub trait MonotonicClock: Send + Sync {
     /// Since some fixed moment before the first call.
     fn elapsed(&self) -> Duration;
+}
+
+/// Waits, without holding anything that others need.
+#[async_trait]
+pub trait Pause: Send + Sync {
+    async fn wait(&self, time: Duration);
 }

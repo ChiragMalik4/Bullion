@@ -10,6 +10,7 @@ mod live;
 mod mode;
 mod repositories;
 mod security;
+mod sessions;
 mod store;
 mod support;
 mod transactions;
@@ -27,7 +28,7 @@ pub use live::FakeLiveProvider;
 pub use mode::Mode;
 pub use security::{
     FakeAccessTokens, FakeCodeHasher, FakePasswordHasher, ManualClock, RecordingEmails,
-    SequentialSecrets,
+    RecordingPause, SequentialSecrets,
 };
 pub use store::{InMemoryStore, RegisteredUser};
 pub use support::{FixedClock, FixedQuotes, SequentialIds};

@@ -22,7 +22,9 @@ use tokio::time::timeout;
 use self::check::Check;
 use self::reading::Reads;
 
-pub use accounts::{AccountLimits, PostgresAccounts, PostgresUsers};
+pub use accounts::{
+    AccountLimits, PostgresAccounts, PostgresCredentials, PostgresSessions, PostgresUsers,
+};
 pub use error::DatabaseError;
 pub use schema::{MigrationError, SchemaProblem, migrate};
 

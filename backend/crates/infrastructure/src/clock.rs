@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use application::ports::{Clock, MonotonicClock};
+use application::ports::{Clock, MonotonicClock, Pause};
+use async_trait::async_trait;
 use time::{Duration, OffsetDateTime};
 
 /// The clock of the operating system.
@@ -33,6 +34,17 @@ impl MonotonicClock for SystemMonotonicClock {
     }
 }
 
+/// Waits without occupying a thread.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TokioPause;
+
+#[async_trait]
+impl Pause for TokioPause {
+    async fn wait(&self, time: std::time::Duration) {
+        tokio::time::sleep(time).await;
+    }
+}
+
 /// Drops what PostgreSQL would drop.
 fn whole_microseconds(time: OffsetDateTime) -> OffsetDateTime {
     time - Duration::nanoseconds(i64::from(time.nanosecond() % 1_000))
@@ -62,6 +74,13 @@ mod tests {
         assert!(times.is_sorted());
         std::thread::sleep(std::time::Duration::from_millis(5));
         assert!(clock.elapsed() >= times[0] + std::time::Duration::from_millis(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_lasts_as_long_as_asked() {
+        let start = tokio::time::Instant::now();
+        TokioPause.wait(std::time::Duration::from_secs(4)).await;
+        assert_eq!(start.elapsed().as_secs(), 4);
     }
 
     #[test]

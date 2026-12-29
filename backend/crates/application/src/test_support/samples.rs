@@ -3,11 +3,11 @@
 use domain::{
     AccountId, AuditEntryId, Balances, Candle, CandleSeries, Candles, CatalogueData, ChargeBasis,
     ChargeBreakdown, ChargeComponent, ChargeLine, ChargeScheduleVersion, ClientOrderId,
-    ClosingQuote, CompanyKey, CompanyRecord, DepthBook, DepthLevel, DepthUpdate, DisplayName,
-    EmailAddress, Exchange, FIRST_WATCHLIST_NAME, Fill, Freshness, Holding, HoldingData,
-    IndexRecord, InstrumentCatalogue, InstrumentId, Interval, Isin, LedgerEntry, LedgerEntryData,
-    LedgerEntryId, LedgerEntryKind, ListingRecord, ListingStatus, MarketSession, Money,
-    NOTICE_VERSION, NewOrder, Order, OrderEvent, OrderEventId, OrderId, OrderType, Origin,
+    ClosingQuote, CompanyKey, CompanyRecord, DepthBook, DepthLevel, DepthUpdate, DeviceLabel,
+    DisplayName, EmailAddress, Exchange, FIRST_WATCHLIST_NAME, Fill, Freshness, Holding,
+    HoldingData, IndexRecord, InstrumentCatalogue, InstrumentId, Interval, Isin, LedgerEntry,
+    LedgerEntryData, LedgerEntryId, LedgerEntryKind, ListingRecord, ListingStatus, MarketSession,
+    Money, NOTICE_VERSION, NewOrder, Order, OrderEvent, OrderEventId, OrderId, OrderType, Origin,
     PasswordHash, Portfolio, PortfolioData, PortfolioId, PortfolioStatus, Price, ProductType,
     Provenance, ProviderCode, ProviderKey, Quantity, Quote, QuotePrices, QuoteUpdate, QuotedPrice,
     RefreshTokenHash, RefreshTokenId, RejectionCode, SaleResult, SecurityId, SecurityRecord,
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::fakes::SequentialIds;
 use crate::ports::{
     IdGenerator as _, NewAccount, NewSession, NewUser, NewWatchlist, OrderDetails,
-    RegistrationRecord, RequestHash,
+    RegistrationRecord, RequestHash, SessionRecord,
 };
 
 /// Best ask of every sample quote, in paise.
@@ -259,10 +259,19 @@ impl Samples {
         hash[..16].copy_from_slice(refresh_token_id.as_uuid().as_bytes());
         NewSession {
             id: self.id(SessionId::from_uuid),
+            device_label: Some(DeviceLabel::parse("Pixel 9").unwrap()),
             created_at: at(0),
             expires_at: at(60),
             refresh_token_id,
             refresh_token_hash: RefreshTokenHash::from_bytes(hash),
+        }
+    }
+
+    pub fn session_record(&self, second: i64) -> SessionRecord {
+        SessionRecord {
+            id: self.id(AuditEntryId::from_uuid),
+            request_id: "req_sample".to_owned(),
+            created_at: at(second),
         }
     }
 

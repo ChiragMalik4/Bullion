@@ -145,7 +145,7 @@ async fn a_registration_creates_everything_a_user_needs() {
         panic!("not exactly one watchlist");
     };
     assert_eq!(list.name, FIRST_WATCHLIST_NAME);
-    let [session] = stored.sessions[..] else {
+    let [session] = &stored.sessions[..] else {
         panic!("not exactly one session");
     };
     assert_eq!(session.expires_at, tokens.refresh_expires_at);

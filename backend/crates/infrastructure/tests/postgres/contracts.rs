@@ -5,18 +5,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use application::ports::{
-    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, NewSession,
-    OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWorkFactory, UserReader,
+    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CredentialReader,
+    NewSession, OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWorkFactory, SessionReader,
+    SessionRecord, SessionStore, UserReader,
 };
 use application::test_support::contracts::{
-    self, AccountProviderHarness, PersistenceHarness, StoredUser, UserHarness,
+    self, AccountProviderHarness, PersistenceHarness, SessionHarness, StoredSession, StoredToken,
+    StoredUser, UserHarness,
 };
 use application::test_support::fakes::{FixedClock, SequentialIds};
 use application::test_support::samples::at;
 use async_trait::async_trait;
 use domain::{
-    AccountId, AuditEntryId, Balances, Holding, PortfolioId, RefreshTokenHash, RefreshTokenId,
-    SessionId, UserId, WatchlistId,
+    AccountId, AuditEntryId, Balances, DeviceLabel, Holding, PortfolioId, RefreshTokenHash,
+    RefreshTokenId, SessionEndReason, SessionId, UserId, WatchlistId,
 };
 use infrastructure::{AccountLimits, Database, PostgresAccounts, VirtualAccountAdapter};
 use sqlx::PgPool;
@@ -162,10 +164,18 @@ impl UserHarness for PostgresHarness {
             .fetch_all(&self.owner)
             .await
             .unwrap();
-        type SessionRow = (Uuid, OffsetDateTime, OffsetDateTime, Uuid, Vec<u8>);
-        let sessions = "SELECT s.id, s.created_at, s.expires_at, t.id, t.token_hash
+        type SessionRow = (
+            Uuid,
+            Option<String>,
+            OffsetDateTime,
+            OffsetDateTime,
+            Uuid,
+            Vec<u8>,
+        );
+        let sessions = "SELECT s.id, s.device_label, s.created_at, s.expires_at, t.id, t.token_hash
                         FROM auth_sessions s JOIN refresh_tokens t ON t.session_id = s.id
-                        WHERE s.user_id = $1 AND t.issued_at = s.created_at";
+                        WHERE s.user_id = $1 AND t.issued_at = s.created_at
+                              AND s.last_used_at = s.created_at AND s.revoked_at IS NULL";
         let sessions: Vec<SessionRow> = sqlx::query_as(sessions)
             .bind(id)
             .fetch_all(&self.owner)
@@ -188,13 +198,16 @@ impl UserHarness for PostgresHarness {
                 .collect(),
             sessions: sessions
                 .into_iter()
-                .map(|(id, created_at, expires_at, token, hash)| NewSession {
-                    id: SessionId::from_uuid(id),
-                    created_at,
-                    expires_at,
-                    refresh_token_id: RefreshTokenId::from_uuid(token),
-                    refresh_token_hash: RefreshTokenHash::from_bytes(hash.try_into().unwrap()),
-                })
+                .map(
+                    |(id, label, created_at, expires_at, token, hash)| NewSession {
+                        id: SessionId::from_uuid(id),
+                        device_label: label.map(|label| DeviceLabel::parse(&label).unwrap()),
+                        created_at,
+                        expires_at,
+                        refresh_token_id: RefreshTokenId::from_uuid(token),
+                        refresh_token_hash: RefreshTokenHash::from_bytes(hash.try_into().unwrap()),
+                    },
+                )
                 .collect(),
             records: records
                 .into_iter()
@@ -206,6 +219,96 @@ impl UserHarness for PostgresHarness {
                 .collect(),
         })
     }
+}
+
+#[async_trait]
+impl SessionHarness for PostgresHarness {
+    fn sessions(&self) -> Arc<dyn SessionStore> {
+        Arc::new(self.database.sessions(LIMITS))
+    }
+
+    fn session_reader(&self) -> Arc<dyn SessionReader> {
+        Arc::new(self.database.sessions(LIMITS))
+    }
+
+    fn credentials(&self) -> Arc<dyn CredentialReader> {
+        Arc::new(self.database.credentials())
+    }
+
+    async fn stored_session(&self, id: SessionId) -> Option<StoredSession> {
+        stored_session(&self.owner, id).await
+    }
+}
+
+/// Read by the owner of the tables: the server may see neither the reason nor an audit entry.
+pub async fn stored_session(owner: &PgPool, id: SessionId) -> Option<StoredSession> {
+    type SessionRow = (
+        Uuid,
+        Option<String>,
+        OffsetDateTime,
+        OffsetDateTime,
+        OffsetDateTime,
+        Option<OffsetDateTime>,
+        Option<String>,
+    );
+    let session = "SELECT user_id, device_label, created_at, last_used_at, expires_at, revoked_at,
+                          revoke_reason
+                   FROM auth_sessions WHERE id = $1";
+    let session: Option<SessionRow> = sqlx::query_as(session)
+        .bind(id.as_uuid())
+        .fetch_optional(owner)
+        .await
+        .unwrap();
+    type TokenRow = (Uuid, Vec<u8>, OffsetDateTime, Option<OffsetDateTime>);
+    let tokens = "SELECT id, token_hash, issued_at, used_at FROM refresh_tokens
+                  WHERE session_id = $1 ORDER BY id";
+    let tokens: Vec<TokenRow> = sqlx::query_as(tokens)
+        .bind(id.as_uuid())
+        .fetch_all(owner)
+        .await
+        .unwrap();
+    let records = "SELECT action, id, request_id, created_at FROM audit_log
+                   WHERE session_id = $1 ORDER BY id";
+    let records: Vec<(String, Uuid, String, OffsetDateTime)> = sqlx::query_as(records)
+        .bind(id.as_uuid())
+        .fetch_all(owner)
+        .await
+        .unwrap();
+    let (user_id, label, created_at, last_used_at, expires_at, revoked_at, reason) = session?;
+    let reason = reason.map(|reason| match reason.as_str() {
+        "LOGOUT" => SessionEndReason::Logout,
+        "USER_REVOKED" => SessionEndReason::UserRevoked,
+        "TOKEN_REUSE" => SessionEndReason::TokenReuse,
+        other => panic!("unknown reason {other}"),
+    });
+    Some(StoredSession {
+        user_id: UserId::from_uuid(user_id),
+        device_label: label.map(|label| DeviceLabel::parse(&label).unwrap()),
+        created_at,
+        last_used_at,
+        expires_at,
+        end: reason.zip(revoked_at),
+        tokens: tokens
+            .into_iter()
+            .map(|(id, hash, issued_at, used_at)| StoredToken {
+                id: RefreshTokenId::from_uuid(id),
+                hash: RefreshTokenHash::from_bytes(hash.try_into().unwrap()),
+                issued_at,
+                used_at,
+            })
+            .collect(),
+        records: records
+            .into_iter()
+            .map(|(action, id, request_id, created_at)| {
+                let record = SessionRecord {
+                    id: AuditEntryId::from_uuid(id),
+                    request_id,
+                    created_at,
+                };
+                (action, record)
+            })
+            .collect(),
+    })
 }
 
 impl AccountProviderHarness for PostgresHarness {
@@ -241,6 +344,7 @@ mod account_persistence {
     application::account_persistence_contract!(run_possible);
     application::trading_persistence_contract!(run_possible);
     application::user_registration_contract!(run_possible);
+    application::session_persistence_contract!(run_possible);
 }
 
 mod account_provider {
