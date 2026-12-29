@@ -12,6 +12,7 @@ mod registration;
 #[path = "../../../server/tests/postgres/relay.rs"]
 mod relay;
 mod schema;
+mod sessions;
 mod tables;
 
 use std::env;

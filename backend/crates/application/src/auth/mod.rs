@@ -1,4 +1,4 @@
-//! Registration, login, and who sends a request (ADR-0006, ADR-0010).
+//! Registration, login, sessions, and who sends a request (ADR-0006, ADR-0010).
 
 mod access;
 mod fields;
@@ -6,6 +6,7 @@ mod issue;
 mod login;
 mod profile;
 mod registration;
+mod sessions;
 #[cfg(test)]
 mod tests;
 
@@ -17,3 +18,4 @@ pub use profile::{ProfileError, ProfileService, UserProfile};
 pub use registration::{
     Registered, RegistrationError, RegistrationPorts, RegistrationRequest, RegistrationService,
 };
+pub use sessions::{SessionError, SessionPage, SessionPorts, SessionService, SessionSummary};

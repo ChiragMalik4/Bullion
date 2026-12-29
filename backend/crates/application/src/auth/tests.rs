@@ -1,5 +1,6 @@
 mod login;
 mod recorder;
+mod sessions;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;

@@ -19,8 +19,9 @@ pub mod test_support;
 pub use auth::{
     AuthenticationService, Caller, FieldError, FieldProblem, LoginError, LoginPorts, LoginRequest,
     LoginService, ProfileError, ProfileService, Registered, RegistrationError, RegistrationPorts,
-    RegistrationRequest, RegistrationService, RequestField, SessionTokens, SignedIn,
-    Unauthenticated, UserProfile,
+    RegistrationRequest, RegistrationService, RequestField, SessionError, SessionPage,
+    SessionPorts, SessionService, SessionSummary, SessionTokens, SignedIn, Unauthenticated,
+    UserProfile,
 };
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,
