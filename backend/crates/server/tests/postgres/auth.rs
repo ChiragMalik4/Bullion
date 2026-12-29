@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use domain::NOTICE_VERSION;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -11,26 +12,37 @@ use super::common::{Running, send};
 use super::relay::{Line, Relay};
 use super::{Db, body};
 
-const PASSWORD: &str = "kept-secret password";
+pub(super) const PASSWORD: &str = "kept-secret password";
 const USERS: &str = "SELECT lower(email) FROM users ORDER BY 1";
 
 fn register(server: SocketAddr, email: &str) -> String {
-    let body = json!({
+    post(server, "/api/v1/auth/register", &registration(email))
+}
+
+pub(super) fn registration(email: &str) -> Value {
+    json!({
         "email": email,
         "password": PASSWORD,
         "display_name": "Kept-Secret",
         "adult_declaration": true,
-        "notice_version": "draft-1",
-    });
+        "notice_version": NOTICE_VERSION,
+    })
+}
+
+pub(super) fn post(server: SocketAddr, path: &str, body: &Value) -> String {
     let body = body.to_string();
     let length = body.len();
     let headers = format!("Content-Type: application/json\r\nContent-Length: {length}\r\n");
-    send(server, "POST /api/v1/auth/register", &headers, &body)
+    send(server, &format!("POST {path}"), &headers, &body)
 }
 
 fn me(server: SocketAddr, token: &str) -> String {
+    with_token(server, "GET /api/v1/me", token)
+}
+
+pub(super) fn with_token(server: SocketAddr, first: &str, token: &str) -> String {
     let header = format!("Authorization: Bearer {token}\r\n");
-    send(server, "GET /api/v1/me", &header, "")
+    send(server, first, &header, "")
 }
 
 /// In another thread, because the reply takes long.
@@ -38,11 +50,11 @@ fn spawn(work: impl FnOnce() -> String + Send + 'static) -> JoinHandle<String> {
     thread::spawn(work)
 }
 
-fn status(reply: &str) -> u16 {
+pub(super) fn status(reply: &str) -> u16 {
     reply[9..12].parse().unwrap()
 }
 
-fn assert_code(reply: &str, expected: u16, code: &str) {
+pub(super) fn assert_code(reply: &str, expected: u16, code: &str) {
     assert_eq!(status(reply), expected, "{reply}");
     assert_eq!(body(reply)["code"], code, "{reply}");
 }

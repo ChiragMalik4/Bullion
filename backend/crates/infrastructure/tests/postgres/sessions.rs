@@ -564,6 +564,50 @@ async fn after_the_clock_went_back_the_next_reading_is_complete(pool: PgPool) {
     s.database.close().await;
 }
 
+/// Two devices that end each other lock both sessions in the same order. The wrong order is a
+/// deadlock only if both meet between two locks, so it is looked at directly: while somebody
+/// else has the first session, the second is still free.
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn two_sessions_are_locked_in_the_order_of_their_ids(pool: PgPool) {
+    let s = Setup::new(&pool, AccountLimits::default()).await;
+    let user = s.user().await;
+    // `pg_stat_activity` alone does not tell the owner of the tables what the server waits for.
+    let waiting = "SELECT pid::text FROM pg_locks JOIN pg_stat_activity USING (pid)
+                   WHERE datname = current_database() AND NOT granted";
+    for is_caller_first in [true, false] {
+        let mut devices = [s.sign_in(user, 0).await, s.sign_in(user, 0).await];
+        devices.sort_by_key(|device| device.caller.session_id);
+        let [first, second] = &devices;
+        let mut holder = pool.begin().await.unwrap();
+        let lock = "SELECT 1 FROM auth_sessions WHERE id = $1 FOR UPDATE NOWAIT";
+        let hold = sqlx::query(lock).bind(first.caller.session_id.as_uuid());
+        hold.execute(&mut *holder).await.unwrap();
+        let end = async {
+            if is_caller_first {
+                s.end(first, second).await
+            } else {
+                s.end(second, first).await
+            }
+        };
+        let look = async {
+            let start = Instant::now();
+            while column(&pool, waiting).await.is_empty() {
+                assert!(start.elapsed() < Duration::from_secs(2), "it does not wait");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let free = sqlx::query(lock).bind(second.caller.session_id.as_uuid());
+            let free = free.execute(&pool).await;
+            holder.rollback().await.unwrap();
+            free
+        };
+        let (ended, free) = tokio::join!(end, look);
+        assert!(free.is_ok(), "caller first: {is_caller_first}");
+        assert_eq!(ended, Ok(()));
+    }
+    s.database.close().await;
+}
+
 /// A device that signed in before this milestone stays signed in after the migration.
 #[sqlx::test(migrations = false)]
 #[ignore = "needs PostgreSQL"]

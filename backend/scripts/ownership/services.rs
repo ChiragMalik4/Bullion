@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use domain::{AccountId, Money, Order, OrderEvent, Portfolio, Trade};
+use domain::{AccountId, EmailAddress, Money, Order, OrderEvent, Portfolio, RefreshTokenHash, Trade};
 
 use crate::SettlementAccess;
 use crate::ports::*;
@@ -17,6 +17,7 @@ pub enum Failure {
     Repository(RepositoryError),
     Commit(CommitError),
     Begin(UnitOfWorkError),
+    Session(SessionStoreError),
 }
 
 pub struct OrderStandIn {
@@ -102,6 +103,58 @@ impl RegistrationStandIn {
             .await;
         opened.map_err(Failure::Account)?;
         tx.commit().await.map_err(Failure::Commit)
+    }
+}
+
+pub struct LoginStandIn {
+    credentials: Arc<dyn CredentialReader>,
+    sessions: Arc<dyn SessionStore>,
+}
+
+impl LoginStandIn {
+    pub async fn login(&self, email: &EmailAddress, session: &NewSession) -> Result<(), Failure> {
+        // PROBE LOGIN
+        let found = self.credentials.find_credentials(email).await;
+        if let Some(found) = found.map_err(Failure::Repository)? {
+            let started = self.sessions.start(found.user.id, session).await;
+            started.map_err(Failure::Session)?;
+        }
+        Ok(())
+    }
+}
+
+pub struct SessionStandIn {
+    store: Arc<dyn SessionStore>,
+    reader: Arc<dyn SessionReader>,
+}
+
+impl SessionStandIn {
+    pub async fn refresh(
+        &self,
+        token: &RefreshTokenHash,
+        rotation: &Rotation,
+        record: &SessionRecord,
+    ) -> Result<(), Failure> {
+        let tx = self.store.lock_by_token(token).await;
+        let Some(mut tx) = tx.map_err(Failure::Repository)? else {
+            return Ok(());
+        };
+        // PROBE REFRESH
+        let stored = if tx.state().is_token_used {
+            tx.end_for_reuse(record).await
+        } else {
+            tx.rotate(rotation).await
+        };
+        stored.map_err(Failure::Repository)?;
+        tx.commit().await.map_err(Failure::Commit)?;
+        // PROBE AFTER_REFRESH
+        Ok(())
+    }
+
+    pub async fn list(&self, query: &SessionQuery) -> Result<(), Failure> {
+        // PROBE SESSIONS
+        let live = self.reader.live_sessions(query).await;
+        live.map(|_| ()).map_err(Failure::Repository)
     }
 }
 
