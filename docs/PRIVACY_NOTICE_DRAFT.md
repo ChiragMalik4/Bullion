@@ -18,7 +18,7 @@ The text below is what a new user accepts by sending `notice_version: "draft-1"`
 
 **What we store when you register**
 - Your email address, to identify your account.
-- Your password, only as a hash, from which we cannot read it.
+- A securely generated hash of your password, not the password in plain text. We use the hash to verify your password.
 - The name you want to be shown, if you give one.
 - That you declared to be 18 or older, which version of this notice you accepted, and when.
 - When you registered, and the technical number of that request.
@@ -29,7 +29,7 @@ The text below is what a new user accepts by sending `notice_version: "draft-1"`
 
 **What we do not collect.** Phone number, PAN, Aadhaar, postal address, bank details, location, contacts and advertising identifiers.
 
-**Who receives your data.** Nobody. This version of Bullion runs only on the computer of its developer and uses no outside service.
+**Who receives your data.** No third-party service currently receives it. This development version of Bullion runs on its developer's computer, where the developer's local server and database process and store the information described above.
 
 **How long we keep it.** As long as your account exists. Deleting an account from the app is not possible yet.
 
