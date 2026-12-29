@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4. Orders, trades, holdings and their services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5. Orders, trades, holdings and their services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -12,7 +12,7 @@ Placing an order changes rows owned by several components: the order, its events
 ## Decision
 
 ### Three kinds of transaction
-Each use case gets a transaction type that offers only what it needs. All are port traits in `application`, and no SQL type appears in them.
+Each use case that touches an account gets a transaction type that offers only what it needs. Sessions have [one of their own](#the-transaction-of-a-refresh). All are port traits in `application`, and no SQL type appears in them.
 
 | Type | Obtained from | Held by | Offers |
 |---|---|---|---|
@@ -151,6 +151,23 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 - **An unknown outcome is never repeated automatically, by the server or the app (M4-10).** A registration has no idempotency key. The unique email address prevents a second user, and a new attempt by the user gives `409` if the first was stored.
 - **Reading a user** goes through `UserReader`, a plain read outside every transaction that never returns the password hash.
 
+### The transaction of a refresh
+**Confirmed 2026-12-30 (M5-13).** Sessions belong to identity and reach no account, portfolio or ledger. Only a refresh has to decide between reading and writing, so only it gets an open transaction:
+
+| Type | Obtained from | Held by | Offers |
+|---|---|---|---|
+| `RefreshUnitOfWork` | `SessionStore::lock_by_token` | `SessionService` | The state of one locked session and its token; `rotate`, `end_for_reuse`, `commit`, `rollback` |
+
+- It exists only with the session already locked, and its operations name no session, so they cannot reach another one.
+- `SessionStore::start` (login) and `end` (logout, ending a session) are one complete transaction each. `end` locks the caller's session and the chosen one in the order of their IDs, so two devices can end each other without a deadlock.
+- `SessionStoreError` keeps "nothing was stored" and "the outcome is unknown" apart. The failure rules below apply, and nothing is ever repeated.
+- **Only `LoginService` can read a password hash,** through `CredentialReader`. `UserReader` never returns one.
+- Every statement about a chosen session also names its user.
+
+`check:ownership` proves that these transactions offer nothing else.
+
+**For the plan of M6 (condition):** a login that has checked an old password must not create a session after a simultaneous password reset has ended the sessions. **For the plan of M7:** the order in which a deletion locks the user and the sessions.
+
 ### Deleting an account
 **Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the three transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data. The interface is OQ-102 and will amend this record before it is built.
 
@@ -271,7 +288,7 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 | `trading_persistence_contract` | – | All 19 |
 
 - The in-memory fakes keep running every case.
-- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL.
+- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL. The same is true of `session_persistence_contract` since M5.
 - **The provider is partly available (P3-D3).** Opening, locking and reading balances work. `portfolio_reset` is `false`. Order checks, holdings and reset are refused without changing anything. `unavailable_contract` is meant for providers that do nothing, so it no longer fits the `virtual` adapter; tests of its own check each refusal.
 - A postponed case is left out by name in one visible list, `backend/crates/infrastructure/tests/postponed/mod.rs`, with Phase 7 as the reason. A test proves that each case either runs or is in the list. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
 - A repository whose table does not exist yet returns `RepositoryError::Unsupported`, and the provider `AccountError::Unsupported` (M2-1).
@@ -283,6 +300,8 @@ OrderService ──> OrderAccountAccess, SettlementService, ExecutionProvider, Q
 SettlementService ──> SettlementStore (through SettlementAccess), domain rules
 Reset use case ──> AccountManagement, AccountQueries, QuoteSource
 RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement
+LoginService ──> CredentialReader, SessionStore
+SessionService ──> SessionStore, SessionReader
 Account adapter (virtual) ──> AccountPersistence
 Persistence adapter (PostgreSQL, or the in-memory fake) ──> implements AccountPersistence,
                           RegistrationUnitOfWorkFactory, the units of work and the repositories

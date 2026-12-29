@@ -7,7 +7,7 @@ use application::ports::AccessTokens as _;
 use application::test_support::fakes::CommitFault;
 use application::test_support::samples::{Samples, at};
 use domain::policy::ACCESS_TOKEN_LIFETIME;
-use domain::{AccessClaims, SessionId, TokenId, UserId};
+use domain::{AccessClaims, NOTICE_VERSION, SessionId, TokenId, UserId};
 use serde_json::{Value, json};
 
 use super::Fixture;
@@ -25,7 +25,7 @@ pub(super) fn valid(email: &str) -> Value {
         "password": "a long enough secret",
         "display_name": "Asha",
         "adult_declaration": true,
-        "notice_version": "draft-1",
+        "notice_version": NOTICE_VERSION,
     })
 }
 

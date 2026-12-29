@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2, for registration in M4. M4 also replaced the single pool by the [connections](#connections) below (M4-4). |
+| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2, for registration in M4, for sessions in M5 (M5-7). M4 also replaced the single pool by the [connections](#connections) below (M4-4). |
 | **Date** | 2026-12-27 |
 | **Related** | [ADR-0003](0003-postgresql-database.md) · [ADR-0008](0008-unit-of-work-and-account-lock.md) · [ARCHITECTURE §7.3, §7.5](../ARCHITECTURE.md#73-startup-validation) · [DATABASE_DESIGN §7](../DATABASE_DESIGN.md#7-migrations) |
 
@@ -31,8 +31,8 @@ The composition root connects to the database. Provider adapters still perform n
 
 | Part | At most | Used by | If none is free |
 |---|---|---|---|
-| Transactions | 6 | Registration; account locks from Phase 7 | Refused after 3 s |
-| Reads | 4 | `/me`, balances, the checks at startup | Refused after 3 s |
+| Transactions | 6 | Registration, login, refresh, logout, ending a session; account locks from Phase 7 | Refused after 3 s |
+| Reads | 4 | `/me`, the user of a login, the session list, balances, the checks at startup | Refused after 3 s |
 | Check | 1, not a pool | Only the check behind `/ready` | – |
 
 - **At most 11 connections** in total. PostgreSQL accepts 100.
@@ -58,14 +58,17 @@ The composition root connects to the database. Provider adapters still perform n
 |---|---|
 | `_sqlx_migrations` | `SELECT` |
 | `market_data_mode` | `SELECT`, `INSERT` |
-| `users` | `INSERT`, and `SELECT` of `id`, `email`, `email_verified_at`, `display_name` and `created_at` only. **Not of the password hash.** |
-| `auth_sessions`, `refresh_tokens`, `watchlists`, `audit_log` | `INSERT` only |
+| `users` | `INSERT`, and `SELECT` of `id`, `email`, `email_verified_at`, `display_name`, `created_at` and, since M5, `password_hash` only. **No column can be changed.** |
+| `auth_sessions` | `INSERT`; `SELECT` of all columns but `revoke_reason`; `UPDATE` of `last_used_at`, `expires_at`, `revoked_at` and `revoke_reason`. Not of the owner, the label or the time of login. |
+| `refresh_tokens` | `INSERT`; `SELECT` of `session_id`, `token_hash` and `used_at`; `UPDATE` of `used_at` only |
+| `watchlists`, `audit_log` | `INSERT` only |
 | `accounts` | `SELECT`, `INSERT`, and `UPDATE` of `account_kind` only |
 | `portfolios` | `SELECT`, `INSERT`, and `UPDATE` of `status`, the balances and totals, `version` and `archived_at`. Not of the owner, the capital or the creation time. |
 | `cash_ledger_entries` | `SELECT`, `INSERT` |
 
 - **Why `accounts` has an `UPDATE` right (M2-6).** `SELECT … FOR UPDATE` needs one. `account_kind` permits a single value, so the server can lock an account but change nothing in it.
-- **Why some tables have only `INSERT` (M4-5).** Registration creates these records, and nothing reads or changes them yet. The server therefore cannot refresh or end a session. M5 adds the rights that it needs, with its own approval.
+- **Why some tables have only `INSERT` (M4-5).** Registration creates these records, and nothing reads or changes them yet.
+- **Sessions, column by column (M5-7).** The server can compare a password hash, but not change it. It can extend and end a session, but not delete it or give it to another user. It can mark a refresh token as used, but not replace it. Only `CredentialReader` returns the hash ([ADR-0008](0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)).
 - Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
 - Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.
 - `npm run db:roles` creates both, locally and in CI. It can be repeated, also with a database that already has data, and changes the passwords to those in `.env`.

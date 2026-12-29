@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1, M2 and M3 are merged. The plan of M4 was approved on 2026-12-29; M4 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 to M4 are merged. The plan of M5 was approved on 2026-12-30; M5 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -147,7 +147,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** every approved number is in one place and tested; hashing does not block the async threads; the release build contains no way to write codes to a file.
 
 #### M4 — Registration and `/me`
-- **Status:** plan approved on 2026-12-29 in its third revision, with the decisions M4-0 to M4-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m4)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-29 in its third revision, with the decisions M4-0 to M4-10 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m4)). Merged.
 - **Objective:** the first complete use case, from HTTP to PostgreSQL.
 - **Scope:** `POST /auth/register` and `GET /me`; one transaction for identity, account, portfolio, credit, watchlist (the user's default) and session (P3-D4); the 18+ declaration and notice version (OQ-044, P3-D10); tables for sessions, refresh tokens, `watchlists` and `audit_log`; token check for requests; field errors; limits on registration.
 - **Settled in the plan:**
@@ -159,9 +159,14 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** a registration stores all records or none; cash equals the ledger sum of ₹10,00,000; the notice version and time are stored; the ownership check covers the new access.
 
 #### M5 — Login and sessions
+- **Status:** plan approved on 2026-12-30 in its third revision, with the decisions M5-1 to M5-14 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)). Implemented, awaiting review.
 - **Objective:** several devices with independent sessions.
 - **Scope:** login, refresh with rotation and reuse detection, logout, session list, revocation of one device, limits on failed logins. The login performs the delay that the rate limiter asks for and limits how many logins wait at once.
-- **Modules:** `application`, `infrastructure`, `api`, `contracts`.
+- **Settled in the plan:**
+  - Strict reuse detection, and what a client must do after a refresh with an unknown outcome ([ADR-0006](adr/0006-authentication-and-sessions.md#rules-for-clients)).
+  - The session list is read page by page ([API_SPECIFICATION §3.4](API_SPECIFICATION.md#34-pagination)).
+- **Limitation:** nothing deletes old sessions and tokens before M7, and there is no way back without a password before M6.
+- **Modules:** migration 0005, `domain`, `application` (`LoginService`, `SessionService`), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0006, ADR-0008, ADR-0009, ADR-0010.
 - **Tests:** a reused token; two refreshes at once; a session that moves forward and one unused for 30 days; two devices; the session of another user is `404`; unknown email and wrong password give the same answer.
 - **Done when:** reuse revokes the session, and the revocation is stored although the request fails; ending one session leaves the others working.
 
@@ -169,6 +174,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Objective:** verified addresses, and a way back into an account.
 - **Scope:** `email_codes`; verify, resend, forgot and reset; sending only after the commit.
 - **To settle in the plan:** someone who knows an email address can use up its attempts and block the password reset of that user. Attempts and sent emails must be stored and changed atomically ([ADR-0010](adr/0010-security-policy.md#email-codes)). Condition of the M3 approval.
+- **Also to settle:** a login with an old password must not create a session after a simultaneous password reset has ended the sessions. Condition of the M5 approval. Whether outdated password hashes are renewed at a login (M5-11).
 - **Modules:** `application`, `infrastructure`, `api`, `contracts`, migrations.
 - **Tests:** expiry, cooldown, sending limits and attempts at the approved values, also under parallel guesses; a code works once and only for its purpose; `forgot` answers the same for unknown addresses; no code in a log or response.
 - **Done when:** parallel guesses cannot pass the attempt limit; a reset ends every session; a code is never sent for a transaction that was rolled back.
@@ -177,6 +183,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Objective:** a deleted user leaves nothing behind.
 - **Gate:** OQ-102, with the amendment of ADR-0008.
 - **Scope:** `DELETE /me` with the password (P3-D5); removal of the identity from `audit_log`; the periodic removal of expired sessions, tokens and codes.
+- **To settle in the plan:** in which order a deletion locks the user and the sessions, because a detected reuse locks a session first; what happens to `audit_log.session_id`.
 - **Modules:** migrations, `application`, `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, ADR-0007, ADR-0008.
 - **Tests:** a search of every table for the user; deletion while another transaction holds the account; a wrong password deletes nothing; other users are untouched; the application role still cannot delete single ledger entries.
 - **Done when:** no row belongs to the deleted user, and the test fails if a new table with user data is not covered.

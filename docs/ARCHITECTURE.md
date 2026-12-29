@@ -112,7 +112,7 @@ flowchart TB
     simcrate --> Domain
 ```
 
-This is the planned system. Of the services, `ReadinessService`, `RequestIdService`, `AuthenticationService` (checks tokens and limits), `RegistrationService` and `ProfileService` exist so far. The last three are the first parts of the drawn `AuthService`. `MarketClock` does not exist yet. Of the security ports, only those for email codes and `EmailSender` are still unused. Four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3. Registration opens accounts with it since M4. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
+This is the planned system. Of the services, `ReadinessService`, `RequestIdService`, `AuthenticationService` (checks tokens and limits), `RegistrationService`, `LoginService`, `SessionService` and `ProfileService` exist so far. The last five are parts of the drawn `AuthService`: each use case has its own service. `MarketClock` does not exist yet. Of the security ports, only those for email codes and `EmailSender` are still unused. Four of the five provider adapters are stubs. The fifth, `virtual`, can open, lock and read accounts in PostgreSQL since M2 of Phase 3. Registration opens accounts with it since M4. The [roadmap](DEVELOPMENT_ROADMAP.md) says when each part follows.
 
 Arrows show compile-time dependencies. The `server` crate may depend on all the others; only its two main edges are drawn. The full list is in §16.
 
@@ -519,7 +519,7 @@ The hub is in-process. Running more than one backend instance would require cros
 
 Decision records: [ADR-0006](adr/0006-authentication-and-sessions.md), and [ADR-0010](adr/0010-security-policy.md) for the exact rules and numbers. Items marked † are Proposed; the rest are Confirmed (OQ-010, OQ-011, OQ-012, P3-D11).
 
-- **Identity** (`users`, credentials, sessions) is handled by `AuthService` and is unrelated to `AccountProvider`.
+- **Identity** (`users`, credentials, sessions) is handled by the authentication services and is unrelated to `AccountProvider`.
 - **Registration** uses email and password, and signs the user in at once. Passwords are hashed with Argon2id. The user must declare that they are 18 or older; no date of birth is collected (OQ-044, ⚖ Review). The version of the accepted notice and the time are recorded (P3-D10).
 - **Email verification** is required before a user can place paper trades. The user types a **six-digit code** sent to their address (Confirmed, OQ-086; rules in §9.2). An unverified user can sign in, browse, use watchlists and preview orders; `POST /orders` returns `403 EMAIL_NOT_VERIFIED` and stores nothing.
 - **Password reset** goes through the registered email, with a code handled in the same way but for its own purpose (M3-5). A successful reset revokes every session.
@@ -528,9 +528,9 @@ Decision records: [ADR-0006](adr/0006-authentication-and-sessions.md), and [ADR-
 - **Session (sliding):** each login creates one. It expires 30 days after the login or the **last successful refresh**, whichever is later. A device used at least once every 30 days stays signed in; one left unused for longer must sign in again.
 - **Refresh token:** a 256-bit random opaque value, stored only as a SHA-256 hash and **replaced on every use**. Presenting one that was already used is treated as theft: the whole session is revoked and an audit event written.
 - **Several devices:** a user can be signed in on any number of Android devices with the same credentials. Each has its own session, so signing out of one, or losing one, does not affect the others. Users can list their sessions and revoke any single device.
-- **Logout** revokes the current session.
+- **Logout** revokes the current session. The session list and revoking another session also need the caller's own session to be live, because an access token outlives its session (M5-5).
 - **How fast revocation works:** refresh stops at once and the session's WebSocket is closed. An access token already issued stays valid until it expires, at most 15 minutes, because it is verified without a database lookup.
-- **Refresh races†:** the app sends one refresh request at a time. If the reply to a refresh is lost, the old token counts as used and the user must sign in again. That is the accepted cost of reuse detection.
+- **Refresh races (Confirmed 2026-12-30, M5-1, M5-2):** a client sends one refresh at a time for each session, because a second one with the same token counts as theft and ends the session. If the outcome of a refresh is unknown or no answer arrives, the client never sends the old token again: it deletes its tokens, and the user signs in. The server neither repeats such a refresh nor writes anything else to resolve it. The old session may stay active until the user ends it or it expires. The rules and their reasons are in [ADR-0006](adr/0006-authentication-and-sessions.md#rules-for-clients).
 - **Authorisation:** every resource is scoped to the authenticated user. Services receive the `UserId` from the extractor and repositories filter by it. Resource IDs from clients are never trusted for ownership (a request for another user's order returns `404`).
 - **WebSocket auth†:** the client sends an `auth` message with the access token as its first frame, and a new one before the token expires (OQ-068). Tokens are not placed in URLs, because URLs appear in logs.
 - **Mobile storage:** tokens are kept in Android's secure storage, never in plain storage. Expo SecureStore is the candidate†, decided in Phase 8.
@@ -763,7 +763,7 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 ## 14. Security
 
 - TLS everywhere outside local development. The database can only be reached on `127.0.0.1`, unencrypted, until TLS and hosting are designed ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connection)). HSTS is set at the reverse proxy.
-- Argon2id with 19 MiB, 2 passes and 1 lane, at most 4 at once and 16 waiting ([ADR-0010](adr/0010-security-policy.md#passwords)). Unknown-email and wrong-password failures take the same time and return the same error.
+- Argon2id with 19 MiB, 2 passes and 1 lane, at most 4 at once and 16 waiting ([ADR-0010](adr/0010-security-policy.md#passwords)). Unknown-email and wrong-password failures return the same error after the same limits, delay and hash work. Equal timing is not claimed.
 - Email codes follow the limits in §9.2. Password-reset requests give the same answer whether or not the email is registered.
 - Rate limits and login delays in the memory of the process, for **one instance only** ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). They use the address of the TCP connection and trust no proxy (M4-3). Hosting behind one needs a decision first (OQ-106).
 - Registration reveals whether an email address is registered (M4-1). This must be reviewed before a public release (OQ-107).
@@ -773,7 +773,7 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 - CORS is not needed for the mobile app. If a web client is added later, use an explicit allow-list.
 - Secrets come from the environment or a secret store; nothing secret is committed; the mobile bundle contains no secrets (the app's only configuration is the backend base URL).
 - Dependency auditing in CI (`cargo audit` / `cargo deny`; `npm audit`).
-- Audit log for security-relevant events (registration, login failures, password reset, session revocation, token-reuse detection, portfolio reset, account deletion).
+- Audit log for security-relevant events (registration, password reset, session revocation, token-reuse detection, portfolio reset, account deletion). Failed logins are not among them: storing them would let anyone fill the table (M5-10).
 - Paper/real separation: `account_kind = 'PAPER'` is enforced by a database `CHECK` constraint in the MVP, so a real-money account cannot be created by accident.
 
 ## 15. Optional infrastructure: when it is justified
