@@ -15,6 +15,7 @@ mod quantity;
 mod reference;
 mod rounding;
 mod security;
+mod sessions;
 mod text;
 mod trading;
 
@@ -51,6 +52,7 @@ pub use security::{
     EmailAddress, EmailCode, Password, PasswordError, PasswordHash, RefreshToken, RefreshTokenHash,
     next_email_allowed_at, policy,
 };
+pub use sessions::{DeviceLabel, RefreshDecision, RefreshState, SessionEndReason, SessionPosition};
 pub use text::{ChargeScheduleVersion, CompanyKey, DisplayName, ProviderKey, Symbol};
 pub use trading::{
     ChargeBasis, ChargeBreakdown, ChargeComponent, ChargeLine, Fill, SaleResult, Trade, TradeData,

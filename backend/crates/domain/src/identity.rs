@@ -25,19 +25,25 @@ impl UserName {
     /// around, which could make a name look like another one or disturb what is next to it.
     /// Joiners are allowed: several Indian scripts need them.
     pub fn parse(text: &str) -> Result<Self, DomainError> {
-        let name: String = text.nfc().collect();
-        let turns = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-        let is_valid = (1..=MAX_CHARS).contains(&name.chars().count())
-            && name.trim() == name
-            && !name.chars().any(|c| c.is_control() || turns(c));
-        if !is_valid {
-            return Err(DomainError::InvalidText { kind: "UserName" });
-        }
-        Ok(Self(name))
+        short_text("UserName", text).map(Self)
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The text of a [`UserName`], or of something else that users write and read.
+pub(crate) fn short_text(kind: &'static str, text: &str) -> Result<String, DomainError> {
+    let text: String = text.nfc().collect();
+    let turns = |c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let is_valid = (1..=MAX_CHARS).contains(&text.chars().count())
+        && text.trim() == text
+        && !text.chars().any(|c| c.is_control() || turns(c));
+    if is_valid {
+        Ok(text)
+    } else {
+        Err(DomainError::InvalidText { kind })
     }
 }
 
