@@ -58,7 +58,10 @@ export function environment(name, env) {
     if (!env[key]) throw new Error(`${key} is not set. Add it to .env; see .env.example.`);
   }
   for (const key of passwords) result[key] = env[key];
-  // Not required yet. The server checks them, and an empty one is an error.
+  if (name === 'server' && !env.ACCESS_TOKEN_SIGNING_KEY) {
+    throw new Error('ACCESS_TOKEN_SIGNING_KEY is not set. Run `npm run auth:keys` once.');
+  }
+  // The others are optional. The server checks them, and an empty one is an error.
   for (const key of keys) if (env[key] !== undefined) result[key] = env[key];
   result.DATABASE_PORT = env.DATABASE_PORT ?? env.POSTGRES_PORT ?? '5432';
   result.DATABASE_NAME = env.DATABASE_NAME ?? env.POSTGRES_DB ?? 'bullion';

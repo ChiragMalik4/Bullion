@@ -5,17 +5,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use application::ports::{
-    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, OrderUnitOfWork,
-    RegistrationUnitOfWorkFactory,
+    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, NewSession,
+    OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWorkFactory, UserReader,
 };
-use application::test_support::contracts::{self, AccountProviderHarness, PersistenceHarness};
+use application::test_support::contracts::{
+    self, AccountProviderHarness, PersistenceHarness, StoredUser, UserHarness,
+};
 use application::test_support::fakes::{FixedClock, SequentialIds};
 use application::test_support::samples::at;
 use async_trait::async_trait;
-use domain::{AccountId, Balances, Holding, PortfolioId, UserId};
+use domain::{
+    AccountId, AuditEntryId, Balances, Holding, PortfolioId, RefreshTokenHash, RefreshTokenId,
+    SessionId, UserId, WatchlistId,
+};
 use infrastructure::{AccountLimits, Database, PostgresAccounts, VirtualAccountAdapter};
 use sqlx::PgPool;
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 use super::Access;
 use super::postponed::{skip, unless_postponed};
@@ -36,7 +43,7 @@ pub struct PostgresHarness {
 }
 
 /// Lets a few callers at a time wait for a lock in PostgreSQL; the others wait here. The
-/// parallel cases start 50 tasks for the 10 connections of a server, which allows 3 s to get
+/// parallel cases start 50 tasks for the 6 connections of a server, which allows 3 s to get
 /// one. On a busy computer that is too short, because in a development build each login costs
 /// 0.1 to 0.3 s of computing, and a test has a single thread.
 struct Queued {
@@ -122,10 +129,82 @@ impl PersistenceHarness for PostgresHarness {
         LIMITS.lock
     }
 
-    /// The server cannot do this before registration exists.
+    /// Without the other records of a registration, which the server always stores as well.
     async fn prepare_user(&self, id: UserId) {
-        let insert = sqlx::query("INSERT INTO users VALUES ($1)").bind(id.as_uuid());
+        let insert = "INSERT INTO users (id, email, password_hash, adult_declared_at,
+                                         notice_version, notice_accepted_at, created_at)
+                      VALUES ($1, $1 || '@example.com', '$argon2id$none', now(), 'draft-1',
+                              now(), now())";
+        let insert = sqlx::query(insert).bind(id.as_uuid());
         insert.execute(&self.owner).await.unwrap();
+    }
+}
+
+#[async_trait]
+impl UserHarness for PostgresHarness {
+    fn users(&self) -> Arc<dyn UserReader> {
+        Arc::new(self.database.users())
+    }
+
+    /// Read by the owner of the tables: the server has no right to see most of this.
+    async fn stored_user(&self, id: UserId) -> Option<StoredUser> {
+        let id = id.as_uuid();
+        let user = "SELECT password_hash, notice_version FROM users WHERE id = $1";
+        let user: Option<(String, String)> = sqlx::query_as(user)
+            .bind(id)
+            .fetch_optional(&self.owner)
+            .await
+            .unwrap();
+        let watchlists = "SELECT id, name FROM watchlists
+                          WHERE user_id = $1 AND is_default AND position = 0";
+        let watchlists: Vec<(Uuid, String)> = sqlx::query_as(watchlists)
+            .bind(id)
+            .fetch_all(&self.owner)
+            .await
+            .unwrap();
+        type SessionRow = (Uuid, OffsetDateTime, OffsetDateTime, Uuid, Vec<u8>);
+        let sessions = "SELECT s.id, s.created_at, s.expires_at, t.id, t.token_hash
+                        FROM auth_sessions s JOIN refresh_tokens t ON t.session_id = s.id
+                        WHERE s.user_id = $1 AND t.issued_at = s.created_at";
+        let sessions: Vec<SessionRow> = sqlx::query_as(sessions)
+            .bind(id)
+            .fetch_all(&self.owner)
+            .await
+            .unwrap();
+        let records = "SELECT id, request_id, created_at FROM audit_log
+                       WHERE actor_user_id = $1 AND action = 'USER_REGISTERED'";
+        let records: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(records)
+            .bind(id)
+            .fetch_all(&self.owner)
+            .await
+            .unwrap();
+        let (password_hash, notice_version) = user?;
+        Some(StoredUser {
+            password_hash,
+            notice_version,
+            watchlists: watchlists
+                .into_iter()
+                .map(|(id, name)| (WatchlistId::from_uuid(id), name))
+                .collect(),
+            sessions: sessions
+                .into_iter()
+                .map(|(id, created_at, expires_at, token, hash)| NewSession {
+                    id: SessionId::from_uuid(id),
+                    created_at,
+                    expires_at,
+                    refresh_token_id: RefreshTokenId::from_uuid(token),
+                    refresh_token_hash: RefreshTokenHash::from_bytes(hash.try_into().unwrap()),
+                })
+                .collect(),
+            records: records
+                .into_iter()
+                .map(|(id, request_id, created_at)| RegistrationRecord {
+                    id: AuditEntryId::from_uuid(id),
+                    request_id,
+                    created_at,
+                })
+                .collect(),
+        })
     }
 }
 
@@ -161,6 +240,7 @@ mod account_persistence {
     use super::*;
     application::account_persistence_contract!(run_possible);
     application::trading_persistence_contract!(run_possible);
+    application::user_registration_contract!(run_possible);
 }
 
 mod account_provider {

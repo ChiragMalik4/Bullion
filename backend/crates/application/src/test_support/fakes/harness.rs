@@ -12,11 +12,12 @@ use crate::UnavailableReason;
 use crate::ports::{
     AccountPersistence, AccountProvider, CandleRequest, ExecutionProvider, HistoricalDataProvider,
     IdGenerator as _, InstrumentProvider, LiveMarketDataProvider, MarketEvent, ProviderErrorKind,
-    RegistrationUnitOfWorkFactory,
+    RegistrationUnitOfWorkFactory, UserReader,
 };
 use crate::test_support::contracts::{
     AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
-    InstrumentHarness, LiveHarness, PersistenceHarness, TradingHarness, UnavailableHarness,
+    InstrumentHarness, LiveHarness, PersistenceHarness, StoredUser, TradingHarness,
+    UnavailableHarness, UserHarness,
 };
 use crate::test_support::samples::{at, catalogue, depth_update, minute_candles, quote_update};
 
@@ -80,6 +81,29 @@ impl PersistenceHarness for FakeHarness {
 
     async fn prepare_user(&self, id: UserId) {
         self.store.add_user(id);
+    }
+}
+
+#[async_trait]
+impl UserHarness for FakeHarness {
+    fn users(&self) -> Arc<dyn UserReader> {
+        Arc::new(self.store.clone())
+    }
+
+    async fn stored_user(&self, id: UserId) -> Option<StoredUser> {
+        let mut registered = self.store.registered().into_iter();
+        let found = registered.find(|r| r.user.id == id)?;
+        Some(StoredUser {
+            password_hash: found.user.password_hash.reveal().to_owned(),
+            notice_version: found.user.notice_version.to_owned(),
+            watchlists: found
+                .watchlists
+                .iter()
+                .map(|w| (w.id, w.name.to_owned()))
+                .collect(),
+            sessions: found.sessions,
+            records: found.records,
+        })
     }
 }
 

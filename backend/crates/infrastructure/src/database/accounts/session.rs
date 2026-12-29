@@ -102,7 +102,7 @@ impl Session {
     }
 }
 
-pub(super) async fn in_time<T>(
+async fn in_time<T>(
     limit: Duration,
     name: &'static str,
     operation: impl Future<Output = Result<T, Failure>>,

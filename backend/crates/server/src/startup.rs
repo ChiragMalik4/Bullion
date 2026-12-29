@@ -194,7 +194,7 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 16] {
         (DATABASE_NAME, name.value.clone(), name.is_default),
         secret(DATABASE_PASSWORD, Some(&database.password)),
         choice(EMAIL_SENDER, config.email),
-        secret(ACCESS_TOKEN_SIGNING_KEY, keys.signing.as_ref()),
+        secret(ACCESS_TOKEN_SIGNING_KEY, Some(&keys.signing)),
         secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, keys.extra_public.as_ref()),
         secret(EMAIL_CODE_HMAC_KEY, keys.codes.as_ref()),
         (
@@ -254,8 +254,9 @@ mod tests {
     #[test]
     fn refusals_of_later_phases_have_a_clear_message() {
         let message = |error| {
-            let password = |name: &str| (name == DATABASE_PASSWORD).then(|| "secret".into());
-            let config = Config::load(password).unwrap();
+            let required = [DATABASE_PASSWORD, ACCESS_TOKEN_SIGNING_KEY];
+            let set = |name: &str| required.contains(&name).then(|| "secret".into());
+            let config = Config::load(set).unwrap();
             StartupError::Composition(Box::new(config), error).to_string()
         };
         let refused = |error| message(CompositionError::Refused(error));

@@ -8,6 +8,7 @@ mod postponed;
 mod repositories;
 mod session;
 mod transaction;
+mod users;
 
 use std::time::Duration;
 
@@ -19,10 +20,13 @@ use async_trait::async_trait;
 use domain::{AccountId, Balances, Holding, PortfolioId};
 use sqlx::PgPool;
 
+use self::error::Failure;
 use self::repositories::read_balances;
-use self::session::{Session, in_time};
+use self::session::Session;
 use self::transaction::{AccountTransaction, RegistrationTransaction};
+pub use self::users::PostgresUsers;
 use super::Database;
+use super::reading::Reads;
 
 /// How long the adapter waits before it gives up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +51,16 @@ impl Default for AccountLimits {
 /// may receive it, each as the port it needs.
 #[derive(Clone)]
 pub struct PostgresAccounts {
-    pool: PgPool,
+    transactions: PgPool,
+    reads: Reads,
     limits: AccountLimits,
 }
 
 impl Database {
     pub fn accounts(&self, limits: AccountLimits) -> PostgresAccounts {
         PostgresAccounts {
-            pool: self.pool.clone(),
+            transactions: self.transactions.clone(),
+            reads: self.reads.clone(),
             limits,
         }
     }
@@ -62,7 +68,7 @@ impl Database {
 
 impl PostgresAccounts {
     async fn begin(&self, id: AccountId) -> Result<AccountTransaction, AccountError> {
-        let session = Session::begin(&self.pool, self.limits).await?;
+        let session = Session::begin(&self.transactions, self.limits).await?;
         AccountTransaction::lock(session, id).await
     }
 }
@@ -88,8 +94,9 @@ impl AccountPersistence for PostgresAccounts {
         account_id: AccountId,
         portfolio_id: PortfolioId,
     ) -> Result<Balances, AccountError> {
-        let read = read_balances(&self.pool, account_id, portfolio_id);
-        let balances = in_time(self.limits.answer, "read balances", read).await?;
+        let read = async |c: &mut _| read_balances(c, account_id, portfolio_id).await;
+        let balances = self.reads.read(self.limits.answer, read).await;
+        let balances = balances.map_err(|error| Failure::from(error).explain("read balances"))?;
         balances.ok_or(AccountError::NotFound)
     }
 
@@ -105,7 +112,7 @@ impl AccountPersistence for PostgresAccounts {
 #[async_trait]
 impl RegistrationUnitOfWorkFactory for PostgresAccounts {
     async fn begin(&self) -> Result<Box<dyn RegistrationUnitOfWork>, UnitOfWorkError> {
-        let session = Session::begin(&self.pool, self.limits).await;
+        let session = Session::begin(&self.transactions, self.limits).await;
         let session = session.map_err(|_| UnitOfWorkError::Unavailable)?;
         Ok(Box::new(RegistrationTransaction::new(session)))
     }

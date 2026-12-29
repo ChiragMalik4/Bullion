@@ -156,7 +156,7 @@ impl<R: Fn(&str) -> Option<OsString>> Reader<R> {
         })
     }
 
-    fn required<T>(
+    pub fn required<T>(
         &mut self,
         setting: &'static str,
         accepted: &str,

@@ -125,6 +125,25 @@ export const PROBES = [
   ['A reset reaches trades', 'RESET', 'tx.store().trades();', NO_METHOD],
   ['Registration reaches existing accounts', 'REGISTRATION', 'tx.store();', NO_METHOD],
   ['Registration reaches orders', 'REGISTRATION', 'tx.orders();', NO_METHOD],
+  [
+    'Registration creates a session before its user',
+    'REGISTRATION',
+    'tx.new_user().insert_session(session);',
+    NO_METHOD,
+  ],
+  [
+    'Registration creates a watchlist before its user',
+    'REGISTRATION',
+    'tx.new_user().insert_watchlist(watchlist);',
+    NO_METHOD,
+  ],
+  [
+    'Registration reads users in its transaction',
+    'REGISTRATION',
+    'tx.new_user().find_profile(user.id);',
+    NO_METHOD,
+  ],
+  ['The account provider creates a user', 'PROVIDER', 'new_account.insert_user(user);', NO_METHOD],
 ].map(([rule, place, code, error]) => ({ rule, place, code, error }));
 
 /**

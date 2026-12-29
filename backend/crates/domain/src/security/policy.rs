@@ -46,6 +46,8 @@ pub const ACCESS_TOKEN_LIFETIME: Duration = Duration::minutes(15);
 /// How far in the future a token may have been issued, for a corrected clock.
 pub const ACCESS_TOKEN_CLOCK_TOLERANCE: Duration = Duration::seconds(60);
 pub const ACCESS_TOKEN_MAX_BYTES: usize = 1_024;
+/// How long a session lasts without being used (ADR-0006).
+pub const SESSION_LIFETIME: Duration = Duration::days(30);
 /// How long an extra public key may still be accepted, counted from the start of the server.
 pub const EXTRA_KEY_MAX_LIFETIME: Duration = Duration::hours(24);
 
@@ -104,6 +106,7 @@ mod tests {
         assert_eq!(ACCESS_TOKEN_LIFETIME.whole_seconds(), 900);
         assert_eq!(ACCESS_TOKEN_CLOCK_TOLERANCE.whole_seconds(), 60);
         assert_eq!(ACCESS_TOKEN_MAX_BYTES, 1_024);
+        assert_eq!(SESSION_LIFETIME.whole_days(), 30);
         assert_eq!(EXTRA_KEY_MAX_LIFETIME.whole_hours(), 24);
         assert_eq!(CODE_LIFETIME.whole_seconds(), 600);
         let seconds = |limit: Limit| (limit.count, limit.period.whole_seconds());

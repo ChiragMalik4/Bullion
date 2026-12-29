@@ -12,21 +12,18 @@ use super::{Fixture, with_routes};
 use crate::health::CheckName;
 use crate::problem::ProblemCode;
 
-const OPEN: [&str; 4] = [
+const OPEN: [&str; 5] = [
     "CheckName",
     "FeatureName",
+    "InvalidFieldCode",
     "ProblemCode",
     "UnavailableReason",
 ];
-const BARE: [(&str, &str); 3] = [
-    ("400", "BareBadRequest"),
-    ("414", "BareUriTooLong"),
-    ("431", "BareHeadersTooLarge"),
-];
+const BARE: [(&str, &str); 2] = [("414", "BareUriTooLong"), ("431", "BareHeadersTooLarge")];
 /// The largest whole number that JavaScript represents exactly.
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
-fn document() -> Value {
+pub(super) fn document() -> Value {
     serde_json::from_str(&crate::openapi_json().unwrap()).unwrap()
 }
 
@@ -47,6 +44,11 @@ fn operations(document: &Value) -> Vec<(String, &Value)> {
         }
     }
     found
+}
+
+fn sorted(mut names: Vec<&str>) -> Vec<&str> {
+    names.sort_unstable();
+    names
 }
 
 /// Follows a reference into the components.
@@ -84,7 +86,13 @@ fn nothing_becomes_public_by_accident() {
     let document = document();
     let found = operations(&document);
     let names: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["get /health", "get /ready"]);
+    let expected = [
+        "get /api/v1/me",
+        "post /api/v1/auth/register",
+        "get /health",
+        "get /ready",
+    ];
+    assert_eq!(sorted(names), sorted(expected.to_vec()));
     let schemas = [
         "CheckName",
         "CheckStatus",
@@ -93,13 +101,20 @@ fn nothing_becomes_public_by_accident() {
         "FeatureStatus",
         "Health",
         "HealthStatus",
+        "InvalidField",
+        "InvalidFieldCode",
         "Problem",
         "ProblemCode",
         "Readiness",
         "ReadinessCheck",
+        "RegisterRequest",
+        "Registration",
         "RequestId",
         "ServerStatus",
+        "TokenType",
+        "Tokens",
         "UnavailableReason",
+        "User",
     ];
     assert_eq!(keys(&document["components"]["schemas"]), schemas);
     assert_eq!(keys(&document["info"]), ["description", "title", "version"]);
@@ -201,12 +216,19 @@ fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
     use ProblemCode as Code;
     match last {
         None => Some(Code::MalformedRequest),
-        Some(Code::MalformedRequest) => Some(Code::NotFound),
+        Some(Code::MalformedRequest) => Some(Code::Unauthenticated),
+        Some(Code::Unauthenticated) => Some(Code::TokenExpired),
+        Some(Code::TokenExpired) => Some(Code::NotFound),
         Some(Code::NotFound) => Some(Code::MethodNotAllowed),
         Some(Code::MethodNotAllowed) => Some(Code::RequestTimeout),
-        Some(Code::RequestTimeout) => Some(Code::PayloadTooLarge),
+        Some(Code::RequestTimeout) => Some(Code::EmailAlreadyRegistered),
+        Some(Code::EmailAlreadyRegistered) => Some(Code::PayloadTooLarge),
         Some(Code::PayloadTooLarge) => Some(Code::UnsupportedMediaType),
-        Some(Code::UnsupportedMediaType) => Some(Code::Internal),
+        Some(Code::UnsupportedMediaType) => Some(Code::ValidationFailed),
+        Some(Code::ValidationFailed) => Some(Code::RateLimited),
+        Some(Code::RateLimited) => Some(Code::ServiceUnavailable),
+        Some(Code::ServiceUnavailable) => Some(Code::CommitOutcomeUnknown),
+        Some(Code::CommitOutcomeUnknown) => Some(Code::Internal),
         Some(Code::Internal) => None,
     }
 }
@@ -281,12 +303,39 @@ fn every_operation_describes_the_shared_parts() {
             let bare = resolve(&document, &responses[status]);
             assert_eq!(keys(bare), ["description"], "{name} {status}");
         }
+        // With a body, `400` has two forms, and only one of them has a request ID.
+        let bad_request = match operation.get("requestBody") {
+            None => "BareBadRequest",
+            Some(_) => "BadRequest",
+        };
+        let expected = json!({ "$ref": format!("#/components/responses/{bad_request}") });
+        assert_eq!(responses["400"], expected, "{name}");
+        let bad_request = resolve(&document, &expected);
+        assert!(bad_request.get("headers").is_none(), "{name}");
+        let description = bad_request["description"].as_str().unwrap();
+        assert!(
+            description
+                .to_lowercase()
+                .contains("no body and no `x-request-id`")
+        );
+        for status in ["408", "413", "415"] {
+            let has_body = operation.get("requestBody").is_some();
+            assert_eq!(responses.get(status).is_some(), has_body, "{name} {status}");
+        }
         for (status, response) in responses.as_object().unwrap() {
-            if BARE.iter().any(|(bare, _)| bare == status) {
+            if status == "400" || BARE.iter().any(|(bare, _)| bare == status) {
                 continue;
             }
             let response = resolve(&document, response);
-            assert_eq!(response["headers"], header, "{name} {status}");
+            let id = &response["headers"]["X-Request-Id"];
+            assert_eq!(id, &header["X-Request-Id"], "{name} {status}");
+            let is_problem = response["content"]
+                .get("application/problem+json")
+                .is_some();
+            let has = |header: &str| response["headers"].get(header).is_some();
+            assert_eq!(has("WWW-Authenticate"), status == "401", "{name} {status}");
+            let can_wait = is_problem && (status == "429" || status == "503");
+            assert_eq!(has("Retry-After"), can_wait, "{name} {status}");
             let problem = json!({ "$ref": "#/components/schemas/Problem" });
             for (content_type, content) in response["content"].as_object().unwrap() {
                 let is_problem = content["schema"] == problem;
@@ -319,6 +368,49 @@ fn both_answers_of_ready_are_described() {
     }
 }
 
+#[test]
+fn only_operations_with_an_owner_need_a_token() {
+    let document = document();
+    let scheme = &document["components"]["securitySchemes"]["AccessToken"];
+    assert_eq!(
+        (&scheme["type"], &scheme["scheme"]),
+        (&json!("http"), &json!("bearer"))
+    );
+    assert!(document.get("security").is_none());
+    for (name, operation) in operations(&document) {
+        let needs_token = operation.get("security").is_some();
+        assert_eq!(needs_token, name == "get /api/v1/me", "{name}");
+        assert_eq!(
+            operation["responses"].get("401").is_some(),
+            needs_token,
+            "{name}"
+        );
+        if needs_token {
+            assert_eq!(operation["security"], json!([{ "AccessToken": [] }]));
+        }
+    }
+}
+
+#[test]
+fn a_registration_describes_its_fields() {
+    let document = document();
+    let body = &document["paths"]["/api/v1/auth/register"]["post"]["requestBody"];
+    assert_eq!(body["required"], true);
+    let schema = resolve(&document, &body["content"]["application/json"]["schema"]);
+    let required = ["adult_declaration", "email", "notice_version", "password"];
+    let found: Vec<_> = schema["required"].as_array().unwrap().iter().collect();
+    let found = found.iter().map(|name| name.as_str().unwrap()).collect();
+    assert_eq!(sorted(found), required);
+    let limits = |field: &str| {
+        let field = &schema["properties"][field];
+        (field["minLength"].as_u64(), field["maxLength"].as_u64())
+    };
+    // The numbers of the policy (ADR-0010).
+    assert_eq!(limits("password"), (Some(15), Some(128)));
+    assert_eq!(limits("email"), (None, Some(254)));
+    assert_eq!(limits("display_name"), (Some(1), Some(50)));
+}
+
 /// Compares a value with a schema. Stricter than JSON Schema in one way: a field that is not
 /// described is refused. `x-extensible-enum` is open, so it only needs to be a string.
 fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) {
@@ -334,7 +426,7 @@ fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) 
     match schema["type"].as_str().unwrap() {
         "object" => {
             let properties = schema["properties"].as_object().unwrap();
-            for name in schema["required"].as_array().unwrap() {
+            for name in schema["required"].as_array().unwrap_or(&vec![]) {
                 let name = name.as_str().unwrap();
                 assert!(value.get(name).is_some(), "{place}/{name} is missing");
             }
@@ -369,6 +461,7 @@ fn assert_matches(document: &Value, schema: &Value, value: &Value, place: &str) 
                 "{place}: {number}"
             );
         }
+        "boolean" => assert!(value.is_boolean(), "{place}: {value}"),
         other => panic!("{place}: teach this test the type {other}"),
     }
 }
@@ -383,6 +476,7 @@ fn an_open_enum_accepts_any_string_and_a_closed_one_only_its_values() {
     for (name, known) in [
         ("CheckName", "PROVIDER_CONFIGURATION"),
         ("FeatureName", "TRADING"),
+        ("InvalidFieldCode", "TOO_SHORT"),
         ("ProblemCode", "NOT_FOUND"),
         ("UnavailableReason", "STARTING"),
     ] {
@@ -404,7 +498,7 @@ fn an_open_enum_accepts_any_string_and_a_closed_one_only_its_values() {
 }
 
 /// Status, content type, header and body are those of the described response.
-fn assert_described(document: &Value, response: &Value, reply: &Reply) {
+pub(super) fn assert_described(document: &Value, response: &Value, reply: &Reply) {
     let response = resolve(document, response);
     let content = response["content"].as_object().unwrap();
     let content_type = reply.header("content-type").unwrap();

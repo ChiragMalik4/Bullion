@@ -1,6 +1,8 @@
 use application::MarketDataMode;
+use sqlx::PgConnection;
 use time::OffsetDateTime;
 
+use super::reading::READ_LIMIT;
 use super::{Database, DatabaseError};
 
 const SIMULATED: &str = "SIMULATED";
@@ -9,9 +11,12 @@ const REAL: &str = "REAL";
 impl Database {
     /// The mode this database was created for, or `None` if it was never used.
     pub async fn recorded_mode(&self) -> Result<Option<MarketDataMode>, DatabaseError> {
-        let mode = sqlx::query_scalar!("SELECT mode FROM market_data_mode")
-            .fetch_optional(&self.pool)
-            .await?;
+        let read = async |connection: &mut PgConnection| {
+            sqlx::query_scalar!("SELECT mode FROM market_data_mode")
+                .fetch_optional(connection)
+                .await
+        };
+        let mode = self.reads.read(READ_LIMIT, read).await?;
         match mode.as_deref() {
             None => Ok(None),
             Some(SIMULATED) => Ok(Some(MarketDataMode::Simulated)),
@@ -37,7 +42,7 @@ impl Database {
             name,
             now
         )
-        .execute(&self.pool)
+        .execute(&self.transactions)
         .await?;
         self.recorded_mode().await?.ok_or(DatabaseError::Unexpected)
     }

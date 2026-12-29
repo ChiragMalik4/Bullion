@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use application::ports::{
     AccessTokens, Clock, CodeHasher, EmailSender, HistoricalDataProvider, IdGenerator,
-    LiveMarketDataProvider, PasswordHasher, PasswordHasherError, SecretGenerator,
+    LiveMarketDataProvider, PasswordHasherError,
 };
 use application::{
-    ApprovalError, ApprovedProviders, DataModeViolation, Providers, RateLimiter, ReadinessService,
+    ApprovalError, ApprovedProviders, AuthenticationService, DataModeViolation, ProfileService,
+    Providers, RateLimiter, ReadinessService, RegistrationPorts, RegistrationService,
     RequestIdService,
 };
 use domain::DomainError;
@@ -62,30 +63,21 @@ impl From<DatabaseError> for CompositionError {
 pub struct Services {
     pub readiness: Arc<ReadinessService>,
     pub request_ids: RequestIdService,
-    #[expect(
-        dead_code,
-        reason = "registration (M4 of Phase 3) is the first to use it"
-    )]
-    pub security: Security,
+    pub authentication: AuthenticationService,
+    pub registration: RegistrationService,
+    pub profiles: ProfileService,
+    #[expect(dead_code, reason = "email verification (M6 of Phase 3) uses it")]
+    pub emails: EmailCodes,
     /// For watching and closing it, not for handlers.
     pub database: Database,
 }
 
-/// What the services of the coming milestones need. Made at every start, so that an unusable
-/// key is noticed at once.
-#[expect(
-    dead_code,
-    reason = "registration (M4 of Phase 3) is the first to use it"
-)]
-pub struct Security {
-    pub passwords: Arc<dyn PasswordHasher>,
-    pub secrets: Arc<dyn SecretGenerator>,
-    pub limiter: Arc<RateLimiter>,
-    /// `None` without the key. M4 makes it required.
-    pub tokens: Option<Arc<dyn AccessTokens>>,
-    /// `None` without the key. M6 makes it required.
+/// What email verification needs. Made at every start, so that an unusable key is noticed at
+/// once. Each is `None` without its setting; M6 makes the key required.
+#[expect(dead_code, reason = "email verification (M6 of Phase 3) uses it")]
+pub struct EmailCodes {
     pub codes: Option<Arc<dyn CodeHasher>>,
-    pub emails: Option<Arc<dyn EmailSender>>,
+    pub sender: Option<Arc<dyn EmailSender>>,
 }
 
 /// Connects to the database and checks it, makes the configured adapters, has them approved
@@ -93,7 +85,13 @@ pub struct Security {
 pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     let clock = Arc::new(SystemClock);
     let ids = Arc::new(UuidV7Generator);
-    let security = security(config, clock.clone(), ids.clone()).await?;
+    let keys = keys(&config.keys, clock.clone()).map_err(CompositionError::Settings)?;
+    let emails = EmailCodes {
+        codes: keys.codes,
+        sender: emails(config, ids.clone())?,
+    };
+    let passwords = Argon2PasswordHasher::start().await;
+    let passwords = Arc::new(passwords.map_err(CompositionError::PasswordHasher)?);
     let mode = config.mode.value;
     let database = Database::connect(DatabaseAccess {
         port: config.database.port.value,
@@ -115,33 +113,30 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
             return Err(CompositionError::Refused(refused));
         }
     }
+    let registration = RegistrationPorts {
+        transactions: Arc::new(database.accounts(AccountLimits::default())),
+        passwords,
+        tokens: keys.tokens.clone(),
+        secrets: Arc::new(SystemSecrets),
+        ids: ids.clone(),
+        clock,
+    };
+    let limiter = RateLimiter::new(Arc::new(SystemMonotonicClock::start()));
     Ok(Services {
+        registration: RegistrationService::new(&approved, registration),
+        profiles: ProfileService::new(Arc::new(database.users())),
+        authentication: AuthenticationService::new(keys.tokens, Arc::new(limiter)),
         database,
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
         request_ids: RequestIdService::new(ids),
-        security,
-    })
-}
-
-async fn security(
-    config: &Config,
-    clock: Arc<dyn Clock>,
-    ids: Arc<dyn IdGenerator>,
-) -> Result<Security, CompositionError> {
-    let (tokens, codes) = keys(&config.keys, clock).map_err(CompositionError::Settings)?;
-    let emails = emails(config, ids)?;
-    let passwords = Argon2PasswordHasher::start().await;
-    Ok(Security {
-        passwords: Arc::new(passwords.map_err(CompositionError::PasswordHasher)?),
-        secrets: Arc::new(SystemSecrets),
-        limiter: Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start()))),
-        tokens,
-        codes,
         emails,
     })
 }
 
-type Keyed = (Option<Arc<dyn AccessTokens>>, Option<Arc<dyn CodeHasher>>);
+struct Keyed {
+    tokens: Arc<dyn AccessTokens>,
+    codes: Option<Arc<dyn CodeHasher>>,
+}
 
 /// Makes the adapters that need a key, and reports every key that cannot be used.
 fn keys(keys: &KeySettings, clock: Arc<dyn Clock>) -> Result<Keyed, Vec<SettingError>> {
@@ -155,25 +150,20 @@ fn keys(keys: &KeySettings, clock: Arc<dyn Clock>) -> Result<Keyed, Vec<SettingE
     };
     let mut tokens: Option<Arc<dyn AccessTokens>> = None;
     let extra = keys.extra_public.as_ref().map(Secret::reveal);
-    if let Some(signing) = &keys.signing {
-        match Ed25519AccessTokens::new(signing.reveal(), extra, clock) {
-            Ok(adapter) => tokens = Some(Arc::new(adapter)),
-            Err(AccessTokenKeyError::Signing(problem)) => {
-                report(ACCESS_TOKEN_SIGNING_KEY, refusal(problem), KEY_FORM);
-            }
-            Err(AccessTokenKeyError::Extra(problem)) => {
-                let setting = ACCESS_TOKEN_EXTRA_PUBLIC_KEYS;
-                report(setting, refusal(problem), EXTRA_KEYS_FORM);
-            }
+    match Ed25519AccessTokens::new(keys.signing.reveal(), extra, clock) {
+        Ok(adapter) => tokens = Some(Arc::new(adapter)),
+        Err(AccessTokenKeyError::Signing(problem)) => {
+            report(ACCESS_TOKEN_SIGNING_KEY, refusal(problem), KEY_FORM);
         }
-    } else if extra.is_some() {
-        let problem = Problem::Refused("set without ACCESS_TOKEN_SIGNING_KEY");
-        report(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, problem, EXTRA_KEYS_FORM);
+        Err(AccessTokenKeyError::Extra(problem)) => {
+            let setting = ACCESS_TOKEN_EXTRA_PUBLIC_KEYS;
+            report(setting, refusal(problem), EXTRA_KEYS_FORM);
+        }
     }
     let mut codes: Option<Arc<dyn CodeHasher>> = None;
     if let Some(key) = &keys.codes {
         // A key has one written form, so equal keys are equal texts.
-        if keys.signing.as_ref() == Some(key) {
+        if keys.signing == *key {
             let problem = Problem::Refused("the same key as ACCESS_TOKEN_SIGNING_KEY");
             report(EMAIL_CODE_HMAC_KEY, problem, KEY_FORM);
         } else {
@@ -183,10 +173,9 @@ fn keys(keys: &KeySettings, clock: Arc<dyn Clock>) -> Result<Keyed, Vec<SettingE
             }
         }
     }
-    if errors.is_empty() {
-        Ok((tokens, codes))
-    } else {
-        Err(errors)
+    match tokens {
+        Some(tokens) if errors.is_empty() => Ok(Keyed { tokens, codes }),
+        _ => Err(errors),
     }
 }
 

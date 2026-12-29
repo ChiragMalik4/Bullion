@@ -62,6 +62,16 @@ test('a missing password is reported by name', () => {
   }
 });
 
+test('only the server needs the signing key, and the message says how to make one', () => {
+  const { ACCESS_TOKEN_SIGNING_KEY: _, ...without } = ENV;
+  for (const env of [without, { ...ENV, ACCESS_TOKEN_SIGNING_KEY: '' }]) {
+    assert.throws(() => environment('server', env), {
+      message: 'ACCESS_TOKEN_SIGNING_KEY is not set. Run `npm run auth:keys` once.',
+    });
+    for (const name of ['migrate', 'test', 'prepare']) environment(name, env);
+  }
+});
+
 test('no password is an argument', () => {
   const args = Object.values(COMMANDS).flatMap(({ first = [], cargo }) => [...first, ...cargo]);
   assert.ok(args.every((arg) => !/password|key|postgres:\/\//i.test(arg)));

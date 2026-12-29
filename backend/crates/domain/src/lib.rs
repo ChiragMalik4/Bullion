@@ -5,6 +5,7 @@
 
 mod accounts;
 mod error;
+mod identity;
 mod ids;
 mod market;
 mod money;
@@ -18,13 +19,15 @@ mod text;
 mod trading;
 
 pub use accounts::{
-    Balances, ClosingQuote, Holding, HoldingData, LedgerEntry, LedgerEntryData, LedgerEntryKind,
-    Portfolio, PortfolioData, PortfolioStatus,
+    Balances, ClosingQuote, Holding, HoldingData, INITIAL_CAPITAL, LedgerEntry, LedgerEntryData,
+    LedgerEntryKind, Portfolio, PortfolioData, PortfolioStatus,
 };
 pub use error::DomainError;
+pub use identity::{FIRST_WATCHLIST_NAME, NOTICE_VERSION, UserName};
 pub use ids::{
-    AccountId, ClientOrderId, CompanyId, InstrumentId, LedgerEntryId, OrderEventId, OrderId,
-    PortfolioId, SecurityId, SessionId, TokenId, TradeId, UserId,
+    AccountId, AuditEntryId, ClientOrderId, CompanyId, InstrumentId, LedgerEntryId, OrderEventId,
+    OrderId, PortfolioId, RefreshTokenId, SecurityId, SessionId, TokenId, TradeId, UserId,
+    WatchlistId,
 };
 pub use market::{
     Candle, CandleSeries, Candles, Depth, DepthBook, DepthLevel, DepthUpdate, Freshness,

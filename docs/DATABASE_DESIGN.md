@@ -107,7 +107,7 @@ Consequences:
 
 **`users`**
 
-**As built in M2 (M2-2):** only `id`, which accounts refer to. The server has no right on the table. The other columns follow with registration in M4.
+**As built in M4 (M4-5, `0004_registration.sql`):** all columns below except `status`, `updated_at` and `last_login_at`, which nothing uses yet. The server may insert, and read only the columns that `/me` needs, never the password hash ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)).
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -115,16 +115,21 @@ Consequences:
 | `email` | `text` | NOT NULL; stored as entered; uniqueness on `lower(email)`. ASCII only, at most 254 bytes, so `lower(email)` equals the comparison value of `domain` ([ADR-0010](adr/0010-security-policy.md#email-addresses)) |
 | `email_verified_at` | `timestamptz` | NULL until verified; orders are refused while it is NULL |
 | `password_hash` | `text` | NOT NULL; Argon2id PHC string |
-| `display_name` | `text` | NULL; optional |
+| `display_name` | `text` | NULL; optional; 1 to 50 characters |
+| `adult_declared_at` | `timestamptz` | NOT NULL; when the user declared to be 18 or older |
+| `notice_version` | `text` | NOT NULL; the accepted notice, 1 to 40 characters |
+| `notice_accepted_at` | `timestamptz` | NOT NULL |
 | `status` | `text` | `ACTIVE` \| `DISABLED` |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL |
 | `last_login_at` | `timestamptz` | NULL |
 
 Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A user may be signed in on several devices at once; nothing here ties an account to a device.
 
-**Declaration and notice (Confirmed: OQ-044, P3-D10).** Registration stores that the user declared to be 18 or older, the version of the accepted notice, and the time of acceptance. No date of birth is stored. Whether these are columns of `users` or a table of their own is settled in the plan of M4. Account deletion removes them, unless legal review requires otherwise (§4.8).
+**Declaration and notice (Confirmed: OQ-044, P3-D10).** Registration stores that the user declared to be 18 or older, the version of the accepted notice, and the time of acceptance. No date of birth is stored. They are columns of `users` (M4-5). Account deletion removes them, unless legal review requires otherwise (§4.8).
 
 **`auth_sessions`** (one row per login, so one per device)
+
+**As built in M4:** `id`, `user_id`, `created_at` and `expires_at`. The server may only insert. The other columns follow with login in M5.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -139,6 +144,8 @@ Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A u
 Index: `(user_id)`.
 
 **`refresh_tokens`** (each rotation within a session)
+
+**As built in M4:** without `used_at`, and with exactly one token for each session. The server may only insert. Rotation, and the rule below, follow in M5.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -300,7 +307,7 @@ The limits of 10 lists and 50 entries (Confirmed, OQ-019) are enforced in the ap
 - The default list can be renamed, and deleted if the user has another one. The remaining list with the lowest `position` then becomes the default in the same transaction.
 - The last remaining list cannot be deleted, except together with the user (§4.8).
 
-The index guarantees at most one default; the application guarantees that there is always one. It creates, deletes, reorders and changes the default while it holds the lock on the user's row, so parallel requests can neither remove the last list nor leave the user without a default. The columns and keys in this section are the Proposed way to enforce the confirmed rules.
+The index guarantees at most one default; the application guarantees that there is always one. It creates, deletes, reorders and changes the default while it holds the lock on the user's row, so parallel requests can neither remove the last list nor leave the user without a default. The columns and keys in this section are the Proposed way to enforce the confirmed rules, except those of `watchlists` itself, which M4 created (M4-5). It has only `created_at` of the timestamps, and the server may only insert.
 
 ### 4.4 Accounts module
 
@@ -525,6 +532,8 @@ Ticks are **not** persisted in the MVP (Proposed, OQ-027).
 **`audit_log`** (append-only)
 
 `id uuid PK`, `actor_user_id uuid NULL` (NULL for system), `action text` (for example `USER_REGISTERED`, `LOGIN_FAILED`, `REFRESH_TOKEN_REUSE_DETECTED`, `ACCOUNT_DELETED`, `ORDER_REJECTED`), `entity_type text`, `entity_id uuid NULL`, `metadata jsonb` (no secrets, no passwords, minimal personal data), `request_id text`, `created_at timestamptz`. Index `(actor_user_id, created_at DESC)`, `(action, created_at DESC)`. The retention period is subject to legal review. `actor_user_id` is itself an identity link and is cleared on account deletion (§4.8).
+
+**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. Later milestones add what their events need.
 
 Order transitions are audited in `order_events` and money in `cash_ledger_entries`; `audit_log` covers security and administrative events, so the same fact is not recorded twice.
 

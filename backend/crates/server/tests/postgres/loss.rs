@@ -58,6 +58,24 @@ async fn a_lost_database_is_reported_and_found_again(pool: PgPool) {
     db.unused().await;
 }
 
+/// The lines of the server go silent and never come back, while new ones work: nothing tells
+/// the server about it. It must not report a lost database for as long as TCP waits.
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn the_server_recovers_from_a_connection_that_never_answers_again(pool: PgPool) {
+    let db = Db::new(pool);
+    let relay = Relay::to(&db.port);
+    let server = db.start(&[("DATABASE_PORT", &relay.port)]);
+    wait_for(&server, 200);
+    relay.lose_connections();
+    wait_for(&server, 503);
+    wait_for(&server, 200);
+    assert!(relay.given_up() >= 1);
+    server.kill();
+    relay.set(Line::Closed);
+    db.unused().await;
+}
+
 /// Without a database there is nothing to wait for. Only Unix can send the signal.
 #[cfg(unix)]
 #[sqlx::test(migrations = "../../migrations")]

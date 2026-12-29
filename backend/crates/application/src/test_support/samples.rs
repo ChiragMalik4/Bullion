@@ -1,23 +1,28 @@
 //! Valid records to test with. Companies, symbols and prices are invented.
 
 use domain::{
-    AccountId, Balances, Candle, CandleSeries, Candles, CatalogueData, ChargeBasis,
+    AccountId, AuditEntryId, Balances, Candle, CandleSeries, Candles, CatalogueData, ChargeBasis,
     ChargeBreakdown, ChargeComponent, ChargeLine, ChargeScheduleVersion, ClientOrderId,
     ClosingQuote, CompanyKey, CompanyRecord, DepthBook, DepthLevel, DepthUpdate, DisplayName,
-    Exchange, Fill, Freshness, Holding, HoldingData, IndexRecord, InstrumentCatalogue,
-    InstrumentId, Interval, Isin, LedgerEntry, LedgerEntryData, LedgerEntryId, LedgerEntryKind,
-    ListingRecord, ListingStatus, MarketSession, Money, NewOrder, Order, OrderEvent, OrderEventId,
-    OrderId, OrderType, Origin, Portfolio, PortfolioData, PortfolioId, PortfolioStatus, Price,
-    ProductType, Provenance, ProviderCode, ProviderKey, Quantity, Quote, QuotePrices, QuoteUpdate,
-    QuotedPrice, RejectionCode, SaleResult, SecurityId, SecurityRecord, SecurityType, Side,
-    SourceType, Symbol, Trade, TradeData, TradeId, UserId,
+    EmailAddress, Exchange, FIRST_WATCHLIST_NAME, Fill, Freshness, Holding, HoldingData,
+    IndexRecord, InstrumentCatalogue, InstrumentId, Interval, Isin, LedgerEntry, LedgerEntryData,
+    LedgerEntryId, LedgerEntryKind, ListingRecord, ListingStatus, MarketSession, Money,
+    NOTICE_VERSION, NewOrder, Order, OrderEvent, OrderEventId, OrderId, OrderType, Origin,
+    PasswordHash, Portfolio, PortfolioData, PortfolioId, PortfolioStatus, Price, ProductType,
+    Provenance, ProviderCode, ProviderKey, Quantity, Quote, QuotePrices, QuoteUpdate, QuotedPrice,
+    RefreshTokenHash, RefreshTokenId, RejectionCode, SaleResult, SecurityId, SecurityRecord,
+    SecurityType, SessionId, Side, SourceType, Symbol, Trade, TradeData, TradeId, UserId, UserName,
+    WatchlistId,
 };
 use rust_decimal::Decimal;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::fakes::SequentialIds;
-use crate::ports::{IdGenerator as _, NewAccount, OrderDetails, RequestHash};
+use crate::ports::{
+    IdGenerator as _, NewAccount, NewSession, NewUser, NewWatchlist, OrderDetails,
+    RegistrationRecord, RequestHash,
+};
 
 /// Best ask of every sample quote, in paise.
 pub const ASK: i64 = 10_000;
@@ -221,6 +226,50 @@ impl Samples {
         NewAccount {
             id: self.id(AccountId::from_uuid),
             user_id: self.id(UserId::from_uuid),
+            created_at: at(0),
+        }
+    }
+
+    /// A user that nobody has stored. The address is not checked for being unused.
+    pub fn new_user(&self, email: &str) -> NewUser {
+        NewUser {
+            id: self.id(UserId::from_uuid),
+            email: EmailAddress::parse(email).unwrap(),
+            password_hash: PasswordHash::from_stored("$argon2id$sample".to_owned()),
+            name: Some(UserName::parse("Asha Rao").unwrap()),
+            adult_declared_at: at(0),
+            notice_version: NOTICE_VERSION,
+            notice_accepted_at: at(0),
+            created_at: at(0),
+        }
+    }
+
+    pub fn watchlist(&self) -> NewWatchlist {
+        NewWatchlist {
+            id: self.id(WatchlistId::from_uuid),
+            name: FIRST_WATCHLIST_NAME,
+            created_at: at(0),
+        }
+    }
+
+    /// The hash is made from the ID, so no two are equal.
+    pub fn session(&self) -> NewSession {
+        let refresh_token_id = self.id(RefreshTokenId::from_uuid);
+        let mut hash = [0; 32];
+        hash[..16].copy_from_slice(refresh_token_id.as_uuid().as_bytes());
+        NewSession {
+            id: self.id(SessionId::from_uuid),
+            created_at: at(0),
+            expires_at: at(60),
+            refresh_token_id,
+            refresh_token_hash: RefreshTokenHash::from_bytes(hash),
+        }
+    }
+
+    pub fn registration_record(&self) -> RegistrationRecord {
+        RegistrationRecord {
+            id: self.id(AuditEntryId::from_uuid),
+            request_id: "req_sample".to_owned(),
             created_at: at(0),
         }
     }

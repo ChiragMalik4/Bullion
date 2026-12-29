@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use crate::ports::{
-    AccountProvider, ExecutionProvider, HistoricalDataProvider, InstrumentProvider,
-    LiveMarketDataProvider,
+    AccountManagement, AccountProvider, ExecutionProvider, HistoricalDataProvider,
+    InstrumentProvider, LiveMarketDataProvider,
 };
 use crate::{
     Capability, DataModeViolation, DataSources, FeatureReport, LiveCapabilities, MarketDataMode,
@@ -83,6 +83,11 @@ impl ApprovedProviders {
 
     pub const fn mode(&self) -> MarketDataMode {
         self.mode
+    }
+
+    /// Only for the use cases in this crate that open or reset accounts (ADR-0008).
+    pub(crate) fn account_management(&self) -> Arc<dyn AccountManagement> {
+        self.providers.account.clone()
     }
 
     /// What works at this moment. Asks every provider again, because the answer may change

@@ -21,6 +21,7 @@
 //! | Suite | Harness | Needs |
 //! |---|---|---|
 //! | `account_persistence_contract` | [`PersistenceHarness`] | Accounts, portfolios, ledger |
+//! | `user_registration_contract` | [`UserHarness`] | Users and what is created with them |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
 //! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
 //! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
@@ -45,6 +46,7 @@ pub mod security;
 
 pub use persistence::{
     PersistenceHarness, TradingHarness, accounts, idempotency, locking, trading,
+    users::{self, StoredUser, UserHarness},
 };
 pub use providers::{
     AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
@@ -92,6 +94,20 @@ macro_rules! account_persistence_contract {
         $run!(locking::plain_reads_do_not_wait);
         $run!(locking::parallel_changes_are_never_lost);
         $run!(locking::parallel_spending_never_overdraws);
+    };
+}
+
+#[macro_export]
+macro_rules! user_registration_contract {
+    ($run:ident) => {
+        $run!(users::a_user_is_stored_with_every_record);
+        $run!(users::an_unfinished_user_leaves_nothing);
+        $run!(users::a_failure_after_the_user_stores_nothing);
+        $run!(users::an_address_is_used_once_in_whatever_case);
+        $run!(users::a_transaction_creates_one_user_and_only_their_account);
+        $run!(users::an_unknown_user_has_no_profile);
+        $run!(users::parallel_registrations_of_an_address_store_one_user);
+        $run!(users::an_address_is_free_again_after_a_rollback);
     };
 }
 
@@ -242,6 +258,7 @@ mod tests {
             };
         }
         crate::account_persistence_contract!(list);
+        crate::user_registration_contract!(list);
         crate::trading_persistence_contract!(list);
         crate::account_provider_contract!(list);
         crate::account_holdings_contract!(list);
@@ -255,6 +272,7 @@ mod tests {
 
         let sources = [
             ("accounts", include_str!("persistence/accounts.rs")),
+            ("users", include_str!("persistence/users.rs")),
             ("locking", include_str!("persistence/locking.rs")),
             ("trading", include_str!("persistence/trading.rs")),
             ("idempotency", include_str!("persistence/idempotency.rs")),

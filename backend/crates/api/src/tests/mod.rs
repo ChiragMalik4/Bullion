@@ -1,6 +1,7 @@
 //! Most tests send real HTTP to a server on a free port. The server belongs to the runtime
 //! of its test and ends with it, whether the test passes or fails.
 
+mod auth;
 mod body;
 mod client;
 mod health;
@@ -14,21 +15,28 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use application::test_support::fakes::{
-    FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider,
-    FakeLiveProvider, FixedClock, InMemoryStore, SequentialIds,
+    FakeAccessTokens, FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider,
+    FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher, FixedClock, InMemoryStore,
+    ManualClock, SequentialIds, SequentialSecrets,
 };
 use application::test_support::samples::{at, catalogue};
 use application::{
-    ApprovedProviders, MarketDataMode, Providers, ReadinessService, RequestIdService,
+    ApprovedProviders, AuthenticationService, MarketDataMode, ProfileService, Providers,
+    RateLimiter, ReadinessService, RegistrationPorts, RegistrationService, RequestIdService,
 };
-use axum::Router;
+use axum::{Extension, Router};
 
-use crate::AppState;
+use crate::{AppState, PeerAddress};
 use client::Server;
 
-/// Services over working fakes, which can be made unavailable through `execution`.
+/// Services over working fakes. `execution` can be made unavailable, `store` can fail, and
+/// the clocks move only when told: `clock` for tokens and records, `time` for the limits.
 struct Fixture {
     execution: Arc<FakeExecutionProvider>,
+    store: InMemoryStore,
+    clock: Arc<FixedClock>,
+    time: Arc<ManualClock>,
+    tokens: Arc<FakeAccessTokens>,
     readiness: Arc<ReadinessService>,
     state: AppState,
 }
@@ -39,10 +47,12 @@ impl Fixture {
         static SERIES: AtomicU16 = AtomicU16::new(2);
         let series = SERIES.fetch_add(1, Ordering::Relaxed);
         let execution = Arc::new(FakeExecutionProvider::default());
+        let store = InMemoryStore::new(Duration::from_secs(1));
+        let clock = Arc::new(FixedClock::new(at(0)));
         let account = FakeAccountProvider::new(
-            Arc::new(InMemoryStore::new(Duration::from_secs(1))),
+            Arc::new(store.clone()),
             Arc::new(SequentialIds::new(1)),
-            Arc::new(FixedClock::new(at(0))),
+            clock.clone(),
         );
         let providers = Providers {
             instruments: Arc::new(FakeInstrumentProvider::new(catalogue())),
@@ -52,18 +62,48 @@ impl Fixture {
             account: Arc::new(account),
         };
         let approved = ApprovedProviders::approve(providers, MarketDataMode::Simulated, None);
-        let readiness = Arc::new(ReadinessService::new(Arc::new(approved.ok().unwrap())));
-        let ids = RequestIdService::new(Arc::new(SequentialIds::new(series)));
+        let approved = approved.ok().unwrap();
+        let tokens = Arc::new(FakeAccessTokens::new(clock.clone()));
+        let ports = RegistrationPorts {
+            transactions: Arc::new(store.clone()),
+            passwords: Arc::new(FakePasswordHasher::default()),
+            tokens: tokens.clone(),
+            secrets: Arc::new(SequentialSecrets::default()),
+            ids: Arc::new(SequentialIds::new(0)),
+            clock: clock.clone(),
+        };
+        let time = Arc::new(ManualClock::default());
+        let limiter = Arc::new(RateLimiter::new(time.clone()));
+        let registration = RegistrationService::new(&approved, ports);
+        let readiness = Arc::new(ReadinessService::new(Arc::new(approved)));
+        let state = AppState::new(
+            readiness.clone(),
+            RequestIdService::new(Arc::new(SequentialIds::new(series))),
+            AuthenticationService::new(tokens.clone(), limiter),
+            registration,
+            ProfileService::new(Arc::new(store.clone())),
+        );
         Self {
             execution,
-            state: AppState::new(readiness.clone(), ids),
+            store,
+            clock,
+            time,
+            tokens,
             readiness,
+            state,
         }
     }
 
     /// The program as it is, on a free port.
     async fn serve(&self) -> Server {
-        Server::start(crate::router(self.state.clone())).await
+        self.serve_to("127.0.0.1").await
+    }
+
+    /// The same, for requests that seem to come from this address.
+    async fn serve_to(&self, address: &str) -> Server {
+        let peer = PeerAddress::new(address.parse().unwrap());
+        let app = crate::router(self.state.clone()).layer(Extension(peer));
+        Server::start(app).await
     }
 }
 

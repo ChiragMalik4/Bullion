@@ -186,8 +186,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
-      - name: Use the example settings
-        run: cp .env.example .env
+      - name: Use the example settings and new keys
+        run: cp .env.example .env && npm run auth:keys
       - name: Validate the Compose file
         run: docker compose --env-file .env -f docker/compose.yml config --quiet
       - name: Start PostgreSQL and wait until it is healthy
@@ -217,6 +217,8 @@ jobs:
       - name: The release server refuses a fake provider and a wrong password
         working-directory: backend
         run: |
+          ACCESS_TOKEN_SIGNING_KEY="$(sed -n 's/^ACCESS_TOKEN_SIGNING_KEY=//p' ../.env)"
+          export ACCESS_TOKEN_SIGNING_KEY
           # Without the time limit, a server that wrongly starts would run on.
           refused() {
             if output="$(env "$1" DATABASE_PASSWORD=not-the-password timeout 20 ./target/release/server 2>&1)"; then
@@ -226,6 +228,7 @@ jobs:
             echo "${output}"
             grep -q "$2" <<< "${output}"
             if grep -q 'not-the-password' <<< "${output}"; then exit 1; fi
+            if grep -qF "${ACCESS_TOKEN_SIGNING_KEY}" <<< "${output}"; then exit 1; fi
           }
           refused EXECUTION_PROVIDER=fake-execution 'EXECUTION_PROVIDER: unknown value'
           refused EXECUTION_PROVIDER=paper 'it refused the role or its password'
@@ -233,7 +236,8 @@ jobs:
         working-directory: backend
         run: |
           DATABASE_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' ../.env)"
-          export DATABASE_PASSWORD
+          ACCESS_TOKEN_SIGNING_KEY="$(sed -n 's/^ACCESS_TOKEN_SIGNING_KEY=//p' ../.env)"
+          export DATABASE_PASSWORD ACCESS_TOKEN_SIGNING_KEY
           postgres() { docker compose --env-file ../.env -f ../docker/compose.yml "$@" postgres; }
           LOG_FORMAT=json timeout --foreground 120 ./target/release/server > server.log &
           server=$!
@@ -261,6 +265,7 @@ jobs:
           wait "${server}"
           grep -q '"message":"stopped"' server.log
           if grep -qF "${DATABASE_PASSWORD}" server.log; then exit 1; fi
+          if grep -qF "${ACCESS_TOKEN_SIGNING_KEY}" server.log; then exit 1; fi
       - name: Stop
         if: ${{ always() }}
         run: npm run db:down

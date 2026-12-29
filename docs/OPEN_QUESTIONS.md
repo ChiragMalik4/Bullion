@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 and M2 merged, and the plan of M3 approved on 2026-12-28; M3 implemented and awaiting review |
-| **Last updated** | 2026-12-28 |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M3 merged, and the plan of M4 approved on 2026-12-29; M4 implemented and awaiting review |
+| **Last updated** | 2026-12-29 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
 
@@ -58,6 +58,7 @@ This register is the single source of truth for decision status. Other documents
 | C-34 | The plan of M1 of Phase 3 with the details M1-1 to M1-10, listed in section G. | M1 plan review, 2026-12-27 |
 | C-35 | The plan of M2 of Phase 3 with the details M2-1 to M2-10, listed in section G. | M2 plan review, 2026-12-28 |
 | C-36 | The plan of M3 of Phase 3 with the decisions M3-1 to M3-11, listed in section G. | M3 plan review, 2026-12-28 |
+| C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-29 |
 
 ## B. Product scope
 
@@ -108,6 +109,8 @@ This register is the single source of truth for decision status. Other documents
 | OQ-100 | What are the exact numbers and rules of the security policy? | **Confirmed** | Those of [ADR-0010](adr/0010-security-policy.md), approved as M3-1 to M3-5 and M3-8 to M3-10. A password reset uses the same kind of code with its own purpose. Two known gaps need a review (OQ-105). Only the limit for placing orders stays Proposed, until Phase 7. | Registration, login, email codes, password reset | Decided 2026-12-28 |
 | OQ-101 | How is it guaranteed that production cannot activate the development email adapter? | **Confirmed** | Option A: a Cargo feature that a release build refuses, with five further safeguards and a CI check of the real release programs ([ADR-0010](adr/0010-security-policy.md#development-email-oq-101)). Only release builds made by CI may be deployed. | `EmailSender`; build and CI; configuration | Decided 2026-12-28 |
 | OQ-105 | Are the two known gaps of the security policy acceptable for a public release? | Deferred | **The review is mandatory before any public release** (Confirmed by the owner 2026-12-28). **1.** Failed logins never disable an account, a deliberate exception to NIST SP 800-63B-4 §3.2.2. **2.** Known leaked passwords are not blocked: the own blocklist catches only a small part of them. An online check with Have I Been Pwned is the likely answer to the second and needs its own approval. Until then, no document claims conformance with the standard for them. | [ADR-0010](adr/0010-security-policy.md#two-gaps-to-review-before-a-public-release); login; registration | Before any public release (Phase 10) |
+| OQ-106 | Which proxy may tell the server the address of a client, and how? | Proposed | Until this is decided, the server trusts none and uses the address of the TCP connection (Confirmed, M4-3). Suggested: a setting with the exact addresses of the trusted proxies; the last address that such a proxy added counts, and everything before it is ignored. The rule depends on the hosting provider (OQ-083). Without it, all users behind a proxy share one limit. | [ADR-0010](adr/0010-security-policy.md#the-address-of-the-client); rate limits | Before the server is hosted |
+| OQ-107 | May registration reveal that an email address is registered? | Deferred | Today it does, with `409` (Confirmed for now, M4-1). **The review is mandatory before any public release.** Alternative: the same answer for every address, and the result by email. That needs a working email service (OQ-085) and changes how a new user gets the first session. | [ADR-0010](adr/0010-security-policy.md#registration-reveals-known-addresses); API §5.2 | Before any public release (Phase 10) |
 
 ## D. Data, licensing and compliance
 
@@ -212,7 +215,7 @@ This register is the single source of truth for decision status. Other documents
 | ID | Decision |
 |---|---|
 | M2-1 | An operation without a table returns `RepositoryError::Unsupported`; the `virtual` provider returns `AccountError::Unsupported`. Never an empty answer. |
-| M2-2 | `users` has only `id`, and the server has no right on it ([DATABASE_DESIGN §4.1](DATABASE_DESIGN.md#41-identity-module)). |
+| M2-2 | `users` has only `id`, and the server has no right on it. As planned, replaced by M4-5. |
 | M2-3 | Columns that nothing fills or checks yet are left out and follow with their milestone ([DATABASE_DESIGN §4.4](DATABASE_DESIGN.md#44-accounts-module)). |
 | M2-4 | PostgreSQL permits one initial credit per portfolio. One approved contract case was changed for this. |
 | M2-5 | Tests prove that the cash equals the ledger sum. Whether PostgreSQL enforces it is OQ-104, which stays open for Phase 7. |
@@ -244,6 +247,26 @@ This register is the single source of truth for decision status. Other documents
 
 **Conditions of the approval.** The review of OQ-105 before a public release. OQ-104 stays open for Phase 7. The plan of M4 must deal with the address of the client behind a proxy and with the use of all database connections by one busy account; the plan of M6 with someone blocking the password reset of another user.
 
+### Details settled with the plan of M4
+
+**Confirmed** by the owner on 2026-12-29 with the third revision of the plan. The plan was approved; the implementation awaits its review.
+
+| ID | Decision |
+|---|---|
+| M4-0 | OQ-100 and OQ-101 stay Confirmed, unchanged. |
+| M4-1 | Registration answers `409` for a registered email address. The review of what this reveals is OQ-107. |
+| M4-2 | Registration creates only the first session and its refresh token, with the code of M3, and returns both tokens once. |
+| M4-3 | The server trusts no proxy and uses the address of the TCP connection. The rule for hosting is OQ-106. |
+| M4-4 | 6 connections for transactions, 4 for reads and 1 for the database check, 11 at most ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#connections)). |
+| M4-5 | The tables, columns and rights of `0004_registration.sql` ([DATABASE_DESIGN §4.1](DATABASE_DESIGN.md#41-identity-module)). |
+| M4-6 | The fields of a registration and the rules of the display name ([API_SPECIFICATION §5.2](API_SPECIFICATION.md#52-authentication)). |
+| M4-7 | The error codes of both endpoints, including the new `SERVICE_UNAVAILABLE` ([API_SPECIFICATION §3.5](API_SPECIFICATION.md#35-errors)). |
+| M4-8 | The changes to earlier decisions: narrow access to the records of a new user (ADR-0008), separate connections (ADR-0009), the address of the client and the session lifetime (ADR-0010), and a password check that also runs if the email address is invalid. |
+| M4-9 | A draft notice with the version `draft-1` ([PRIVACY_NOTICE_DRAFT](PRIVACY_NOTICE_DRAFT.md)). It is not approved for a public release; OQ-042 stays outstanding. |
+| M4-10 | No idempotency key for a registration, and no automatic repetition by the server or the app. |
+
+**Conditions of the approval.** Silent lines of transactions must be solved before the database moves to another machine. The plan of Phase 7 must add a limit for each account.
+
 ## Change log
 
 | Date | Change |
@@ -272,3 +295,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-27 | M1 plan of Phase 3 approved by the owner with two corrections, after four assumptions were verified. Confirmed: M1-1 to M1-10 (section G, C-34). Milestone M1 authorised, and with it the start of Phase 3. M1 is implemented and awaits the owner's review; M2 is not authorised. |
 | 2026-12-28 | M1 of Phase 3 merged. M2 plan approved by the owner. Confirmed: M2-1 to M2-10 (section G, C-35), and the SQLx feature `uuid` (M1-10 amended). Added OQ-104 (Proposed) for Phase 7. M2 is implemented and awaits the owner's review; M3 is not authorised. |
 | 2026-12-28 | M2 of Phase 3 merged. M3 plan approved by the owner in its fourth revision. Confirmed: OQ-100, OQ-101 and M3-1 to M3-11 (section G, C-36). Added OQ-105 (Deferred): the review of two gaps, mandatory before a public release. M3 is implemented and awaits the owner's review; M4 is not authorised. |
+| 2026-12-29 | M3 of Phase 3 merged. M4 plan approved by the owner in its third revision. Confirmed: M4-0 to M4-10 (section G, C-37); M4-5 replaces M2-2. Added OQ-106 (Proposed) and OQ-107 (Deferred). No other status changed. M4 is implemented and awaits the owner's review; M5 is not authorised. |

@@ -306,7 +306,13 @@ async fn a_silent_line_is_given_up_in_time(pool: PgPool) {
 
 /// Collects what the adapter logs.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<String>>);
+pub struct Log(Arc<Mutex<String>>);
+
+impl Log {
+    pub fn text(&self) -> String {
+        self.0.lock().unwrap().clone()
+    }
+}
 
 impl Visit for Log {
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
@@ -356,7 +362,7 @@ async fn the_log_names_the_reason_but_no_values(pool: PgPool) {
     assert_eq!(tx.commit().await, Err(CommitError::RolledBack));
     drop(guard);
 
-    let text = log.0.lock().unwrap().clone();
+    let text = log.text();
     for part in ["operation=\"insert an account\"", "23514", "nobody"] {
         assert!(text.contains(part), "{part} is missing: {text}");
     }

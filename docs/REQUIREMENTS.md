@@ -33,7 +33,7 @@
 | FR-AUTH-13 | Tokens must be kept in Android's secure storage. | MVP | Confirmed (OQ-011) |
 | FR-AUTH-14 | Users must be able to use the same account on several Android devices, with the same portfolio, orders and watchlists on each. All account data lives on the backend, so no data depends on one phone. | MVP | Confirmed |
 | FR-AUTH-16 | Registration must require an explicit declaration that the user is 18 or older. No date of birth is collected. | MVP | Confirmed (OQ-044). ⚖ Legal review is mandatory before a public release. |
-| FR-AUTH-17 | Registration must record which version of the notice was accepted, and when. | MVP | Confirmed (P3-D10). A draft notice is not suitable for a public release. |
+| FR-AUTH-17 | Registration must record which version of the notice was accepted, and when. | MVP | Confirmed (P3-D10). The present one is a [draft](PRIVACY_NOTICE_DRAFT.md) and not suitable for a public release. |
 | FR-AUTH-11 | Phone OTP login. | Future | Proposed: not required initially |
 
 Authentication (identity) is separate from the virtual account (money and holdings). See [ARCHITECTURE.md §9](ARCHITECTURE.md#9-authentication-boundaries).

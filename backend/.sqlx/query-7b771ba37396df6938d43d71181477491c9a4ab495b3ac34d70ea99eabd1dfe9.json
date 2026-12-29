@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO watchlists (id, user_id, name, position, is_default, created_at)\n         VALUES ($1, $2, $3, 0, true, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b771ba37396df6938d43d71181477491c9a4ab495b3ac34d70ea99eabd1dfe9"
+}

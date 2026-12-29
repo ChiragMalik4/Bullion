@@ -50,12 +50,10 @@ fn every_wrong_setting_is_reported_without_its_value() {
     assert!(!message.contains(misplaced), "{message}");
 }
 
-/// For tests only.
-const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const KEY: &str = common::SIGNING_KEY;
 /// The public half of another key.
 const PUBLIC: &str = "2BmnV7YZ7jbynQMIIqdkwtLJV4UQqv9wSnZQ661VbwM";
 
-/// Although nothing uses the keys before M4.
 #[test]
 fn an_unusable_key_stops_the_start_without_showing_it() {
     let published = "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A";
@@ -81,11 +79,6 @@ fn an_unusable_key_stops_the_start_without_showing_it() {
         ),
         (vec![(codes, published)], codes, "published or not random"),
         (vec![(signing, KEY), (codes, KEY)], codes, "the same key as"),
-        (
-            vec![(extra, PUBLIC)],
-            extra,
-            "set without ACCESS_TOKEN_SIGNING_KEY",
-        ),
         (
             vec![(signing, KEY), (extra, PUBLIC)],
             extra,
@@ -115,6 +108,15 @@ fn an_unusable_key_stops_the_start_without_showing_it() {
     }
     let both = refusal(&[(signing, "one"), (codes, "two")]);
     assert_eq!(both.matches("\n  - ").count(), 2, "{both}");
+}
+
+/// Nobody can sign in without it, so the server does not start at all.
+#[test]
+fn a_missing_signing_key_stops_the_start() {
+    let message = refusal(&[(KEYS[0], common::NOT_SET)]);
+    let expected = "- ACCESS_TOKEN_SIGNING_KEY: not set. Accepted: 32 random bytes in base64url, \
+                    as `npm run auth:keys` makes them\n";
+    assert!(message.contains(expected), "{message}");
 }
 
 /// Keys that can be used, so that the start goes on and fails at the database.
