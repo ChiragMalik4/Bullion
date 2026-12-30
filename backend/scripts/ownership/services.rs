@@ -116,8 +116,9 @@ impl LoginStandIn {
         // PROBE LOGIN
         let found = self.credentials.find_credentials(email).await;
         if let Some(found) = found.map_err(Failure::Repository)? {
-            let started = self.sessions.start(found.user.id, session).await;
-            started.map_err(Failure::Session)?;
+            let compared = &found.password_hash;
+            let started = self.sessions.start(found.user.id, compared, session).await;
+            let _ = started.map_err(Failure::Session)?;
         }
         Ok(())
     }

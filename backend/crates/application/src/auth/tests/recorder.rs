@@ -9,8 +9,8 @@ use domain::{EmailAddress, Password, PasswordHash, RefreshTokenHash, UserId};
 
 use crate::ports::{
     CredentialReader, Credentials, NewSession, PasswordCheck, PasswordHasher, PasswordHasherError,
-    Pause, RefreshUnitOfWork, RepositoryError, SessionEnding, SessionRecord, SessionStore,
-    SessionStoreError, SessionToEnd,
+    Pause, RefreshUnitOfWork, RepositoryError, SessionEnding, SessionRecord, SessionStart,
+    SessionStore, SessionStoreError, SessionToEnd,
 };
 use crate::test_support::fakes::{InMemoryStore, RecordingPause};
 
@@ -20,6 +20,8 @@ pub(super) struct Recorder {
     pub pause: RecordingPause,
     /// The next comparison fails with this.
     pub hasher_fails: Mutex<Option<PasswordHasherError>>,
+    /// The password is replaced by this just before the next session starts.
+    pub resets_password: Mutex<Option<String>>,
     events: Mutex<Vec<&'static str>>,
 }
 
@@ -34,6 +36,7 @@ impl Recorder {
             passwords,
             pause,
             hasher_fails: Mutex::default(),
+            resets_password: Mutex::default(),
             events: Mutex::default(),
         }
     }
@@ -89,9 +92,18 @@ impl Pause for Recorder {
 
 #[async_trait]
 impl SessionStore for Recorder {
-    async fn start(&self, user_id: UserId, session: &NewSession) -> Result<(), SessionStoreError> {
+    async fn start(
+        &self,
+        user_id: UserId,
+        compared: &PasswordHash,
+        session: &NewSession,
+    ) -> Result<SessionStart, SessionStoreError> {
         self.note("start");
-        self.store.start(user_id, session).await
+        let reset = self.resets_password.lock().unwrap().take();
+        if let Some(hash) = reset {
+            self.store.set_password_hash(user_id, &hash);
+        }
+        self.store.start(user_id, compared, session).await
     }
 
     async fn end(

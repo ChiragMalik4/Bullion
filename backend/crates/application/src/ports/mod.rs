@@ -61,7 +61,7 @@ pub use security::{
 };
 pub use sessions::{
     CredentialReader, Credentials, LiveSession, RefreshUnitOfWork, Rotation, SessionEnding,
-    SessionQuery, SessionReader, SessionRecord, SessionStore, SessionToEnd,
+    SessionQuery, SessionReader, SessionRecord, SessionStart, SessionStore, SessionToEnd,
 };
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,

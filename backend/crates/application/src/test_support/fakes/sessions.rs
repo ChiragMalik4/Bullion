@@ -14,7 +14,7 @@ use crate::UserProfile;
 use crate::ports::{
     CommitError, CredentialReader, Credentials, LiveSession, NewSession, RefreshUnitOfWork,
     RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord,
-    SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
+    SessionStart, SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
 };
 use crate::test_support::contracts::{StoredSession, StoredToken};
 
@@ -150,15 +150,22 @@ impl RefreshUnitOfWork for InMemoryRefresh {
 
 #[async_trait]
 impl SessionStore for InMemoryStore {
-    async fn start(&self, user_id: UserId, session: &NewSession) -> Result<(), SessionStoreError> {
+    async fn start(
+        &self,
+        user_id: UserId,
+        compared: &PasswordHash,
+        session: &NewSession,
+    ) -> Result<SessionStart, SessionStoreError> {
         if self.0.faults.begin() {
             return Err(RepositoryError::Unavailable.into());
         }
         self.0.faults.operation()?;
+        let _shared = self.0.share_user(user_id).await?;
         {
             let committed = self.0.committed();
-            if !committed.users.contains_key(&user_id) {
-                return Err(RepositoryError::MissingReference.into());
+            let user = committed.users.get(&user_id);
+            if user.is_none_or(|user| user.password_hash != compared.reveal()) {
+                return Ok(SessionStart::PasswordChanged);
             }
             let has_token = |s: &StoredSession| {
                 let mut hashes = s.tokens.iter().map(|token| token.hash);
@@ -170,11 +177,11 @@ impl SessionStore for InMemoryStore {
                 return Err(RepositoryError::Duplicate.into());
             }
         }
-        let stored = self.0.faults.commit(|| {
+        self.0.faults.commit(|| {
             let data = StoredSession::new(user_id, session);
             self.0.committed().sessions.insert(session.id, data);
-        });
-        Ok(stored?)
+        })?;
+        Ok(SessionStart::Started)
     }
 
     async fn end(

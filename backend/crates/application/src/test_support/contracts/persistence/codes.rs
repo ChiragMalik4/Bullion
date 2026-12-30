@@ -13,8 +13,9 @@ use tokio::time::{Instant, sleep};
 use super::NOT_WRITABLE;
 use super::sessions::SessionHarness;
 use crate::ports::{
-    CodeRecord, CommitError, NewCode, NewUser, RepositoryError, ResetStore, ResetUnitOfWork,
-    SessionToEnd, VerificationStore, VerificationUnitOfWork, WrongCode,
+    CodeRecord, CommitError, NewCode, NewSession, NewUser, RepositoryError, ResetStore,
+    ResetUnitOfWork, SessionStart, SessionToEnd, VerificationStore, VerificationUnitOfWork,
+    WrongCode,
 };
 use crate::test_support::samples::{Samples, at};
 
@@ -86,6 +87,12 @@ async fn verifying(h: &impl CodeHarness, user: &NewUser) -> Box<dyn Verification
 async fn resetting(h: &impl CodeHarness, user: &NewUser) -> Box<dyn ResetUnitOfWork> {
     let locked = h.resets().lock_for_reset(&user.email).await;
     locked.unwrap().unwrap()
+}
+
+async fn start(h: &impl CodeHarness, user: &NewUser, session: &NewSession) {
+    let started = h.sessions();
+    let started = started.start(user.id, &user.password_hash, session).await;
+    assert_eq!(started, Ok(SessionStart::Started));
 }
 
 async fn stored(h: &impl CodeHarness, user: &NewUser) -> StoredCodes {
@@ -247,11 +254,10 @@ pub async fn a_reset_replaces_the_password_and_ends_every_session(h: &impl CodeH
     own[2].expires_at = at(5);
     // Not in the order of their IDs.
     for index in [3, 0, 2, 1] {
-        let started = h.sessions().start(user.id, &own[index]).await;
-        started.unwrap();
+        start(h, &user, &own[index]).await;
     }
     let foreign = samples.session();
-    h.sessions().start(other.id, &foreign).await.unwrap();
+    start(h, &other, &foreign).await;
     let logout = SessionToEnd::Own(own[1].id);
     let (sessions, end) = (h.sessions(), samples.session_record(3));
     sessions.end(user.id, logout, &end).await.unwrap();
@@ -305,7 +311,7 @@ pub async fn without_an_active_code_nothing_changes(h: &impl CodeHarness) {
     let samples = Samples::default();
     let user = registered(h, &samples, "asha@example.com", None).await;
     let session = samples.session();
-    h.sessions().start(user.id, &session).await.unwrap();
+    start(h, &user, &session).await;
     let before = (stored(h, &user).await, h.stored_session(session.id).await);
     let hash = PasswordHash::from_stored("$argon2id$new".to_owned());
     // The code of the other purpose does not help.
@@ -334,7 +340,7 @@ pub async fn an_unfinished_change_of_a_user_stores_nothing(h: &impl CodeHarness)
     let user = registered(h, &samples, "asha@example.com", Some(&first)).await;
     send!(h, resetting, &user, &samples.code(1));
     let session = samples.session();
-    h.sessions().start(user.id, &session).await.unwrap();
+    start(h, &user, &session).await;
     let before = (stored(h, &user).await, h.stored_session(session.id).await);
     let hash = PasswordHash::from_stored("$argon2id$new".to_owned());
     for drop_it in [true, false] {
@@ -471,4 +477,38 @@ pub async fn parallel_guesses_never_exceed_the_limit(h: &impl CodeHarness) {
     let counted = results.iter().filter(|d| **d == CodeDecision::CountAsWrong);
     assert_eq!(counted.count(), 5);
     assert_eq!(stored(h, &user).await.wrong.len(), 5);
+}
+
+/// Starts a session while a reset is not finished. What the login compared was right then.
+async fn login_during_a_reset(h: &impl CodeHarness, is_stored: bool) {
+    let samples = Samples::default();
+    let user = registered(h, &samples, "asha@example.com", None).await;
+    send!(h, resetting, &user, &samples.code(0));
+    let mut reset = resetting(h, &user).await;
+    let hash = PasswordHash::from_stored("$argon2id$new".to_owned());
+    let record = samples.code_record(1);
+    reset.replace_password(&hash, &record).await.unwrap();
+    let (sessions, session) = (h.sessions(), samples.session());
+    let (id, compared, new) = (user.id, user.password_hash.clone(), session.clone());
+    let login = tokio::spawn(async move { sessions.start(id, &compared, &new).await });
+    sleep(h.lock_limit() / 4).await;
+    assert!(!login.is_finished(), "it did not wait for the reset");
+    let expected = if is_stored {
+        reset.commit().await.unwrap();
+        SessionStart::PasswordChanged
+    } else {
+        reset.rollback().await.unwrap();
+        SessionStart::Started
+    };
+    assert_eq!(login.await.unwrap(), Ok(expected));
+    let is_live = h.stored_session(session.id).await.is_some();
+    assert_eq!(is_live, !is_stored);
+}
+
+pub async fn a_login_that_waited_for_a_reset_stores_nothing(h: &impl CodeHarness) {
+    login_during_a_reset(h, true).await;
+}
+
+pub async fn a_login_that_waited_for_an_unfinished_reset_goes_on(h: &impl CodeHarness) {
+    login_during_a_reset(h, false).await;
 }

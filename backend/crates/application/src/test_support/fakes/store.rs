@@ -5,9 +5,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use domain::{
     AccountId, Balances, Holding, InstrumentId, LedgerEntry, OrderEvent, OrderId, OrderStatus,
-    Portfolio, PortfolioId, SecurityId, SessionId, Trade, UserId,
+    PasswordHash, Portfolio, PortfolioId, SecurityId, SessionId, Trade, UserId,
 };
-use tokio::sync::{OwnedMutexGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 use super::faults::{CommitFault, Faults};
 use super::transactions::{InMemoryRegistration, InMemoryTransaction};
@@ -139,6 +139,16 @@ impl Shared {
         guard.map_err(|_| RepositoryError::Unavailable)
     }
 
+    /// Several can share a user, but nobody can lock them meanwhile.
+    pub async fn share_user(
+        &self,
+        id: UserId,
+    ) -> Result<OwnedRwLockReadGuard<()>, RepositoryError> {
+        let lock = self.user_lock(id).read_owned();
+        let guard = tokio::time::timeout(self.lock_limit, lock).await;
+        guard.map_err(|_| RepositoryError::Unavailable)
+    }
+
     /// The first user that a registration stored and that fits.
     pub fn profile(&self, is_wanted: impl Fn(&UserProfile) -> bool) -> Option<UserProfile> {
         let committed = self.committed();
@@ -204,6 +214,19 @@ impl InMemoryStore {
     /// The codes of a user, and what can change about them.
     pub fn codes(&self, id: UserId) -> Option<StoredCodes> {
         self.0.committed().users.get(&id).cloned()
+    }
+
+    /// Changes the password of a user directly.
+    pub fn set_password_hash(&self, id: UserId, hash: &str) {
+        if let Some(user) = self.0.committed().users.get_mut(&id) {
+            hash.clone_into(&mut user.password_hash);
+        }
+    }
+
+    /// What the next login compares a password with.
+    pub fn password_hash(&self, id: UserId) -> Option<PasswordHash> {
+        let user = self.codes(id)?;
+        Some(PasswordHash::from_stored(user.password_hash))
     }
 
     /// Removes a user, as the deletion of an account will.

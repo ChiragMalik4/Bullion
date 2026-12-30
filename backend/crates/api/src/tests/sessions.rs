@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use application::ports::NewSession;
 use application::ports::{AccessTokens as _, SessionStore as _};
+use application::ports::{NewSession, SessionStart};
 use application::test_support::fakes::CommitFault;
 use application::test_support::samples::{Samples, at};
 use domain::policy::{ACCESS_TOKEN_LIFETIME, SESSION_LIFETIME};
@@ -393,12 +393,14 @@ async fn the_list_is_read_page_after_page() {
     let tokens = registered(&server).await;
     let (user, own) = session_of(&fixture, &tokens);
     let samples = Samples::default();
+    let hash = fixture.store.password_hash(user).unwrap();
     for _ in 0..204 {
         let session = NewSession {
             expires_at: at(0) + SESSION_LIFETIME,
             ..samples.session()
         };
-        fixture.store.start(user, &session).await.unwrap();
+        let started = fixture.store.start(user, &hash, &session).await;
+        assert_eq!(started, Ok(SessionStart::Started));
     }
     for (first, limit, pages) in [("", 50, 5), ("?limit=200", 200, 2), ("?limit=103", 103, 2)] {
         let (mut query, mut ids, mut current) = (first.to_owned(), Vec::new(), Vec::new());

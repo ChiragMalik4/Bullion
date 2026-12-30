@@ -154,6 +154,8 @@ macro_rules! code_persistence_contract {
         $run!(codes::a_waiting_transaction_sees_the_codes_it_waited_for);
         $run!(codes::waiting_too_long_for_a_user_changes_nothing);
         $run!(codes::parallel_guesses_never_exceed_the_limit);
+        $run!(codes::a_login_that_waited_for_a_reset_stores_nothing);
+        $run!(codes::a_login_that_waited_for_an_unfinished_reset_goes_on);
     };
 }
 
