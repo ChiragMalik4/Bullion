@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::{InstrumentId, Interval, OrderId, OrderStatus, SecurityId, TimeRange, UserId};
+use domain::{
+    InstrumentId, Interval, OrderId, OrderStatus, SecurityId, SessionId, TimeRange, UserId,
+};
 
 use super::{
     FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider,
@@ -10,14 +12,15 @@ use super::{
 };
 use crate::UnavailableReason;
 use crate::ports::{
-    AccountPersistence, AccountProvider, CandleRequest, ExecutionProvider, HistoricalDataProvider,
-    IdGenerator as _, InstrumentProvider, LiveMarketDataProvider, MarketEvent, ProviderErrorKind,
-    RegistrationUnitOfWorkFactory, UserReader,
+    AccountPersistence, AccountProvider, CandleRequest, CredentialReader, ExecutionProvider,
+    HistoricalDataProvider, IdGenerator as _, InstrumentProvider, LiveMarketDataProvider,
+    MarketEvent, ProviderErrorKind, RegistrationUnitOfWorkFactory, SessionReader, SessionStore,
+    UserReader,
 };
 use crate::test_support::contracts::{
     AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
-    InstrumentHarness, LiveHarness, PersistenceHarness, StoredUser, TradingHarness,
-    UnavailableHarness, UserHarness,
+    InstrumentHarness, LiveHarness, PersistenceHarness, SessionHarness, StoredSession, StoredUser,
+    TradingHarness, UnavailableHarness, UserHarness,
 };
 use crate::test_support::samples::{at, catalogue, depth_update, minute_candles, quote_update};
 
@@ -104,6 +107,25 @@ impl UserHarness for FakeHarness {
             sessions: found.sessions,
             records: found.records,
         })
+    }
+}
+
+#[async_trait]
+impl SessionHarness for FakeHarness {
+    fn sessions(&self) -> Arc<dyn SessionStore> {
+        Arc::new(self.store.clone())
+    }
+
+    fn session_reader(&self) -> Arc<dyn SessionReader> {
+        Arc::new(self.store.clone())
+    }
+
+    fn credentials(&self) -> Arc<dyn CredentialReader> {
+        Arc::new(self.store.clone())
+    }
+
+    async fn stored_session(&self, id: SessionId) -> Option<StoredSession> {
+        self.store.session(id)
     }
 }
 

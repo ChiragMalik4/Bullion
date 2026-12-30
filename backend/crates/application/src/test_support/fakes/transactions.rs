@@ -13,6 +13,7 @@ use crate::ports::{
     RegistrationRecord, RegistrationUnitOfWork, RepositoryError, SettlementStore, TradeReader,
     TradeRepository, UnitOfWorkError,
 };
+use crate::test_support::contracts::StoredSession;
 
 /// A transaction on one account. Callers see it only as one of the port traits.
 ///
@@ -252,7 +253,7 @@ impl NewUserRecords for NewRecords {
     }
 
     async fn insert_session(&mut self, session: &NewSession) -> Result<(), RepositoryError> {
-        self.add(|user| user.sessions.push(*session))
+        self.add(|user| user.sessions.push(session.clone()))
     }
 
     async fn record_registration(
@@ -298,6 +299,10 @@ impl RegistrationUnitOfWork for InMemoryRegistration {
             if let Some(NewRecords { data, .. }) = &self.user {
                 committed.users.insert(data.user.id);
                 committed.registered.push(data.clone());
+                for session in &data.sessions {
+                    let stored = StoredSession::new(data.user.id, session);
+                    committed.sessions.insert(session.id, stored);
+                }
             }
             if let Some(InMemoryTransaction { data, .. }) = &self.account {
                 committed.accounts.insert(data.account.id, data.clone());

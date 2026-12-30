@@ -1,4 +1,4 @@
-//! Accounts, portfolios and the cash ledger (ADR-0008).
+//! Accounts, portfolios and the cash ledger, and users with their sessions (ADR-0008).
 //!
 //! Everything about one account happens in one transaction, which locks the row of the
 //! account first. PostgreSQL holds the lock, so it also works between several servers.
@@ -7,6 +7,7 @@ mod error;
 mod postponed;
 mod repositories;
 mod session;
+mod sessions;
 mod transaction;
 mod users;
 
@@ -23,8 +24,9 @@ use sqlx::PgPool;
 use self::error::Failure;
 use self::repositories::read_balances;
 use self::session::Session;
+pub use self::sessions::PostgresSessions;
 use self::transaction::{AccountTransaction, RegistrationTransaction};
-pub use self::users::PostgresUsers;
+pub use self::users::{PostgresCredentials, PostgresUsers};
 use super::Database;
 use super::reading::Reads;
 

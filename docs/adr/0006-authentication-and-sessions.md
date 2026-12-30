@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3; login, refresh, logout, codes and password reset do not yet. |
-| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28 |
+| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3, login, refresh, logout and the session list since M5. Codes and password reset do not yet. |
+| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28; rules for refreshing 2026-12-30 (M5-1 to M5-5, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)) |
 | **Related** | [ADR-0010](0010-security-policy.md) · [ARCHITECTURE §9](../ARCHITECTURE.md#9-authentication-boundaries) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) · [API_SPECIFICATION §5.2](../API_SPECIFICATION.md#52-authentication) |
 
 ## Context
@@ -17,8 +17,30 @@ Users sign in with one set of credentials on several Android devices and must se
 - Tokens are kept in Android's secure storage.
 - Email goes through an `EmailSender` port. The service is deferred (OQ-085). In development only, an adapter may write codes to a local file that Git ignores. Codes are never logged, and production must not be able to activate that adapter (P3-D9). Six safeguards ensure it (OQ-101, [ADR-0010](0010-security-policy.md#development-email-oq-101)).
 - The numbers and exact rules for passwords, Argon2id, tokens, codes, limits and keys are in [ADR-0010](0010-security-policy.md).
-- **As built in M4:** registration also signs the user in. It creates the first session and returns its two tokens once. Until M5, the refresh token cannot be used, so access ends with the access token after 15 minutes. `/me` checks the token without looking up the session.
+- **As built in M4:** registration also signs the user in. It creates the first session and returns its two tokens once. `/me` checks the token without looking up the session.
 - All account data lives on the backend; devices hold only a copy for display.
+
+### Sessions, as built in M5
+**Confirmed 2026-12-30 (M5-1 to M5-5, M5-8).**
+- **A refresh locks its session first,** then reads the session and the token again, and only then decides. Of any number of simultaneous requests with one token, at most one succeeds.
+- **Reuse is strict.** A used token that arrives again ends its session, but no other, and writes one audit entry. This is stored although the request fails. The answer is the same `401` as for every other worthless token, so a thief does not learn that they were noticed.
+- **A session never moves backwards,** also if the clock of the server is set back.
+- **Logout** ends the session of the access token and can be repeated.
+- **The session list and ending a session** also check that the caller's own session is still live. Otherwise a stolen access token could sign out other devices for up to 15 minutes. The session of another user looks absent.
+- **A device label** is optional at registration and login. It is only a description: it proves nothing about the device and changes no decision.
+- An app that signs in again gets another session; the earlier one stays until it is ended or expires.
+
+### Rules for clients
+They bind the app of Phase 8 and every other client.
+
+1. **One refresh at a time.** All parts of an app, also in the background, share one running refresh of a session and wait for its result. Two simultaneous requests with the same token can end the session, although nobody stole anything.
+2. **After a refresh with an unknown outcome, never send the old token again.** Unknown means `COMMIT_OUTCOME_UNKNOWN`, any other `5xx` except `SERVICE_UNAVAILABLE`, or no answer after the request was sent. The client deletes both tokens and lets the user sign in again.
+
+**Why not simply try once more?** Nobody knows which of two states the database has:
+- The transaction was **rolled back:** the old token still works, and the session was not extended.
+- The transaction was **committed:** the old token is used up, and the new one never reached the client. Sending the old one again is reuse, ends the session and records a theft that never happened.
+
+The server does not know either. It never repeats the refresh, and writes nothing else to find out. In both cases the session can stay active although no client has a token for it. The user can end it in the session list; otherwise it expires 30 days after its last successful refresh.
 
 **Not settled by this record:** whether self-declaration is legally enough, and the text of the privacy notice. Both need legal review before a public release (OQ-042). ⚖ Review.
 
@@ -30,7 +52,9 @@ Users sign in with one set of credentials on several Android devices and must se
 
 **Negative**
 - An access token keeps working for up to 15 minutes after its session is revoked.
-- If the reply to a refresh is lost, the user has to sign in again.
+- If the reply to a refresh is lost, the user has to sign in again. A server that forgave the second use would forgive a thief as well.
+- After such a loss, a session without a device can stay in the list for up to 30 days.
+- An app that sends two refreshes at once signs its user out. The server cannot tell it from a thief.
 - Trading depends on email delivery, so a working email service is needed before anyone else uses the app.
 - A session in regular use has no fixed end. A stolen one could therefore last until it is noticed; reuse detection, the session list, per-device revocation and password reset are the safeguards.
 - A six-digit code is easy to guess without limits, so the attempt and sending limits must be correct under parallel requests.

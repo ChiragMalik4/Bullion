@@ -107,7 +107,7 @@ Consequences:
 
 **`users`**
 
-**As built in M4 (M4-5, `0004_registration.sql`):** all columns below except `status`, `updated_at` and `last_login_at`, which nothing uses yet. The server may insert, and read only the columns that `/me` needs, never the password hash ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)).
+**As built in M4 (M4-5, `0004_registration.sql`):** all columns below except `status`, `updated_at` and `last_login_at`, which nothing uses yet. The server may insert, and read only the columns that `/me` needs and, since M5, the password hash for a login. It may change nothing ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)).
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -129,23 +129,23 @@ Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A u
 
 **`auth_sessions`** (one row per login, so one per device)
 
-**As built in M4:** `id`, `user_id`, `created_at` and `expires_at`. The server may only insert. The other columns follow with login in M5.
+**As built in M5 (M5-7, `0005_sessions.sql`):** all columns below, except that `PASSWORD_RESET` follows in M6. The server may insert, extend and end a session, but not delete it. Sessions of M4 stay valid; their `last_used_at` is the time of the registration.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
 | `id` | `uuid` | PK; carried in the access token as `sid` |
 | `user_id` | `uuid` | FK → `users.id` ON DELETE CASCADE |
-| `device_label` | `text` | NULL; optional name shown in the session list, such as a phone model. Not used for security. |
-| `created_at`, `last_used_at` | `timestamptz` | NOT NULL |
-| `expires_at` | `timestamptz` | NOT NULL; login time + 30 days, moved to now + 30 days in the same transaction as each successful refresh (sliding) |
-| `revoked_at` | `timestamptz` | NULL |
+| `device_label` | `text` | NULL; 1 to 50 characters; optional name shown in the session list, such as a phone model. Never used for a decision. |
+| `created_at`, `last_used_at` | `timestamptz` | NOT NULL; `last_used_at` is the login or the last refresh |
+| `expires_at` | `timestamptz` | NOT NULL; after `last_used_at`; login time + 30 days, moved to now + 30 days in the same transaction as each successful refresh (sliding) |
+| `revoked_at` | `timestamptz` | NULL; set together with the reason |
 | `revoke_reason` | `text` | NULL \| `LOGOUT` \| `USER_REVOKED` \| `PASSWORD_RESET` \| `TOKEN_REUSE` |
 
 Index: `(user_id)`.
 
 **`refresh_tokens`** (each rotation within a session)
 
-**As built in M4:** without `used_at`, and with exactly one token for each session. The server may only insert. Rotation, and the rule below, follow in M5.
+**As built in M5:** all columns below, with a second index on `session_id`. The server may insert a token and mark it as used, nothing else.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -155,7 +155,7 @@ Index: `(user_id)`.
 | `issued_at` | `timestamptz` | NOT NULL; a live token expires with its session |
 | `used_at` | `timestamptz` | NULL until rotated. A token presented again after this is **reuse**, and the session is revoked. |
 
-`UNIQUE (session_id) WHERE used_at IS NULL`: one live token per session. Rotation locks the session row, so two simultaneous refreshes cannot both succeed. A refresh that fails does not extend the session. Used tokens are kept for 30 days so that reuse can be recognised; an older one is simply unknown and rejected.
+`UNIQUE (session_id) WHERE used_at IS NULL`: one live token per session. Rotation locks the session row, so two simultaneous refreshes cannot both succeed. A refresh that fails does not extend the session. Used tokens are kept for 30 days so that reuse can be recognised; an older one is simply unknown and rejected. Nothing deletes them before M7.
 
 **`email_codes`** (six-digit, single-use codes; Confirmed for email verification, OQ-086. Limits are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes))
 
@@ -173,7 +173,7 @@ Issuing a new code voids earlier ones for the same purpose.
 
 **Wrong attempts (rules Confirmed, OQ-100; storage settled in the plan of M6).** They belong to the user and the purpose, not to a code: 5 in 15 minutes and 20 in 24 hours. A counter in this table would be reset by a new code, so their times must be stored separately, for 24 hours. They are changed under a lock and committed even though the request fails. The plan of M6 must also deal with someone using up the attempts of another user ([ADR-0010](adr/0010-security-policy.md#email-codes)).
 
- Expired sessions, tokens and codes are purged by a periodic job. No IP address or device fingerprint is stored (data minimisation).
+ Expired sessions, tokens and codes are purged by a periodic job (M7; until then they stay). No IP address or device fingerprint is stored (data minimisation).
 
 ### 4.2 Reference-data module
 
@@ -531,9 +531,9 @@ Ticks are **not** persisted in the MVP (Proposed, OQ-027).
 
 **`audit_log`** (append-only)
 
-`id uuid PK`, `actor_user_id uuid NULL` (NULL for system), `action text` (for example `USER_REGISTERED`, `LOGIN_FAILED`, `REFRESH_TOKEN_REUSE_DETECTED`, `ACCOUNT_DELETED`, `ORDER_REJECTED`), `entity_type text`, `entity_id uuid NULL`, `metadata jsonb` (no secrets, no passwords, minimal personal data), `request_id text`, `created_at timestamptz`. Index `(actor_user_id, created_at DESC)`, `(action, created_at DESC)`. The retention period is subject to legal review. `actor_user_id` is itself an identity link and is cleared on account deletion (§4.8).
+`id uuid PK`, `actor_user_id uuid NULL` (NULL for system), `action text` (for example `USER_REGISTERED`, `SESSION_REVOKED`, `REFRESH_TOKEN_REUSE_DETECTED`, `ACCOUNT_DELETED`, `ORDER_REJECTED`), `entity_type text`, `entity_id uuid NULL`, `metadata jsonb` (no secrets, no passwords, minimal personal data), `request_id text`, `created_at timestamptz`. Index `(actor_user_id, created_at DESC)`, `(action, created_at DESC)`. The retention period is subject to legal review. `actor_user_id` is itself an identity link and is cleared on account deletion (§4.8).
 
-**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. Later milestones add what their events need.
+**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. **M5 (M5-7)** adds `session_id`, without a foreign key because an entry outlives its session, and the actions `SESSION_REVOKED` and `REFRESH_TOKEN_REUSE_DETECTED`. Failed logins are not stored (M5-10). Later milestones add what their events need; M7 decides what a deletion does to `session_id`.
 
 Order transitions are audited in `order_events` and money in `cash_ledger_entries`; `audit_log` covers security and administrative events, so the same fact is not recorded twice.
 

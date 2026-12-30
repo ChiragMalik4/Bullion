@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`; M5 and M6 connect the rest. |
-| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8) |
+| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`, M5 the login limits and refresh tokens. The email codes follow in M6. |
+| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8); waiting logins on 2026-12-30 with the plan of M5 (M5-6, M5-11) |
 | **Before a public release** | A review of [two known gaps](#two-gaps-to-review-before-a-public-release) is mandatory (OQ-105). |
 | **Related** | [ADR-0006](0006-authentication-and-sessions.md) · [ARCHITECTURE §9, §14](../ARCHITECTURE.md#9-authentication-boundaries) · [API_SPECIFICATION §3.7, §5.2](../API_SPECIFICATION.md#37-rate-limits) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) |
 
@@ -34,7 +34,7 @@ No data from another collection is in the repository, because no right to redist
 - At most **4** hashes run at once, away from the threads that serve requests. At most **16** wait, first come, first served, for up to **2 seconds**. Otherwise the answer is `Busy`: nothing was compared, so it never counts as a failed login. The API answers `503 SERVICE_UNAVAILABLE`.
 - A request cancelled while waiting frees its place. One cancelled while hashing keeps its slot until the hash is finished, so cancelling cannot raise the limit.
 - For an unknown email address, a dummy hash is checked with the same settings and the same queue. It is made at startup.
-- If the settings are raised later, older hashes stay valid and are renewed at the next login. Until then, their timing differs.
+- If the settings are raised later, older hashes stay valid, but their timing differs. **Nothing renews them yet:** the server has no right to change a hash. That can come with M6 at the earliest (M5-11).
 
 ## Access tokens
 A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed, not encrypted:** anyone who holds a token can read it, so it contains only IDs and times.
@@ -56,6 +56,7 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 ## Sessions and refresh tokens
 - A session lasts **30 days** from the login or the last refresh ([ADR-0006](0006-authentication-and-sessions.md), P3-D11). The number is in `policy.rs` since M4.
 - A refresh token is 32 random bytes from the operating system, written as 43 characters of base64url. Only the SHA-256 of these 43 characters is stored. It needs no salt, because 256 random bits cannot be guessed.
+- A used token is kept, so that it is recognised when it arrives again. Nothing deletes sessions or tokens before M7.
 
 ## Email codes
 - Six digits, all 1,000,000 equally likely, from the random generator of the operating system.
@@ -84,7 +85,9 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 - IPv6 addresses count as /64 networks, in tables separate from IPv4.
 - An attempt counts as failed from its start, and is taken back after a success or `Busy`. A burst of parallel guesses therefore cannot slip through.
 - Known and unknown email addresses are treated the same.
-- M5 performs the delay and must limit how many logins wait at once. Beyond that, it skips the delay instead of refusing.
+- **The delay comes before the password is checked,** and is the same for an unknown address. No database connection is held meanwhile.
+- **At most 100 logins wait at once (Confirmed 2026-12-30, M5-6).** Beyond that, a login skips only the delay. The limit of requests, both limits on failed logins and the limits of Argon2 still apply to it.
+- **Failed logins are not stored in the audit log (M5-10).** The request log shows that one failed, without email, password, device label or address.
 - The limit for placing orders stays Proposed and is decided in Phase 7.
 
 **When the memory is full, nothing that still counts is removed.** A table holds 50,000 IPs or emails, or 10,000 users. All further keys together share 10 times the limit of one, and an email address that does not fit gets the longest delay. The whole limiter may use at most **256 MiB**. The compiler checks this for all tables full; a separate measurement showed 114 MiB.

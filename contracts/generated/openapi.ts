@@ -1,6 +1,70 @@
 // Generated from openapi.json by `npm run contracts:generate`. Do not edit.
 
 export interface paths {
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signs a user in on this device
+         * @description Starts another session and ends none. After several failed logins with an email address, the answer takes up to 4 seconds longer. After `COMMIT_OUTCOME_UNKNOWN`, or if no answer arrives, the user may sign in again; a session that nobody has tokens for can then be in the list until it is ended or expires.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends the session of the access token
+         * @description Can be repeated: a session that has ended already is just as good. With an expired access token, refresh first. Delete both tokens in any case, also without an answer.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchanges a refresh token for new tokens
+         * @description The session then lasts 30 days from now. Two rules for clients:
+         *
+         *     **One refresh at a time.** Every part of an app, also in the background, must share one running refresh of a session and wait for its result. A refresh token works once. One that arrives again means that somebody has a copy, so it ends the session. Two requests at the same time with the same token do that, too.
+         *
+         *     **After an unknown outcome, never send the same token again.** This is `COMMIT_OUTCOME_UNKNOWN`, any other `5xx` except `SERVICE_UNAVAILABLE`, or no answer after the request was sent. The token may be used up. Delete both tokens and let the user sign in again. The old session can stay in the list until the user ends it or it expires.
+         */
+        post: operations["refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register": {
         parameters: {
             query?: never;
@@ -16,6 +80,46 @@ export interface paths {
          */
         post: operations["register"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live sessions of the user, newest login first
+         * @description Read page after page until `next_cursor` is `null`. A refresh moves no session, so every session that existed at the start and stays live appears once. Every page shows only what is live at that moment. A session that starts meanwhile may be missing, also if the clock of the server was set back: start again from the first page whenever the user opens or refreshes the list. The current session keeps its place and can be on any page.
+         */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Ends one of the user's sessions
+         * @description It can be the current one. Can be repeated: a session that has ended already is just as good. The access token of an ended session still works for other requests until it expires, at most 15 minutes.
+         */
+        delete: operations["end"];
         options?: never;
         head?: never;
         patch?: never;
@@ -111,6 +215,32 @@ export interface components {
         };
         /** @description What is wrong with a field. More codes will be added. */
         InvalidFieldCode: "REQUIRED" | "INVALID" | "TOO_SHORT" | "TOO_LONG" | "TOO_COMMON" | "MUST_BE_TRUE" | "NOT_CURRENT" | (string & {});
+        /** @description A user who signs in. */
+        LoginRequest: {
+            /**
+             * @description What to call this device in the user's list of sessions. No spaces at the ends and no
+             *     control characters. Only a description: it proves nothing about the device, and a known
+             *     label neither replaces a session nor skips a check.
+             */
+            device_label?: string;
+            /** Format: email */
+            email: string;
+            /** Format: password */
+            password: string;
+        };
+        /** @description Where the next page is. */
+        Page: {
+            /**
+             * Format: int32
+             * @description The most entries that this page could have.
+             */
+            limit: number;
+            /**
+             * @description Send it as `cursor` to get the next page. `null` on the last page. Its content has no
+             *     meaning for clients and can change.
+             */
+            next_cursor: string | null;
+        };
         /** @description An error as RFC 9457 problem details. */
         Problem: {
             code: components["schemas"]["ProblemCode"];
@@ -132,7 +262,7 @@ export interface components {
             type: string;
         };
         /** @description What went wrong. More codes will be added; treat an unknown one by its HTTP status. */
-        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "RATE_LIMITED" | "SERVICE_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
+        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "INVALID_CREDENTIALS" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "RATE_LIMITED" | "SERVICE_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
         /** @description Whether the server can answer requests, and separately which features work. */
         Readiness: {
             checks: components["schemas"]["ReadinessCheck"][];
@@ -146,10 +276,27 @@ export interface components {
             name: components["schemas"]["CheckName"];
             status: components["schemas"]["CheckStatus"];
         };
+        /** @description A refresh token to be exchanged. */
+        RefreshRequest: {
+            /**
+             * Format: password
+             * @description The newest one of this session. Each works once.
+             */
+            refresh_token: string;
+        };
+        /** @description The next secrets of a session. Store both before using them. */
+        Refreshed: {
+            tokens: components["schemas"]["Tokens"];
+        };
         /** @description A new user. */
         RegisterRequest: {
             /** @description The user declares to be 18 or older. Must be `true`. */
             adult_declaration: boolean;
+            /**
+             * @description What to call this device in the user's list of sessions. Same rules as `display_name`.
+             *     Only a description: it proves nothing and changes nothing else.
+             */
+            device_label?: string;
             /** @description How the user wants to be called. No spaces at the ends and no control characters. */
             display_name?: string;
             /**
@@ -174,6 +321,43 @@ export interface components {
         RequestId: string;
         /** @enum {string} */
         ServerStatus: "READY" | "NOT_READY";
+        /** @description One login of the user on one device. */
+        Session: {
+            /**
+             * Format: date-time
+             * @description When the user signed in.
+             */
+            created_at: string;
+            /**
+             * @description What the user or the app called the device. Proves nothing about it. Missing if
+             *     nothing was given.
+             */
+            device_label?: string;
+            /**
+             * Format: date-time
+             * @description When the session ends unless it is refreshed before.
+             */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Whether it is the session of the access token. */
+            is_current: boolean;
+            /**
+             * Format: date-time
+             * @description The login or the last refresh, not the last request.
+             */
+            last_used_at: string;
+        };
+        /** @description A part of the user's live sessions, newest login first. */
+        SessionList: {
+            data: components["schemas"]["Session"][];
+            page: components["schemas"]["Page"];
+        };
+        /** @description A user who is signed in on this device. */
+        SignedIn: {
+            tokens: components["schemas"]["Tokens"];
+            user: components["schemas"]["User"];
+        };
         /** @enum {string} */
         TokenType: "Bearer";
         /** @description The secrets of one session. Keep them only in the secure storage of the device. */
@@ -299,14 +483,21 @@ export type Health = components['schemas']['Health'];
 export type HealthStatus = components['schemas']['HealthStatus'];
 export type InvalidField = components['schemas']['InvalidField'];
 export type InvalidFieldCode = components['schemas']['InvalidFieldCode'];
+export type LoginRequest = components['schemas']['LoginRequest'];
+export type Page = components['schemas']['Page'];
 export type Problem = components['schemas']['Problem'];
 export type ProblemCode = components['schemas']['ProblemCode'];
 export type Readiness = components['schemas']['Readiness'];
 export type ReadinessCheck = components['schemas']['ReadinessCheck'];
+export type RefreshRequest = components['schemas']['RefreshRequest'];
+export type Refreshed = components['schemas']['Refreshed'];
 export type RegisterRequest = components['schemas']['RegisterRequest'];
 export type Registration = components['schemas']['Registration'];
 export type RequestId = components['schemas']['RequestId'];
 export type ServerStatus = components['schemas']['ServerStatus'];
+export type Session = components['schemas']['Session'];
+export type SessionList = components['schemas']['SessionList'];
+export type SignedIn = components['schemas']['SignedIn'];
 export type TokenType = components['schemas']['TokenType'];
 export type Tokens = components['schemas']['Tokens'];
 export type UnavailableReason = components['schemas']['UnavailableReason'];
@@ -325,6 +516,221 @@ export type HeaderRetryAfter = components['headers']['RetryAfter'];
 export type HeaderWwwAuthenticate = components['headers']['WwwAuthenticate'];
 export type $defs = Record<string, never>;
 export interface operations {
+    login: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description The user is signed in. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedIn"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `INVALID_CREDENTIALS`: the email address or the password is wrong. The answer never says which. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: `errors` names every invalid field. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests or failed logins from this network. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was stored, try again later. `COMMIT_OUTCOME_UNKNOWN`: there may be a new session. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session has ended. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BareBadRequest"];
+            /** @description `TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: the token cannot be used. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            414: components["responses"]["BareUriTooLong"];
+            /** @description `RATE_LIMITED`: too many requests of this user. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refresh: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description The old refresh token no longer works. Store both new tokens. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refreshed"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `UNAUTHENTICATED`: the token cannot be used, for whatever reason. Delete both tokens and let the user sign in again. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: the token is missing. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests from this network. The token was not used and may be sent again after `Retry-After`. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: the token was not used and may be sent again after `Retry-After`. `COMMIT_OUTCOME_UNKNOWN`: the token may be used up. Never send it again; delete both tokens and let the user sign in again. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     register: {
         parameters: {
             query?: never;
@@ -390,6 +796,154 @@ export interface operations {
             431: components["responses"]["BareHeadersTooLarge"];
             500: components["responses"]["InternalError"];
             /** @description `SERVICE_UNAVAILABLE`: nothing was stored, try again later. `COMMIT_OUTCOME_UNKNOWN`: the user may or may not exist. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description The most sessions on one page. 50 if it is missing. */
+                limit?: number;
+                /** @description The `next_cursor` of the page before. Missing for the first page. */
+                cursor?: string;
+            };
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the list. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            400: components["responses"]["BareBadRequest"];
+            /** @description `TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again; the session of the token may have ended. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            414: components["responses"]["BareUriTooLong"];
+            /** @description `VALIDATION_FAILED`: `limit` or `cursor` is not valid or appears twice. Neither is ever corrected silently. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests of this user. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: try again later. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path: {
+                /** @description The `id` from the list. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session has ended. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BareBadRequest"];
+            /** @description `TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again; the session of the token may have ended. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `NOT_FOUND`: the user has no such session. */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            414: components["responses"]["BareUriTooLong"];
+            /** @description `RATE_LIMITED`: too many requests of this user. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again. */
             503: {
                 headers: {
                     "Retry-After": components["headers"]["RetryAfter"];

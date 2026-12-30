@@ -15,9 +15,11 @@ const STORED: &str = "
     INSERT INTO users VALUES
         (uuid(1), 'Asha@example.com', NULL, '$argon2id$x', 'Asha', now(), 'draft-1', now(), now()),
         (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-1', now(), now());
-    INSERT INTO auth_sessions VALUES (uuid(1), uuid(1), now(), now() + interval '1 day');
-    INSERT INTO auth_sessions VALUES (uuid(2), uuid(1), now(), now() + interval '1 day');
-    INSERT INTO refresh_tokens VALUES (uuid(1), uuid(1), hash(1), now());
+    INSERT INTO auth_sessions VALUES
+        (uuid(1), uuid(1), now(), now() + interval '1 day', 'Pixel 9', now(), NULL, NULL),
+        (uuid(2), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), 'LOGOUT');
+    INSERT INTO refresh_tokens VALUES
+        (uuid(1), uuid(1), hash(1), now(), NULL), (uuid(4), uuid(1), hash(4), now(), now());
     INSERT INTO watchlists VALUES (uuid(1), uuid(1), 'Watchlist', 0, true, now());
     INSERT INTO audit_log VALUES (uuid(1), uuid(1), 'USER_REGISTERED', 'req_1', now());
     INSERT INTO accounts VALUES (uuid(1), uuid(1), 'PAPER', now());
@@ -198,16 +200,62 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
         // Unknown user, an end before the start.
         (
             "auth_sessions",
-            "uuid(3), uuid(9), now(), now() + interval '1 day'",
+            "uuid(3), uuid(9), now(), now() + interval '1 day', NULL, now()",
             FOREIGN_KEY,
         ),
-        ("auth_sessions", "uuid(3), uuid(1), now(), now()", CHECK),
         (
             "auth_sessions",
-            "uuid(3), NULL, now(), now() + interval '1 day'",
+            "uuid(3), uuid(1), now(), now(), NULL, now()",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), NULL, now(), now() + interval '1 day', NULL, now()",
             NOT_NULL,
         ),
-        // A used hash, a second token of a session, a hash that is not a SHA-256.
+        // Never used, used before the start or at the end; a label of 0 or 51 characters.
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, NULL",
+            NOT_NULL,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now() - interval '1 s'",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now() + interval '1 day'",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', '', now()",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', repeat('é', 51), now()",
+            CHECK,
+        ),
+        // Ended without a reason, a reason without an end, an unknown reason.
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), NULL",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now(), NULL, 'LOGOUT'",
+            CHECK,
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), 'OTHER'",
+            CHECK,
+        ),
+        // A used hash, a second live token of a session, a hash that is not a SHA-256.
         ("refresh_tokens", "uuid(3), uuid(2), hash(1), now()", UNIQUE),
         ("refresh_tokens", "uuid(3), uuid(1), hash(2), now()", UNIQUE),
         ("refresh_tokens", "uuid(3), uuid(2), '\\x00', now()", CHECK),
@@ -275,6 +323,21 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
             "{table}: {values}"
         );
     }
+    // Any number of used tokens, and every action that a session can have.
+    for (table, values) in [
+        ("refresh_tokens", "uuid(3), uuid(1), hash(3), now(), now()"),
+        (
+            "audit_log",
+            "uuid(3), uuid(1), 'SESSION_REVOKED', 'req_1', now(), uuid(1)",
+        ),
+        // The entry outlives the session, so this one need not exist.
+        (
+            "audit_log",
+            "uuid(4), uuid(1), 'REFRESH_TOKEN_REUSE_DETECTED', 'req_1', now(), uuid(9)",
+        ),
+    ] {
+        assert_eq!(insert(table, values).await, Ok(1), "{table}: {values}");
+    }
     // At the limits.
     let name = "repeat('é', 50)";
     let longest = "repeat('a', 254)";
@@ -300,6 +363,42 @@ async fn the_registration_needs_an_empty_table_of_users(pool: PgPool) {
 
     run(&pool, "DELETE FROM users").await.unwrap();
     sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+}
+
+/// Sessions and tokens of the registration keep every value, and only get a time of last use.
+#[sqlx::test(migrations = false)]
+#[ignore = "needs PostgreSQL"]
+async fn the_sessions_of_the_registration_stay_as_they_are(pool: PgPool) {
+    let mut before = sqlx::migrate!("../../migrations");
+    before.migrations.to_mut().truncate(4);
+    before.run(&pool).await.unwrap();
+    let stored = "
+        INSERT INTO users VALUES
+            (uuid(1), 'Asha@example.com', NULL, '$argon2id$x', 'Asha', now(), 'draft-1', now(), now());
+        INSERT INTO auth_sessions VALUES (uuid(1), uuid(1), now(), now() + interval '1 day');
+        INSERT INTO auth_sessions VALUES (uuid(2), uuid(1), now(), now() + interval '2 days');
+        INSERT INTO refresh_tokens VALUES (uuid(1), uuid(1), hash(1), now());
+        INSERT INTO refresh_tokens VALUES (uuid(2), uuid(2), hash(2), now());
+        INSERT INTO audit_log VALUES (uuid(1), uuid(1), 'USER_REGISTERED', 'req_1', now())";
+    run(&pool, &with_ids(stored)).await.unwrap();
+    let rows = "
+        SELECT u::text FROM users u
+        UNION ALL SELECT concat_ws(' ', id, user_id, created_at, expires_at) FROM auth_sessions
+        UNION ALL SELECT concat_ws(' ', id, session_id, token_hash, issued_at) FROM refresh_tokens
+        UNION ALL SELECT concat_ws(' ', id, actor_user_id, action, request_id, created_at)
+                  FROM audit_log
+        ORDER BY 1";
+    let as_registered = column(&pool, rows).await;
+    assert_eq!(as_registered.len(), 6);
+    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+    assert_eq!(column(&pool, rows).await, as_registered);
+    let added = "SELECT concat_ws(' ', last_used_at = created_at, device_label IS NULL,
+                                  revoked_at IS NULL, revoke_reason IS NULL)
+                 FROM auth_sessions
+                 UNION ALL SELECT (used_at IS NULL)::text FROM refresh_tokens
+                 UNION ALL SELECT (session_id IS NULL)::text FROM audit_log";
+    let expected = ["t t t t", "t t t t", "true", "true", "true"];
+    assert_eq!(column(&pool, added).await, expected);
 }
 
 /// A user without an account, for example because it was deleted on purpose before, leaves
@@ -343,12 +442,10 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
     let server = Access::new(&pool).as_server(&pool).await;
     for sql in [
         "SELECT * FROM users",
-        "SELECT password_hash FROM users",
         "SELECT adult_declared_at FROM users",
         "SELECT notice_version FROM users",
         "SELECT notice_accepted_at FROM users",
-        "SELECT id FROM users WHERE password_hash <> ''",
-        "INSERT INTO users SELECT * FROM users RETURNING password_hash",
+        "INSERT INTO users SELECT * FROM users RETURNING adult_declared_at",
         "SELECT id FROM users FOR UPDATE",
         "UPDATE users SET id = id",
         "UPDATE users SET email = 'x'",
@@ -356,17 +453,26 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
         "UPDATE users SET password_hash = '$argon2id$y'",
         "DELETE FROM users",
         "TRUNCATE users CASCADE",
-        "SELECT id FROM auth_sessions",
-        "UPDATE auth_sessions SET expires_at = expires_at",
+        "SELECT * FROM auth_sessions",
+        "SELECT revoke_reason FROM auth_sessions",
+        "UPDATE auth_sessions SET id = uuid(9)",
+        "UPDATE auth_sessions SET user_id = uuid(2)",
+        "UPDATE auth_sessions SET device_label = 'x'",
+        "UPDATE auth_sessions SET created_at = now()",
         "DELETE FROM auth_sessions",
+        "TRUNCATE auth_sessions CASCADE",
+        "SELECT * FROM refresh_tokens",
         "SELECT id FROM refresh_tokens",
-        "SELECT token_hash FROM refresh_tokens",
+        "SELECT issued_at FROM refresh_tokens",
         "UPDATE refresh_tokens SET token_hash = hash(9)",
+        "UPDATE refresh_tokens SET session_id = uuid(2)",
+        "UPDATE refresh_tokens SET issued_at = now()",
         "DELETE FROM refresh_tokens",
         "SELECT id FROM watchlists",
         "UPDATE watchlists SET name = 'x'",
         "DELETE FROM watchlists",
         "SELECT id FROM audit_log",
+        "SELECT session_id FROM audit_log",
         "UPDATE audit_log SET request_id = 'x'",
         "DELETE FROM audit_log",
         "TRUNCATE audit_log",

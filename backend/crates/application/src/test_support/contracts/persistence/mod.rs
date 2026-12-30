@@ -17,6 +17,7 @@ use crate::test_support::samples::{Purchase, Samples, Trader};
 pub mod accounts;
 pub mod idempotency;
 pub mod locking;
+pub mod sessions;
 pub mod trading;
 pub mod users;
 

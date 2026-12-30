@@ -21,8 +21,8 @@
 | FR-AUTH-01 | Users must be able to register with email and password. | MVP | Confirmed (OQ-010) |
 | FR-AUTH-02 | Passwords must be hashed with Argon2id; plaintext passwords must never be stored or logged. | MVP | Confirmed (OQ-010) |
 | FR-AUTH-03 | Login must issue a JWT access token valid for 15 minutes, signed with Ed25519, and a refresh token. The refresh session is sliding: it lasts 30 days and is extended on every successful refresh. The private signing key stays on the backend and is never in the mobile app. | MVP | Confirmed (OQ-011) |
-| FR-AUTH-04 | Refresh tokens must be rotated on every use; reuse of a rotated token must be detected and revoke the session. | MVP | Confirmed (OQ-011) |
-| FR-AUTH-05 | Logging out must revoke the current session. Users must also be able to revoke any single device. | MVP | Confirmed (OQ-011) |
+| FR-AUTH-04 | Refresh tokens must be rotated on every use; reuse of a rotated token must be detected and revoke the session. A client must send one refresh at a time, and must never send a token again after an unknown outcome. | MVP | Confirmed (OQ-011, M5-1, M5-2) |
+| FR-AUTH-05 | Logging out must revoke the current session. Users must also be able to see their sessions, page by page, and to revoke any single device. | MVP | Confirmed (OQ-011, M5-9) |
 | FR-AUTH-06 | Email addresses must be unique case-insensitively. | MVP | Confirmed (M3-10) |
 | FR-AUTH-07 | Login and registration must be rate-limited per IP. Failed logins are also limited per email and IP together, and delayed per email, but never lock an account. | MVP | Confirmed (OQ-100) |
 | FR-AUTH-08 | Users must be able to delete their account. This permanently deletes portfolios, orders, trades, holdings, the cash ledger and associated data, except records that a legal or security obligation independently requires. No blanket retention period is assumed ([COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion)). | MVP | Confirmed (OQ-041); applicable obligations need legal review |

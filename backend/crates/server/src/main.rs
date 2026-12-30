@@ -73,6 +73,8 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
         services.authentication,
         services.registration,
         services.profiles,
+        services.logins,
+        services.sessions,
     ));
     let database = services.database;
     let watch = database_monitor::watch(database.clone(), services.readiness.clone());

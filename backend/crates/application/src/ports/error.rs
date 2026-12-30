@@ -88,6 +88,26 @@ pub enum CommitError {
     OutcomeUnknown,
 }
 
+/// A change of a session was not confirmed. The two cases need different handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum SessionStoreError {
+    /// Nothing was stored.
+    #[error(transparent)]
+    Repository(#[from] RepositoryError),
+    /// Everything or nothing was stored. Never repeat it automatically.
+    #[error("it is not known whether the change was stored")]
+    OutcomeUnknown,
+}
+
+impl From<CommitError> for SessionStoreError {
+    fn from(error: CommitError) -> Self {
+        match error {
+            CommitError::RolledBack => Self::Repository(RepositoryError::Unavailable),
+            CommitError::OutcomeUnknown => Self::OutcomeUnknown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum AccountError {
     /// The account stayed locked by another transaction for too long. Already rolled

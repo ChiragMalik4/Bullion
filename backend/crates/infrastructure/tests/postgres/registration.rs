@@ -92,6 +92,7 @@ async fn register(
         display_name: Some("आशा".to_owned()),
         adult_declaration: Some(true),
         notice_version: Some(NOTICE_VERSION.to_owned()),
+        device_label: None,
     };
     service.register(request, "req_test").await
 }
@@ -117,7 +118,7 @@ async fn a_registration_is_stored_completely(pool: PgPool) {
         WHERE u.created_at = ALL (ARRAY[u.adult_declared_at, u.notice_accepted_at, a.created_at,
             w.created_at, s.created_at, t.issued_at, l.created_at])";
     let expected = format!(
-        "{} {ADDRESS} t आशा $argon2id$constant draft-1 PAPER ACTIVE 100000000 100000000 \
+        "{} {ADDRESS} t आशा $argon2id$constant {NOTICE_VERSION} PAPER ACTIVE 100000000 100000000 \
          INITIAL_CREDIT 100000000 Watchlist 0 t 30 days USER_REGISTERED req_test",
         user.id
     );

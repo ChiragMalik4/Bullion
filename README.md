@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first three milestones, the database foundation, accounts on PostgreSQL and the security building blocks, are merged. The fourth, registration and `/me`, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, and answer who is signed in. Login does not exist yet, so access ends after 15 minutes. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first four milestones, the database foundation, accounts on PostgreSQL, the security building blocks and registration, are merged. The fifth, login and sessions, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, sign them in on several devices, and show and end their sessions. There is no way back without the password yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -139,8 +139,14 @@ Register a user (Bash). Use an invented address and password:
 ```sh
 curl http://127.0.0.1:8080/api/v1/auth/register -H 'Content-Type: application/json' -d '{
   "email": "asha@example.com", "password": "an invented long password",
-  "adult_declaration": true, "notice_version": "draft-1" }'
+  "adult_declaration": true, "notice_version": "draft-2" }'
 curl http://127.0.0.1:8080/api/v1/me -H 'Authorization: Bearer <access_token from above>'
+
+# Sign in on another device, then list both sessions
+curl http://127.0.0.1:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{
+  "email": "asha@example.com", "password": "an invented long password",
+  "device_label": "Tablet" }'
+curl http://127.0.0.1:8080/api/v1/auth/sessions -H 'Authorization: Bearer <access_token from above>'
 ```
 
 **Keep the backend on `127.0.0.1`.** There is no TLS yet, so on any other address passwords and tokens would cross the network unencrypted. A phone connected by USB reaches the backend with `adb reverse tcp:8080 tcp:8080`. Do not put the backend behind a proxy yet: all users would share one rate limit ([ADR-0010](docs/adr/0010-security-policy.md#the-address-of-the-client)).

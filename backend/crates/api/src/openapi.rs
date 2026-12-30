@@ -93,7 +93,12 @@ fn share_request_id(document: &mut Value) -> Result<(), Failure> {
         "schema": { "type": "string" },
     }});
     for operation in operations(document)? {
-        operation["parameters"] = json!([{ "$ref": "#/components/parameters/RequestId" }]);
+        let mut parameters = vec![json!({ "$ref": "#/components/parameters/RequestId" })];
+        // Those that the operation has itself.
+        if let Some(own) = operation["parameters"].as_array() {
+            parameters.extend_from_slice(own);
+        }
+        operation["parameters"] = parameters.into();
         for (status, response) in object(&mut operation["responses"])? {
             let mut headers = request_id_header();
             let is_problem = response["content"]
@@ -192,7 +197,8 @@ fn describe_access_tokens(document: &mut Value) {
     document["components"]["securitySchemes"] = json!({ "AccessToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The `access_token` of a registration, valid until `access_expires_at`.",
+        "description": "The `access_token` of a registration, login or refresh, valid until \
+                        `access_expires_at`.",
     }});
 }
 

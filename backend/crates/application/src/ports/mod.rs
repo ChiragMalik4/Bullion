@@ -21,6 +21,7 @@ mod live;
 mod quote_source;
 mod repositories;
 mod security;
+mod sessions;
 mod unit_of_work;
 mod users;
 
@@ -29,11 +30,11 @@ pub use account::{
     ResetRequest,
 };
 pub use account_persistence::AccountPersistence;
-pub use clock::{Clock, MonotonicClock};
+pub use clock::{Clock, MonotonicClock, Pause};
 pub use email::{CodeEmail, EmailSender, EmailSenderError};
 pub use error::{
     AccountError, CommitError, ExecutionError, ProviderError, ProviderErrorKind, RepositoryError,
-    UnitOfWorkError,
+    SessionStoreError, UnitOfWorkError,
 };
 pub use execution::{ExecutionContext, ExecutionOutcome, ExecutionProvider, OrderIntent};
 pub use historical::{CandleRequest, HistoricalDataProvider};
@@ -52,6 +53,10 @@ pub use repositories::{
 pub use security::{
     AccessTokenError, AccessTokens, CodeHasher, PasswordCheck, PasswordHasher, PasswordHasherError,
     SecretError, SecretGenerator,
+};
+pub use sessions::{
+    CredentialReader, Credentials, LiveSession, RefreshUnitOfWork, Rotation, SessionEnding,
+    SessionQuery, SessionReader, SessionRecord, SessionStore, SessionToEnd,
 };
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,

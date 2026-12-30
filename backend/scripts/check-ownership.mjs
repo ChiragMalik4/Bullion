@@ -144,6 +144,36 @@ export const PROBES = [
     NO_METHOD,
   ],
   ['The account provider creates a user', 'PROVIDER', 'new_account.insert_user(user);', NO_METHOD],
+
+  // Sessions: one locked session and nothing of an account. Only the login sees a password hash.
+  ['A refresh reaches an account', 'REFRESH', 'tx.store();', NO_METHOD],
+  ['A refresh opens an account', 'REFRESH', 'tx.new_account();', NO_METHOD],
+  ['A refresh reaches orders', 'REFRESH', 'tx.orders();', NO_METHOD],
+  ['A refresh settles', 'REFRESH', 'tx.settlement();', NO_METHOD],
+  ['A refresh ends another session', 'REFRESH', 'tx.end();', NO_METHOD],
+  ['A refresh starts a session', 'REFRESH', 'tx.start();', NO_METHOD],
+  ['A refresh stores a token after its commit', 'AFTER_REFRESH', 'tx.rotate(rotation);', MOVED],
+  [
+    'The session service reads a password hash',
+    'SESSIONS',
+    'self.store.find_credentials();',
+    NO_METHOD,
+  ],
+  [
+    'The session service converts its reader to CredentialReader',
+    'SESSIONS',
+    'let _: Arc<dyn CredentialReader> = self.reader.clone();',
+    WRONG_TYPE,
+  ],
+  ['The reader of the list ends a session', 'SESSIONS', 'self.reader.end();', NO_METHOD],
+  ['A login ends a session while it reads', 'LOGIN', 'self.credentials.end();', NO_METHOD],
+  ['A login opens an account', 'LOGIN', 'self.sessions.open_account();', NO_METHOD],
+  [
+    'A login converts its store to AccountManagement',
+    'LOGIN',
+    'let _: Arc<dyn AccountManagement> = self.sessions.clone();',
+    WRONG_TYPE,
+  ],
 ].map(([rule, place, code, error]) => ({ rule, place, code, error }));
 
 /**

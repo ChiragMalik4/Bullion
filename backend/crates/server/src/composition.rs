@@ -10,16 +10,16 @@ use application::ports::{
     LiveMarketDataProvider, PasswordHasherError,
 };
 use application::{
-    ApprovalError, ApprovedProviders, AuthenticationService, DataModeViolation, ProfileService,
-    Providers, RateLimiter, ReadinessService, RegistrationPorts, RegistrationService,
-    RequestIdService,
+    ApprovalError, ApprovedProviders, AuthenticationService, DataModeViolation, LoginPorts,
+    LoginService, ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
+    RegistrationService, RequestIdService, SessionPorts, SessionService,
 };
 use domain::DomainError;
 use infrastructure::{
     AccessTokenKeyError, AccountLimits, Argon2PasswordHasher, DatabaseAccess, Ed25519AccessTokens,
     HmacCodeHasher, KeyProblem, LocalInstrumentAdapter, PaperExecutionAdapter,
     SimulatedLiveAdapter, SyntheticHistoryAdapter, SystemClock, SystemMonotonicClock,
-    SystemSecrets, UuidV7Generator, VirtualAccountAdapter,
+    SystemSecrets, TokioPause, UuidV7Generator, VirtualAccountAdapter,
 };
 pub use infrastructure::{Database, DatabaseError};
 
@@ -66,6 +66,8 @@ pub struct Services {
     pub authentication: AuthenticationService,
     pub registration: RegistrationService,
     pub profiles: ProfileService,
+    pub logins: LoginService,
+    pub sessions: SessionService,
     #[expect(dead_code, reason = "email verification (M6 of Phase 3) uses it")]
     pub emails: EmailCodes,
     /// For watching and closing it, not for handlers.
@@ -115,17 +117,39 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     }
     let registration = RegistrationPorts {
         transactions: Arc::new(database.accounts(AccountLimits::default())),
+        passwords: passwords.clone(),
+        tokens: keys.tokens.clone(),
+        secrets: Arc::new(SystemSecrets),
+        ids: ids.clone(),
+        clock: clock.clone(),
+    };
+    let sessions = Arc::new(database.sessions(AccountLimits::default()));
+    let logins = LoginPorts {
+        credentials: Arc::new(database.credentials()),
+        sessions: sessions.clone(),
         passwords,
+        tokens: keys.tokens.clone(),
+        secrets: Arc::new(SystemSecrets),
+        ids: ids.clone(),
+        clock: clock.clone(),
+        pause: Arc::new(TokioPause),
+    };
+    let sessions = SessionPorts {
+        store: sessions.clone(),
+        reader: sessions,
         tokens: keys.tokens.clone(),
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
         clock,
     };
-    let limiter = RateLimiter::new(Arc::new(SystemMonotonicClock::start()));
+    // One for all: every login also counts as a request.
+    let limiter = Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start())));
     Ok(Services {
         registration: RegistrationService::new(&approved, registration),
         profiles: ProfileService::new(Arc::new(database.users())),
-        authentication: AuthenticationService::new(keys.tokens, Arc::new(limiter)),
+        authentication: AuthenticationService::new(keys.tokens, limiter.clone()),
+        logins: LoginService::new(limiter, logins),
+        sessions: SessionService::new(sessions),
         database,
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
         request_ids: RequestIdService::new(ids),

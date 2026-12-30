@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M3 merged, and the plan of M4 approved on 2026-12-29; M4 implemented and awaiting review |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M4 merged, and the plan of M5 approved on 2026-12-30; M5 implemented and awaiting review |
 | **Last updated** | 2026-12-29 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
@@ -59,6 +59,7 @@ This register is the single source of truth for decision status. Other documents
 | C-35 | The plan of M2 of Phase 3 with the details M2-1 to M2-10, listed in section G. | M2 plan review, 2026-12-28 |
 | C-36 | The plan of M3 of Phase 3 with the decisions M3-1 to M3-11, listed in section G. | M3 plan review, 2026-12-28 |
 | C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-29 |
+| C-38 | The plan of M5 of Phase 3 with the decisions M5-1 to M5-14 and the details D1 to D3, listed in section G. | M5 plan review, 2026-12-30 |
 
 ## B. Product scope
 
@@ -249,7 +250,7 @@ This register is the single source of truth for decision status. Other documents
 
 ### Details settled with the plan of M4
 
-**Confirmed** by the owner on 2026-12-29 with the third revision of the plan. The plan was approved; the implementation awaits its review.
+**Confirmed** by the owner on 2026-12-29 with the third revision of the plan. The implementation is merged.
 
 | ID | Decision |
 |---|---|
@@ -262,10 +263,36 @@ This register is the single source of truth for decision status. Other documents
 | M4-6 | The fields of a registration and the rules of the display name ([API_SPECIFICATION §5.2](API_SPECIFICATION.md#52-authentication)). |
 | M4-7 | The error codes of both endpoints, including the new `SERVICE_UNAVAILABLE` ([API_SPECIFICATION §3.5](API_SPECIFICATION.md#35-errors)). |
 | M4-8 | The changes to earlier decisions: narrow access to the records of a new user (ADR-0008), separate connections (ADR-0009), the address of the client and the session lifetime (ADR-0010), and a password check that also runs if the email address is invalid. |
-| M4-9 | A draft notice with the version `draft-1` ([PRIVACY_NOTICE_DRAFT](PRIVACY_NOTICE_DRAFT.md)). It is not approved for a public release; OQ-042 stays outstanding. |
+| M4-9 | A draft notice with the version `draft-1` ([PRIVACY_NOTICE_DRAFT](PRIVACY_NOTICE_DRAFT.md)). It is not approved for a public release; OQ-042 stays outstanding. Replaced by `draft-2` (M5-12). |
 | M4-10 | No idempotency key for a registration, and no automatic repetition by the server or the app. |
 
 **Conditions of the approval.** Silent lines of transactions must be solved before the database moves to another machine. The plan of Phase 7 must add a limit for each account.
+
+### Details settled with the plan of M5
+
+**Confirmed** by the owner on 2026-12-30 with the third revision of the plan. The plan was approved; the implementation awaits its review.
+
+| ID | Decision |
+|---|---|
+| M5-1 | Strict reuse detection: a used refresh token that arrives again ends the session, also if one app sent two requests at once. Clients must send one refresh at a time ([ADR-0006](adr/0006-authentication-and-sessions.md#rules-for-clients)). |
+| M5-2 | After a refresh with an unknown outcome, the server repeats nothing and writes nothing more. The client never sends the old token again, deletes its tokens and lets the user sign in. The old session may stay active. No recovery mechanism. |
+| M5-3 | A detected reuse ends only the affected session. |
+| M5-4 | Logout ends the current session, with the access token, and can be repeated. |
+| M5-5 | The session list and ending a session need the caller's session to be live. Logout does not. |
+| M5-6 | At most 100 logins wait for their delay. Further ones skip only the delay and keep every limit ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). |
+| M5-7 | Migration `0005_sessions.sql` and exactly its rights ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)). |
+| M5-8 | An optional `device_label` at registration and login. A description only, never used for a decision. |
+| M5-9 | The session list is read page by page, newest login first by `(created_at, id)`, 50 by default and 200 at most, with `is_current` for each session. It has no snapshot ([API_SPECIFICATION §3.4](API_SPECIFICATION.md#34-pagination)). |
+| M5-10 | Failed logins are not stored in `audit_log`. The request log shows them without personal data. |
+| M5-11 | Password hashes are not renewed before M6, and the server gets no right to change them. |
+| M5-12 | The draft notice becomes `draft-2` and names the new session data. It stays not reviewed and not approved. |
+| M5-13 | The amendments of ADR-0006, ADR-0008, ADR-0009 and ADR-0010. |
+| M5-14 | The new error code `INVALID_CREDENTIALS`. M5 ignores expired and ended sessions and used tokens; M7 deletes them. |
+| D1 | For a client, no answer to a refresh, or an unexpected `5xx`, is an unknown outcome like that of M5-2. |
+| D2 | An invalid `limit` or `cursor` gives `422` and is never corrected. |
+| D3 | The `api` crate gets the existing package `base64`, for the cursors. |
+
+**Condition for the plan of M6:** a login with an old password must not create a session after a simultaneous password reset has ended the sessions.
 
 ## Change log
 
@@ -296,3 +323,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-28 | M1 of Phase 3 merged. M2 plan approved by the owner. Confirmed: M2-1 to M2-10 (section G, C-35), and the SQLx feature `uuid` (M1-10 amended). Added OQ-104 (Proposed) for Phase 7. M2 is implemented and awaits the owner's review; M3 is not authorised. |
 | 2026-12-28 | M2 of Phase 3 merged. M3 plan approved by the owner in its fourth revision. Confirmed: OQ-100, OQ-101 and M3-1 to M3-11 (section G, C-36). Added OQ-105 (Deferred): the review of two gaps, mandatory before a public release. M3 is implemented and awaits the owner's review; M4 is not authorised. |
 | 2026-12-29 | M3 of Phase 3 merged. M4 plan approved by the owner in its third revision. Confirmed: M4-0 to M4-10 (section G, C-37); M4-5 replaces M2-2. Added OQ-106 (Proposed) and OQ-107 (Deferred). No other status changed. M4 is implemented and awaits the owner's review; M5 is not authorised. |
+| 2026-12-30 | M4 of Phase 3 merged. M5 plan approved by the owner in its third revision. Confirmed: M5-1 to M5-14 and D1 to D3 (section G, C-38). "Refresh races" in ARCHITECTURE §9 changed from Proposed to Confirmed (M5-1, M5-2). No status of an open question changed. M5 is implemented and awaits the owner's review; M6 is not authorised. |

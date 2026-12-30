@@ -22,6 +22,7 @@
 //! |---|---|---|
 //! | `account_persistence_contract` | [`PersistenceHarness`] | Accounts, portfolios, ledger |
 //! | `user_registration_contract` | [`UserHarness`] | Users and what is created with them |
+//! | `session_persistence_contract` | [`SessionHarness`] | Sessions and their refresh tokens |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
 //! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
 //! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
@@ -45,7 +46,9 @@ mod providers;
 pub mod security;
 
 pub use persistence::{
-    PersistenceHarness, TradingHarness, accounts, idempotency, locking, trading,
+    PersistenceHarness, TradingHarness, accounts, idempotency, locking,
+    sessions::{self, SessionHarness, StoredSession, StoredToken},
+    trading,
     users::{self, StoredUser, UserHarness},
 };
 pub use providers::{
@@ -108,6 +111,28 @@ macro_rules! user_registration_contract {
         $run!(users::an_unknown_user_has_no_profile);
         $run!(users::parallel_registrations_of_an_address_store_one_user);
         $run!(users::an_address_is_free_again_after_a_rollback);
+    };
+}
+
+#[macro_export]
+macro_rules! session_persistence_contract {
+    ($run:ident) => {
+        $run!(sessions::a_login_stores_a_session_with_its_token);
+        $run!(sessions::a_user_is_found_by_their_address_in_whatever_case);
+        $run!(sessions::a_refresh_exchanges_the_token);
+        $run!(sessions::an_unfinished_refresh_changes_nothing);
+        $run!(sessions::a_token_is_exchanged_only_once);
+        $run!(sessions::a_reuse_ends_the_session_for_good);
+        $run!(sessions::an_unknown_token_locks_nothing);
+        $run!(sessions::signing_out_ends_one_session_once);
+        $run!(sessions::a_live_session_ends_others_of_its_user);
+        $run!(sessions::the_list_has_the_live_sessions_newest_first);
+        $run!(sessions::a_listed_session_shows_its_times_and_label);
+        $run!(sessions::only_a_live_session_may_ask_for_the_list);
+        $run!(sessions::a_waiting_refresh_sees_what_it_waited_for);
+        $run!(sessions::waiting_too_long_for_a_session_changes_nothing);
+        $run!(sessions::of_parallel_refreshes_one_succeeds_and_the_session_ends);
+        $run!(sessions::of_two_sessions_ending_each_other_one_wins);
     };
 }
 

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use domain::{
-    AuditEntryId, EmailAddress, PasswordHash, RefreshTokenHash, RefreshTokenId, SessionId, UserId,
-    UserName, WatchlistId,
+    AuditEntryId, DeviceLabel, EmailAddress, PasswordHash, RefreshTokenHash, RefreshTokenId,
+    SessionId, UserId, UserName, WatchlistId,
 };
 use time::OffsetDateTime;
 
@@ -31,10 +31,11 @@ pub struct NewWatchlist {
     pub created_at: OffsetDateTime,
 }
 
-/// A session with its only refresh token, which is stored as a hash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A session with its first refresh token, which is stored as a hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession {
     pub id: SessionId,
+    pub device_label: Option<DeviceLabel>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub refresh_token_id: RefreshTokenId,

@@ -80,6 +80,9 @@ pub const LOGIN_DELAYS: [(usize, Duration); 3] = [
     (20, Duration::seconds(2)),
     (10, Duration::seconds(1)),
 ];
+/// Logins that wait for their delay at the same time. Any other skips the delay, and nothing
+/// else: it still counts for every limit, and its password waits its turn to be hashed.
+pub const LOGINS_WAITING: usize = 100;
 
 /// The most keys that one table of the rate limiter remembers.
 pub const LIMITER_KEYS_PER_NETWORK_OR_EMAIL: usize = 50_000;
@@ -119,6 +122,7 @@ mod tests {
         assert_eq!(LOGIN_DELAY_PERIOD.whole_seconds(), 900);
         let delays = LOGIN_DELAYS.map(|(count, delay)| (count, delay.whole_seconds()));
         assert_eq!(delays, [(40, 4), (20, 2), (10, 1)]);
+        assert_eq!(LOGINS_WAITING, 100);
         assert_eq!(LIMITER_KEYS_PER_NETWORK_OR_EMAIL, 50_000);
         assert_eq!(LIMITER_KEYS_PER_USER, 10_000);
         assert_eq!(LIMITER_SHARED_FACTOR, 10);

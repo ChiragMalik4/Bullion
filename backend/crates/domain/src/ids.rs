@@ -17,6 +17,14 @@ macro_rules! typed_ids {
             pub const fn as_uuid(self) -> Uuid {
                 self.0
             }
+
+            /// Reads the form in which IDs are shown, in whatever case, and no other form of
+            /// a UUID.
+            pub fn parse(text: &str) -> Option<Self> {
+                const SHOWN: usize = uuid::fmt::Hyphenated::LENGTH;
+                let id = (text.len() == SHOWN).then(|| Uuid::try_parse(text).ok())?;
+                id.map(Self)
+            }
         }
 
         impl std::fmt::Display for $name {
@@ -77,5 +85,25 @@ mod tests {
         let id = OrderId::from_uuid(uuid);
         assert_eq!(id.as_uuid(), uuid);
         assert_eq!(id.to_string(), "0193f2a4-0000-7000-8000-000000000001");
+    }
+
+    #[test]
+    fn only_the_shown_form_is_read() {
+        let shown = "0193f2a4-0000-7000-8000-00000000000a";
+        let id = OrderId::parse(shown).unwrap();
+        assert_eq!(id.to_string(), shown);
+        assert_eq!(OrderId::parse(&shown.to_uppercase()), Some(id));
+        let simple = shown.replace('-', "");
+        let braced = format!("{{{shown}}}");
+        for wrong in [
+            "",
+            "x",
+            &simple,
+            &braced,
+            &shown[1..],
+            &shown.replace('a', "g"),
+        ] {
+            assert_eq!(OrderId::parse(wrong), None, "{wrong}");
+        }
     }
 }

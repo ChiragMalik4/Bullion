@@ -1,3 +1,7 @@
+mod login;
+mod recorder;
+mod sessions;
+
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,6 +53,9 @@ struct Fixture {
     accounts: Arc<FakeAccountProvider>,
     clock: Arc<FixedClock>,
     tokens: Arc<FakeAccessTokens>,
+    passwords: Arc<dyn PasswordHasher>,
+    secrets: Arc<dyn SecretGenerator>,
+    ids: Arc<SequentialIds>,
     registration: RegistrationService,
 }
 
@@ -83,10 +90,10 @@ impl Fixture {
         let tokens = Arc::new(FakeAccessTokens::new(clock.clone()));
         let ports = RegistrationPorts {
             transactions: transactions.clone(),
-            passwords,
+            passwords: passwords.clone(),
             tokens: tokens.clone(),
-            secrets,
-            ids,
+            secrets: secrets.clone(),
+            ids: ids.clone(),
             clock: clock.clone(),
         };
         Self {
@@ -96,6 +103,9 @@ impl Fixture {
             accounts,
             clock,
             tokens,
+            passwords,
+            secrets,
+            ids,
         }
     }
 
@@ -115,6 +125,7 @@ fn request(email: &str) -> RegistrationRequest {
         display_name: Some("Asha".to_owned()),
         adult_declaration: Some(true),
         notice_version: Some(NOTICE_VERSION.to_owned()),
+        device_label: None,
     }
 }
 
@@ -145,7 +156,7 @@ async fn a_registration_creates_everything_a_user_needs() {
         panic!("not exactly one watchlist");
     };
     assert_eq!(list.name, FIRST_WATCHLIST_NAME);
-    let [session] = stored.sessions[..] else {
+    let [session] = &stored.sessions[..] else {
         panic!("not exactly one session");
     };
     assert_eq!(session.expires_at, tokens.refresh_expires_at);
@@ -174,7 +185,7 @@ async fn a_registration_creates_everything_a_user_needs() {
     assert_eq!(INITIAL_CAPITAL.paise(), 100_000_000);
 }
 
-fn problems(errors: &RegistrationError) -> Vec<(RegistrationField, FieldProblem)> {
+fn problems(errors: &RegistrationError) -> Vec<(RequestField, FieldProblem)> {
     let RegistrationError::Invalid(errors) = errors else {
         panic!("{errors:?}");
     };
@@ -184,7 +195,7 @@ fn problems(errors: &RegistrationError) -> Vec<(RegistrationField, FieldProblem)
 #[tokio::test]
 async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
     use FieldProblem::*;
-    use RegistrationField::*;
+    use RequestField::*;
 
     let f = Fixture::new();
     let nothing = RegistrationRequest::default();
@@ -194,6 +205,7 @@ async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
         display_name: Some(" ".to_owned()),
         adult_declaration: Some(false),
         notice_version: Some("draft-0".to_owned()),
+        device_label: Some(String::new()),
     };
     for (request, expected) in [
         (
@@ -213,6 +225,7 @@ async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
                 (DisplayName, Invalid),
                 (AdultDeclaration, MustBeTrue),
                 (NoticeVersion, NotCurrent),
+                (DeviceLabel, Invalid),
             ],
         ),
     ] {
@@ -229,18 +242,28 @@ async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
         request.password = Some(password);
         let error = f.registration.register(request, "req_test").await;
         let found = problems(&error.unwrap_err());
-        assert_eq!(found, [(RegistrationField::Password, problem)]);
+        assert_eq!(found, [(RequestField::Password, problem)]);
     }
     assert_eq!(f.begun(), 0);
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_name_is_optional() {
+async fn name_and_device_label_are_optional() {
     let f = Fixture::new();
-    let mut request = request("asha@example.com");
-    request.display_name = None;
-    let registered = f.registration.register(request, "req_test").await;
+    let mut without = request("asha@example.com");
+    without.display_name = None;
+    let registered = f.registration.register(without, "req_test").await;
     assert_eq!(registered.unwrap().user.name, None);
+    let mut with = request("ravi@example.com");
+    with.device_label = Some("Pixel 9".to_owned());
+    f.registration.register(with, "req_test").await.unwrap();
+    let stored = f.store.registered();
+    let labels = stored.iter().map(|user| {
+        let label = user.sessions[0].device_label.as_ref();
+        label.map(|label| label.as_str().to_owned())
+    });
+    let labels: Vec<_> = labels.collect();
+    assert_eq!(labels, [None, Some("Pixel 9".to_owned())]);
 }
 
 #[tokio::test(start_paused = true)]

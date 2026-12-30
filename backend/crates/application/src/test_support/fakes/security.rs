@@ -13,7 +13,7 @@ use domain::{
 
 use crate::ports::{
     AccessTokenError, AccessTokens, Clock, CodeEmail, CodeHasher, EmailSender, EmailSenderError,
-    MonotonicClock, PasswordCheck, PasswordHasher, PasswordHasherError, SecretError,
+    MonotonicClock, PasswordCheck, PasswordHasher, PasswordHasherError, Pause, SecretError,
     SecretGenerator,
 };
 
@@ -38,6 +38,48 @@ impl ManualClock {
 impl MonotonicClock for ManualClock {
     fn elapsed(&self) -> Duration {
         *lock(&self.0)
+    }
+}
+
+/// Remembers every wait. Each lasts until the test ends all of them, or not at all.
+#[derive(Debug)]
+pub struct RecordingPause {
+    waits: Mutex<Vec<Duration>>,
+    gate: tokio::sync::Semaphore,
+}
+
+impl RecordingPause {
+    /// Waits for no time.
+    pub fn open() -> Self {
+        Self::with(tokio::sync::Semaphore::MAX_PERMITS)
+    }
+
+    /// Waits until [`end_all`](Self::end_all).
+    pub fn closed() -> Self {
+        Self::with(0)
+    }
+
+    fn with(permits: usize) -> Self {
+        Self {
+            waits: Mutex::default(),
+            gate: tokio::sync::Semaphore::new(permits),
+        }
+    }
+
+    pub fn waits(&self) -> Vec<Duration> {
+        lock(&self.waits).clone()
+    }
+
+    pub fn end_all(&self) {
+        self.gate.close();
+    }
+}
+
+#[async_trait]
+impl Pause for RecordingPause {
+    async fn wait(&self, time: Duration) {
+        lock(&self.waits).push(time);
+        let _over = self.gate.acquire().await;
     }
 }
 

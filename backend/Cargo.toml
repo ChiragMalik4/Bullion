@@ -57,7 +57,8 @@ utoipa-axum = "0.3"
 # Pure rules of the domain: encoded email domains, and one form for each password.
 idna = "1.1"
 unicode-normalization = "0.1.26"
-# Security (Phase 3, M3). Only the adapters in infrastructure/src/security use these.
+# Security (Phase 3, M3). Only the adapters in infrastructure/src/security use these, except
+# base64, in which the api crate also writes the cursors of lists.
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["alloc", "zeroize"] }

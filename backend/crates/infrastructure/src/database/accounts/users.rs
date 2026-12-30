@@ -2,11 +2,13 @@
 
 use application::UserProfile;
 use application::ports::{
-    NewSession, NewUser, NewWatchlist, RegistrationRecord, RepositoryError, UserReader,
+    CredentialReader, Credentials, NewSession, NewUser, NewWatchlist, RegistrationRecord,
+    RepositoryError, UserReader,
 };
 use async_trait::async_trait;
-use domain::{EmailAddress, UserId, UserName};
+use domain::{DeviceLabel, DomainError, EmailAddress, PasswordHash, UserId, UserName};
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 
 use super::super::Database;
 use super::super::reading::{READ_LIMIT, Reads};
@@ -58,9 +60,11 @@ pub(super) async fn insert_session(
     session: &NewSession,
 ) -> Result<(), Failure> {
     sqlx::query!(
-        "INSERT INTO auth_sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO auth_sessions (id, user_id, device_label, created_at, last_used_at, expires_at)
+         VALUES ($1, $2, $3, $4, $4, $5)",
         session.id.as_uuid(),
         user_id.as_uuid(),
+        session.device_label.as_ref().map(DeviceLabel::as_str),
         session.created_at,
         session.expires_at
     )
@@ -122,19 +126,82 @@ impl UserReader for PostgresUsers {
         };
         let row = self.0.read(READ_LIMIT, read).await;
         let row = row.map_err(|error| Failure::from(error).explain("read a user"))?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let profile = || {
-            let name = row.display_name.as_deref().map(UserName::parse);
-            Ok(UserProfile {
-                id,
-                email: EmailAddress::parse(&row.email)?,
+        let profile = row.map(|row| {
+            let row = ProfileRow {
+                email: row.email,
                 is_email_verified: row.is_email_verified,
-                name: name.transpose()?,
+                display_name: row.display_name,
                 created_at: row.created_at,
-            })
+            };
+            row.profile(id)
+        });
+        profile.transpose().map_err(RepositoryError::InvalidRecord)
+    }
+}
+
+struct ProfileRow {
+    email: String,
+    is_email_verified: bool,
+    display_name: Option<String>,
+    created_at: OffsetDateTime,
+}
+
+impl ProfileRow {
+    fn profile(self, id: UserId) -> Result<UserProfile, DomainError> {
+        let name = self.display_name.as_deref().map(UserName::parse);
+        Ok(UserProfile {
+            id,
+            email: EmailAddress::parse(&self.email)?,
+            is_email_verified: self.is_email_verified,
+            name: name.transpose()?,
+            created_at: self.created_at,
+        })
+    }
+}
+
+/// Reads password hashes for the login. Apart from [`PostgresUsers`], so that nothing else
+/// gets them by accident.
+#[derive(Clone)]
+pub struct PostgresCredentials(Reads);
+
+impl Database {
+    pub fn credentials(&self) -> PostgresCredentials {
+        PostgresCredentials(self.reads.clone())
+    }
+}
+
+#[async_trait]
+impl CredentialReader for PostgresCredentials {
+    async fn find_credentials(
+        &self,
+        email: &EmailAddress,
+    ) -> Result<Option<Credentials>, RepositoryError> {
+        let read = async |connection: &mut PgConnection| {
+            // The index of the unique address needs exactly this expression.
+            sqlx::query!(
+                r#"SELECT id, email, email_verified_at IS NOT NULL AS "is_email_verified!",
+                          display_name, created_at, password_hash
+                   FROM users WHERE lower(email COLLATE "C") = $1"#,
+                email.canonical()
+            )
+            .fetch_optional(connection)
+            .await
         };
-        profile().map(Some).map_err(RepositoryError::InvalidRecord)
+        let row = self.0.read(READ_LIMIT, read).await;
+        let row = row.map_err(|error| Failure::from(error).explain("read the user of a login"))?;
+        let credentials = row.map(|row| {
+            let user = ProfileRow {
+                email: row.email,
+                is_email_verified: row.is_email_verified,
+                display_name: row.display_name,
+                created_at: row.created_at,
+            };
+            Ok(Credentials {
+                user: user.profile(UserId::from_uuid(row.id))?,
+                password_hash: PasswordHash::from_stored(row.password_hash),
+            })
+        });
+        let credentials: Result<_, DomainError> = credentials.transpose();
+        credentials.map_err(RepositoryError::InvalidRecord)
     }
 }

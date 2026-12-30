@@ -7,7 +7,7 @@ use application::ports::AccessTokens as _;
 use application::test_support::fakes::CommitFault;
 use application::test_support::samples::{Samples, at};
 use domain::policy::ACCESS_TOKEN_LIFETIME;
-use domain::{AccessClaims, SessionId, TokenId, UserId};
+use domain::{AccessClaims, NOTICE_VERSION, SessionId, TokenId, UserId};
 use serde_json::{Value, json};
 
 use super::Fixture;
@@ -19,18 +19,18 @@ use super::problem::{JSON, assert_problem};
 const REGISTER: &str = "/api/v1/auth/register";
 const ME: &str = "/api/v1/me";
 
-fn valid(email: &str) -> Value {
+pub(super) fn valid(email: &str) -> Value {
     json!({
         "email": email,
         "password": "a long enough secret",
         "display_name": "Asha",
         "adult_declaration": true,
-        "notice_version": "draft-1",
+        "notice_version": NOTICE_VERSION,
     })
 }
 
 /// Sends the body and checks that the answer is described.
-async fn send(server: &Server, headers: &[(&str, &str)], body: &str) -> Reply {
+pub(super) async fn send(server: &Server, headers: &[(&str, &str)], body: &str) -> Reply {
     let length = body.len().to_string();
     let mut all = vec![JSON, ("Content-Length", length.as_str())];
     all.extend_from_slice(headers);
@@ -50,7 +50,7 @@ async fn send(server: &Server, headers: &[(&str, &str)], body: &str) -> Reply {
     reply
 }
 
-async fn register(server: &Server, body: &Value) -> Reply {
+pub(super) async fn register(server: &Server, body: &Value) -> Reply {
     send(server, &[], &body.to_string()).await
 }
 
@@ -63,7 +63,7 @@ async fn me(server: &Server, headers: &[(&str, &str)]) -> Reply {
     reply
 }
 
-fn assert_code(reply: &Reply, status: u16, code: &str) {
+pub(super) fn assert_code(reply: &Reply, status: u16, code: &str) {
     let found = (reply.status, reply.json()["code"].clone());
     assert_eq!(found, (status, json!(code)), "{}", reply.body);
 }
@@ -328,7 +328,7 @@ async fn without_an_address_nothing_is_accepted() {
 }
 
 fn assert_unauthenticated(reply: &Reply) {
-    let detail = Some("A valid access token is needed.");
+    let detail = Some("A valid token is needed.");
     assert_problem(reply, 401, "UNAUTHENTICATED", "Not signed in", detail);
     assert_eq!(reply.header("www-authenticate"), Some("Bearer"));
 }
