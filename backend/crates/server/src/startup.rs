@@ -29,7 +29,7 @@ pub async fn prepare(config: Config) -> Result<Prepared, StartupError> {
         Ok(services) => services,
         Err(error) => return Err(StartupError::Composition(Box::new(config), error)),
     };
-    let features = services.readiness.check().features;
+    let features = services.app.readiness.check().features;
     let summary = Summary {
         config: config.clone(),
         features,

@@ -41,6 +41,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks for a code to replace a forgotten password
+         * @description The answer never says whether a user has this address, nor whether an email is sent. Show: "If this address is registered, we have sent a code." An email can be missing, so let the user ask again. A new code replaces the one before, and a `500` does not prove that no email was sent.
+         */
+        post: operations["forgot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replaces a forgotten password with a code
+         * @description Ends every session of the user and signs nobody in: let the user sign in with the new password. Access tokens of the ended sessions work for other requests until they expire, at most 15 minutes. Wrong codes are counted. After too many of them, no code works for a while, and requesting another one does not change that.
+         *
+         *     **After `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer,** the password may have been replaced. Never repeat the request automatically. Let the user sign in with the new password first. If the same code is sent again, `CODE_INVALID_OR_EXPIRED` can mean that the first attempt worked.
+         */
+        post: operations["reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/refresh": {
         parameters: {
             query?: never;
@@ -125,6 +167,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verifies the email address of the user with a code
+         * @description Can be repeated, also after `COMMIT_OUTCOME_UNKNOWN` or without an answer: once the address is verified, every code of six digits is answered with `200`. Wrong codes are counted. After too many of them, no code works for a while, and requesting another one does not change that.
+         */
+        post: operations["verify_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends the user another code for their email address
+         * @description The code before no longer works, also if the new email gets lost. An email can be missing after any answer, so always let the user request another code. Never repeat this request automatically: after `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer, the old code may or may not work, and an email may have been sent. Codes for a new password count against the same limits.
+         */
+        post: operations["resend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -190,6 +272,14 @@ export interface components {
         CheckName: "PROVIDER_CONFIGURATION" | "DATABASE" | (string & {});
         /** @enum {string} */
         CheckStatus: "OK" | "FAILED";
+        /** @description Another code was made. */
+        CodeRequested: {
+            /**
+             * Format: date-time
+             * @description Before this time, another request is refused.
+             */
+            resend_available_at: string;
+        };
         /** @description More features will be added. */
         FeatureName: "INSTRUMENTS" | "HISTORICAL_DATA" | "LIVE_QUOTES" | "MARKET_DEPTH" | "TRADING" | (string & {});
         /** @description Whether one feature works at this moment. */
@@ -201,6 +291,11 @@ export interface components {
         };
         /** @enum {string} */
         FeatureStatus: "AVAILABLE" | "UNAVAILABLE";
+        /** @description Somebody who forgot their password. */
+        ForgotPasswordRequest: {
+            /** Format: email */
+            email: string;
+        };
         /** @description The process responds. */
         Health: {
             status: components["schemas"]["HealthStatus"];
@@ -262,7 +357,7 @@ export interface components {
             type: string;
         };
         /** @description What went wrong. More codes will be added; treat an unknown one by its HTTP status. */
-        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "INVALID_CREDENTIALS" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "RATE_LIMITED" | "SERVICE_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
+        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "INVALID_CREDENTIALS" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "EMAIL_ALREADY_VERIFIED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "CODE_INVALID_OR_EXPIRED" | "RATE_LIMITED" | "CODE_RESEND_TOO_SOON" | "SERVICE_UNAVAILABLE" | "EMAIL_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
         /** @description Whether the server can answer requests, and separately which features work. */
         Readiness: {
             checks: components["schemas"]["ReadinessCheck"][];
@@ -319,6 +414,18 @@ export interface components {
         };
         /** @description Identifies one request in responses and logs. */
         RequestId: string;
+        /** @description A new password for a user who can read the emails to this address. */
+        ResetPasswordRequest: {
+            /** @description Six digits. Only the newest one works, once and for 10 minutes. */
+            code: string;
+            /** Format: email */
+            email: string;
+            /**
+             * Format: password
+             * @description Any characters. Must be neither a common password nor the email address.
+             */
+            new_password: string;
+        };
         /** @enum {string} */
         ServerStatus: "READY" | "NOT_READY";
         /** @description One login of the user on one device. */
@@ -385,6 +492,15 @@ export interface components {
             email_verified: boolean;
             /** Format: uuid */
             id: string;
+        };
+        /** @description The user, whose address is verified. */
+        VerifiedEmail: {
+            user: components["schemas"]["User"];
+        };
+        /** @description The code of a verification email. */
+        VerifyEmailRequest: {
+            /** @description Six digits. Only the newest one works, once and for 10 minutes. */
+            code: string;
         };
     };
     responses: {
@@ -467,7 +583,7 @@ export interface components {
     headers: {
         /** @description The ID of the client if it was usable, otherwise `req_` and a UUIDv7. */
         RequestId: components["schemas"]["RequestId"];
-        /** @description How many seconds to wait before the next attempt. Missing with `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically. */
+        /** @description How many seconds to wait before the next attempt. Missing with `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically, and with `EMAIL_UNAVAILABLE`, which waiting does not change. */
         RetryAfter: number;
         /** @description Always `Bearer`. */
         WwwAuthenticate: string;
@@ -476,9 +592,11 @@ export interface components {
 }
 export type CheckName = components['schemas']['CheckName'];
 export type CheckStatus = components['schemas']['CheckStatus'];
+export type CodeRequested = components['schemas']['CodeRequested'];
 export type FeatureName = components['schemas']['FeatureName'];
 export type FeatureState = components['schemas']['FeatureState'];
 export type FeatureStatus = components['schemas']['FeatureStatus'];
+export type ForgotPasswordRequest = components['schemas']['ForgotPasswordRequest'];
 export type Health = components['schemas']['Health'];
 export type HealthStatus = components['schemas']['HealthStatus'];
 export type InvalidField = components['schemas']['InvalidField'];
@@ -494,6 +612,7 @@ export type Refreshed = components['schemas']['Refreshed'];
 export type RegisterRequest = components['schemas']['RegisterRequest'];
 export type Registration = components['schemas']['Registration'];
 export type RequestId = components['schemas']['RequestId'];
+export type ResetPasswordRequest = components['schemas']['ResetPasswordRequest'];
 export type ServerStatus = components['schemas']['ServerStatus'];
 export type Session = components['schemas']['Session'];
 export type SessionList = components['schemas']['SessionList'];
@@ -502,6 +621,8 @@ export type TokenType = components['schemas']['TokenType'];
 export type Tokens = components['schemas']['Tokens'];
 export type UnavailableReason = components['schemas']['UnavailableReason'];
 export type User = components['schemas']['User'];
+export type VerifiedEmail = components['schemas']['VerifiedEmail'];
+export type VerifyEmailRequest = components['schemas']['VerifyEmailRequest'];
 export type ResponseBadRequest = components['responses']['BadRequest'];
 export type ResponseBareBadRequest = components['responses']['BareBadRequest'];
 export type ResponseBareHeadersTooLarge = components['responses']['BareHeadersTooLarge'];
@@ -641,6 +762,136 @@ export interface operations {
             431: components["responses"]["BareHeadersTooLarge"];
             500: components["responses"]["InternalError"];
             /** @description `SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    forgot: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The request was accepted. Nothing else is known. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: the address is missing or not valid. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests from this network. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `EMAIL_UNAVAILABLE`: this server cannot send emails, whoever asks. `SERVICE_UNAVAILABLE`: the request was not accepted, try again later. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The new password is valid, and every session has ended. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: `errors` names every invalid field. No attempt was counted. `CODE_INVALID_OR_EXPIRED`: the code cannot be used. The answer never says why, nor whether a user has this address. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests from this network. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: the password may have been replaced. */
             503: {
                 headers: {
                     "Retry-After": components["headers"]["RetryAfter"];
@@ -944,6 +1195,155 @@ export interface operations {
             431: components["responses"]["BareHeadersTooLarge"];
             500: components["responses"]["InternalError"];
             /** @description `SERVICE_UNAVAILABLE`: nothing was changed. `COMMIT_OUTCOME_UNKNOWN`: the session may have ended. Either way the request may be sent again. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verify_email: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description The address is verified. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifiedEmail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: the code is missing or not six digits. `CODE_INVALID_OR_EXPIRED`: the code cannot be used. The answer never says why. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests of this user. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: the address may be verified. Send the request again if the user wants it. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resend: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new code is valid, and its email is being sent. */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeRequested"];
+                };
+            };
+            400: components["responses"]["BareBadRequest"];
+            /** @description `TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `EMAIL_ALREADY_VERIFIED`: no code is needed. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            414: components["responses"]["BareUriTooLong"];
+            /** @description `CODE_RESEND_TOO_SOON`: another code can be requested after `Retry-After`. `RATE_LIMITED`: too many requests of this user. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `EMAIL_UNAVAILABLE`: this server cannot send emails, whoever asks. `SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: no email was sent, and the code before may no longer work. */
             503: {
                 headers: {
                     "Retry-After": components["headers"]["RetryAfter"];

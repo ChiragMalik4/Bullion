@@ -94,6 +94,10 @@ fn nothing_becomes_public_by_accident() {
         "post /api/v1/auth/logout",
         "get /api/v1/auth/sessions",
         "delete /api/v1/auth/sessions/{id}",
+        "post /api/v1/auth/verify-email",
+        "post /api/v1/auth/verify-email/resend",
+        "post /api/v1/auth/password/forgot",
+        "post /api/v1/auth/password/reset",
         "get /health",
         "get /ready",
     ];
@@ -101,9 +105,11 @@ fn nothing_becomes_public_by_accident() {
     let schemas = [
         "CheckName",
         "CheckStatus",
+        "CodeRequested",
         "FeatureName",
         "FeatureState",
         "FeatureStatus",
+        "ForgotPasswordRequest",
         "Health",
         "HealthStatus",
         "InvalidField",
@@ -119,6 +125,7 @@ fn nothing_becomes_public_by_accident() {
         "RegisterRequest",
         "Registration",
         "RequestId",
+        "ResetPasswordRequest",
         "ServerStatus",
         "Session",
         "SessionList",
@@ -127,6 +134,8 @@ fn nothing_becomes_public_by_accident() {
         "Tokens",
         "UnavailableReason",
         "User",
+        "VerifiedEmail",
+        "VerifyEmailRequest",
     ];
     assert_eq!(keys(&document["components"]["schemas"]), schemas);
     assert_eq!(keys(&document["info"]), ["description", "title", "version"]);
@@ -235,12 +244,16 @@ fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
         Some(Code::NotFound) => Some(Code::MethodNotAllowed),
         Some(Code::MethodNotAllowed) => Some(Code::RequestTimeout),
         Some(Code::RequestTimeout) => Some(Code::EmailAlreadyRegistered),
-        Some(Code::EmailAlreadyRegistered) => Some(Code::PayloadTooLarge),
+        Some(Code::EmailAlreadyRegistered) => Some(Code::EmailAlreadyVerified),
+        Some(Code::EmailAlreadyVerified) => Some(Code::PayloadTooLarge),
         Some(Code::PayloadTooLarge) => Some(Code::UnsupportedMediaType),
         Some(Code::UnsupportedMediaType) => Some(Code::ValidationFailed),
-        Some(Code::ValidationFailed) => Some(Code::RateLimited),
-        Some(Code::RateLimited) => Some(Code::ServiceUnavailable),
-        Some(Code::ServiceUnavailable) => Some(Code::CommitOutcomeUnknown),
+        Some(Code::ValidationFailed) => Some(Code::CodeInvalidOrExpired),
+        Some(Code::CodeInvalidOrExpired) => Some(Code::RateLimited),
+        Some(Code::RateLimited) => Some(Code::CodeResendTooSoon),
+        Some(Code::CodeResendTooSoon) => Some(Code::ServiceUnavailable),
+        Some(Code::ServiceUnavailable) => Some(Code::EmailUnavailable),
+        Some(Code::EmailUnavailable) => Some(Code::CommitOutcomeUnknown),
         Some(Code::CommitOutcomeUnknown) => Some(Code::Internal),
         Some(Code::Internal) => None,
     }
@@ -362,7 +375,8 @@ fn every_operation_describes_the_shared_parts() {
             assert_eq!(has("Retry-After"), can_wait, "{name} {status}");
             let problem = json!({ "$ref": "#/components/schemas/Problem" });
             // Only an answer without a body has no content.
-            assert_eq!(response.get("content").is_none(), status == "204", "{name}");
+            let is_empty = status == "204" || (status == "202" && name.ends_with("/forgot"));
+            assert_eq!(response.get("content").is_none(), is_empty, "{name}");
             for (content_type, content) in response["content"].as_object().into_iter().flatten() {
                 let is_problem = content["schema"] == problem;
                 let is_declared = content_type == "application/problem+json";
@@ -410,6 +424,8 @@ fn only_operations_with_an_owner_need_a_token() {
             "post /api/v1/auth/logout",
             "get /api/v1/auth/sessions",
             "delete /api/v1/auth/sessions/{id}",
+            "post /api/v1/auth/verify-email",
+            "post /api/v1/auth/verify-email/resend",
         ];
         assert_eq!(needs_token, with_token.contains(&name.as_str()), "{name}");
         // These check something else than an access token.
@@ -479,6 +495,45 @@ fn the_rules_for_refreshing_and_paging_are_published() {
     assert_eq!(page["required"], json!(["next_cursor", "limit"]));
     let cursor = &page["properties"]["next_cursor"]["type"];
     assert_eq!(cursor, &json!(["string", "null"]));
+}
+
+#[test]
+fn the_rules_for_codes_are_published() {
+    let document = document();
+    let text = |path: &str| {
+        let operation = &document["paths"][format!("/api/v1/auth/{path}")]["post"];
+        operation["description"].as_str().unwrap().to_owned()
+    };
+    for (path, rule) in [
+        (
+            "verify-email",
+            "Can be repeated, also after `COMMIT_OUTCOME_UNKNOWN`",
+        ),
+        (
+            "verify-email/resend",
+            "always let the user request another code",
+        ),
+        ("verify-email/resend", "an email may have been sent"),
+        (
+            "password/forgot",
+            "never says whether a user has this address",
+        ),
+        (
+            "password/forgot",
+            "a `500` does not prove that no email was sent",
+        ),
+        ("password/reset", "Never repeat the request automatically."),
+        ("password/reset", "sign in with the new password first"),
+        ("password/reset", "can mean that the first attempt worked"),
+    ] {
+        let text = text(path);
+        assert!(text.contains(rule), "{path}: {rule}: {text}");
+    }
+    let reset = &document["components"]["schemas"]["ResetPasswordRequest"];
+    let password = &reset["properties"]["new_password"];
+    let limits = (&password["minLength"], &password["maxLength"]);
+    assert_eq!(limits, (&json!(15), &json!(128)));
+    assert_eq!(reset["properties"]["code"]["pattern"], "^[0-9]{6}$");
 }
 
 /// Compares a value with a schema. Stricter than JSON Schema in one way: a field that is not
@@ -587,7 +642,7 @@ pub(super) fn assert_described(document: &Value, response: &Value, reply: &Reply
         let schema = &schema.unwrap_or_else(|| panic!("{content_type} is not described"))["schema"];
         assert_matches(document, schema, &reply.json(), "");
     } else {
-        assert_eq!((reply.status, reply.body.as_str()), (204, ""));
+        assert!([202, 204].contains(&reply.status) && reply.body.is_empty());
         assert_eq!(reply.header("content-type"), None);
     }
     let header = resolve(document, &response["headers"]["X-Request-Id"]);

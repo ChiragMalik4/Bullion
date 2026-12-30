@@ -16,7 +16,7 @@ impl FromRequestParts<AppState> for Authenticated {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Refusal> {
         let token = bearer(&parts.headers).ok_or(ProblemCode::Unauthenticated)?;
-        Ok(Self(state.authentication.authenticate(token)?))
+        Ok(Self(state.services.authentication.authenticate(token)?))
     }
 }
 

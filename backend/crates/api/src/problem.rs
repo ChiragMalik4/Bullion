@@ -7,7 +7,8 @@ use std::any::Any;
 use std::time::Duration;
 
 use application::{
-    FieldError, LoginError, ProfileError, RegistrationError, SessionError, TooMany, Unauthenticated,
+    FieldError, LoginError, ProfileError, RegistrationError, ResetError, SessionError, TooMany,
+    Unauthenticated, VerificationError,
 };
 use axum::Json;
 use axum::extract::{Extension, Request};
@@ -33,11 +34,15 @@ pub(crate) enum ProblemCode {
     MethodNotAllowed,
     RequestTimeout,
     EmailAlreadyRegistered,
+    EmailAlreadyVerified,
     PayloadTooLarge,
     UnsupportedMediaType,
     ValidationFailed,
+    CodeInvalidOrExpired,
     RateLimited,
+    CodeResendTooSoon,
     ServiceUnavailable,
+    EmailUnavailable,
     CommitOutcomeUnknown,
     #[serde(rename = "INTERNAL_ERROR")]
     Internal,
@@ -176,6 +181,44 @@ impl From<LoginError> for Refusal {
     }
 }
 
+impl From<VerificationError> for Refusal {
+    fn from(error: VerificationError) -> Self {
+        let code = match error {
+            VerificationError::Invalid(errors) => return errors.into(),
+            VerificationError::TooSoon(TooMany { retry_after }) => {
+                return Self {
+                    code: ProblemCode::CodeResendTooSoon,
+                    errors: Vec::new(),
+                    retry_after: Some(retry_after),
+                };
+            }
+            VerificationError::WrongCode => ProblemCode::CodeInvalidOrExpired,
+            // Says no more than any other token that cannot be used.
+            VerificationError::UnknownUser => ProblemCode::Unauthenticated,
+            VerificationError::AlreadyVerified => ProblemCode::EmailAlreadyVerified,
+            VerificationError::NoSender => ProblemCode::EmailUnavailable,
+            VerificationError::Unavailable => ProblemCode::ServiceUnavailable,
+            VerificationError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            VerificationError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
+impl From<ResetError> for Refusal {
+    fn from(error: ResetError) -> Self {
+        let code = match error {
+            ResetError::Invalid(errors) => return errors.into(),
+            ResetError::WrongCode => ProblemCode::CodeInvalidOrExpired,
+            ResetError::NoSender => ProblemCode::EmailUnavailable,
+            ResetError::Unavailable => ProblemCode::ServiceUnavailable,
+            ResetError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            ResetError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
 impl From<SessionError> for Refusal {
     fn from(error: SessionError) -> Self {
         let code = match error {
@@ -211,12 +254,12 @@ impl ProblemCode {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
-            Self::EmailAlreadyRegistered => StatusCode::CONFLICT,
+            Self::EmailAlreadyRegistered | Self::EmailAlreadyVerified => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            Self::ServiceUnavailable | Self::CommitOutcomeUnknown => {
+            Self::ValidationFailed | Self::CodeInvalidOrExpired => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::RateLimited | Self::CodeResendTooSoon => StatusCode::TOO_MANY_REQUESTS,
+            Self::ServiceUnavailable | Self::EmailUnavailable | Self::CommitOutcomeUnknown => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -233,11 +276,15 @@ impl ProblemCode {
             Self::MethodNotAllowed => "METHOD_NOT_ALLOWED",
             Self::RequestTimeout => "REQUEST_TIMEOUT",
             Self::EmailAlreadyRegistered => "EMAIL_ALREADY_REGISTERED",
+            Self::EmailAlreadyVerified => "EMAIL_ALREADY_VERIFIED",
             Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
             Self::UnsupportedMediaType => "UNSUPPORTED_MEDIA_TYPE",
             Self::ValidationFailed => "VALIDATION_FAILED",
+            Self::CodeInvalidOrExpired => "CODE_INVALID_OR_EXPIRED",
             Self::RateLimited => "RATE_LIMITED",
+            Self::CodeResendTooSoon => "CODE_RESEND_TOO_SOON",
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
+            Self::EmailUnavailable => "EMAIL_UNAVAILABLE",
             Self::CommitOutcomeUnknown => "COMMIT_OUTCOME_UNKNOWN",
             Self::Internal => "INTERNAL_ERROR",
         }
@@ -253,11 +300,15 @@ impl ProblemCode {
             Self::MethodNotAllowed => "Method not allowed",
             Self::RequestTimeout => "Request timeout",
             Self::EmailAlreadyRegistered => "Email address already registered",
+            Self::EmailAlreadyVerified => "Email address already verified",
             Self::PayloadTooLarge => "Payload too large",
             Self::UnsupportedMediaType => "Unsupported media type",
             Self::ValidationFailed => "Validation failed",
+            Self::CodeInvalidOrExpired => "Code not accepted",
             Self::RateLimited => "Too many requests",
+            Self::CodeResendTooSoon => "Too soon for another code",
             Self::ServiceUnavailable => "Service unavailable",
+            Self::EmailUnavailable => "Emails unavailable",
             Self::CommitOutcomeUnknown => "Outcome unknown",
             Self::Internal => "Internal error",
         }
@@ -274,10 +325,14 @@ impl ProblemCode {
             Self::RequestTimeout => Some("The request body did not arrive in time."),
             Self::PayloadTooLarge => Some("The request body is too large."),
             Self::EmailAlreadyRegistered => Some("There is already a user with this address."),
+            Self::EmailAlreadyVerified => Some("No code is needed for this address."),
             Self::UnsupportedMediaType => Some("The request body must be application/json."),
             Self::ValidationFailed => Some("At least one field is not valid."),
+            Self::CodeInvalidOrExpired => Some("The code is wrong or can no longer be used."),
             Self::RateLimited => Some("Wait before you try again."),
+            Self::CodeResendTooSoon => Some("Wait before you request another code."),
             Self::ServiceUnavailable => Some("Nothing was changed. Try again later."),
+            Self::EmailUnavailable => Some("This server cannot send emails."),
             Self::CommitOutcomeUnknown => {
                 Some("It is not known whether the change was stored. Do not repeat it blindly.")
             }
@@ -362,7 +417,8 @@ pub(crate) async fn render(
     if let Some(wait) = refusal.retry_after {
         // Rounded up: after this time, the next request is really possible.
         let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-        headers.insert(header::RETRY_AFTER, seconds.max(1).into());
+        // Longer only after the clock was set back. The contract promises no more than a day.
+        headers.insert(header::RETRY_AFTER, seconds.clamp(1, 86_400).into());
     }
     if code.status() == StatusCode::UNAUTHORIZED {
         let scheme = HeaderValue::from_static("Bearer");

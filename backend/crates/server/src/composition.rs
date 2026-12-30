@@ -5,14 +5,16 @@
 
 use std::sync::Arc;
 
+use api::AppServices;
 use application::ports::{
     AccessTokens, Clock, CodeHasher, EmailSender, HistoricalDataProvider, IdGenerator,
     LiveMarketDataProvider, PasswordHasherError,
 };
 use application::{
     ApprovalError, ApprovedProviders, AuthenticationService, CodePorts, DataModeViolation,
-    LoginPorts, LoginService, ProfileService, Providers, RateLimiter, ReadinessService,
-    RegistrationPorts, RegistrationService, RequestIdService, SessionPorts, SessionService,
+    EmailVerificationService, LoginPorts, LoginService, PasswordResetService, ProfileService,
+    Providers, RateLimiter, ReadinessService, RegistrationPorts, RegistrationService,
+    RequestIdService, ResetPorts, SessionPorts, SessionService, VerificationPorts,
 };
 use domain::DomainError;
 use infrastructure::{
@@ -61,13 +63,7 @@ impl From<DatabaseError> for CompositionError {
 
 /// The services of a running server. The ports behind them stay hidden.
 pub struct Services {
-    pub readiness: Arc<ReadinessService>,
-    pub request_ids: RequestIdService,
-    pub authentication: AuthenticationService,
-    pub registration: RegistrationService,
-    pub profiles: ProfileService,
-    pub logins: LoginService,
-    pub sessions: SessionService,
+    pub app: AppServices,
     /// For ending it, not for handlers.
     pub background: TokioBackground,
     /// For watching and closing it, not for handlers.
@@ -118,13 +114,13 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
         clock: clock.clone(),
-        codes,
+        codes: codes.clone(),
     };
     let sessions = Arc::new(database.sessions(AccountLimits::default()));
     let logins = LoginPorts {
         credentials: Arc::new(database.credentials()),
         sessions: sessions.clone(),
-        passwords,
+        passwords: passwords.clone(),
         tokens: keys.tokens.clone(),
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
@@ -137,20 +133,37 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         tokens: keys.tokens.clone(),
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
+        clock: clock.clone(),
+    };
+    let stored_codes = Arc::new(database.codes(AccountLimits::default()));
+    let verification = VerificationPorts {
+        store: stored_codes.clone(),
+        codes: codes.clone(),
+        clock: clock.clone(),
+    };
+    let resets = ResetPorts {
+        store: stored_codes,
+        passwords,
+        codes,
         clock,
     };
-    // One for all: every login also counts as a request.
+    // One for all: every login and reset also counts as a request.
     let limiter = Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start())));
-    Ok(Services {
+    let app = AppServices {
         registration: RegistrationService::new(&approved, registration),
         profiles: ProfileService::new(Arc::new(database.users())),
         authentication: AuthenticationService::new(keys.tokens, limiter.clone()),
-        logins: LoginService::new(limiter, logins),
+        logins: LoginService::new(limiter.clone(), logins),
         sessions: SessionService::new(sessions),
-        database,
+        verification: EmailVerificationService::new(verification),
+        resets: PasswordResetService::new(limiter, resets),
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
         request_ids: RequestIdService::new(ids),
+    };
+    Ok(Services {
+        app,
         background,
+        database,
     })
 }
 

@@ -18,16 +18,16 @@ use super::log::{lines_of, record, text};
 use super::openapi::{assert_described, document};
 use super::problem::{JSON, assert_problem};
 
-const EMAIL: &str = "asha@example.com";
-const PASSWORD: &str = "a long enough secret";
-const LOGIN: &str = "/api/v1/auth/login";
+pub(super) const EMAIL: &str = "asha@example.com";
+pub(super) const PASSWORD: &str = "a long enough secret";
+pub(super) const LOGIN: &str = "/api/v1/auth/login";
 const REFRESH: &str = "/api/v1/auth/refresh";
 const LOGOUT: &str = "/api/v1/auth/logout";
 const SESSIONS: &str = "/api/v1/auth/sessions";
 const SESSION: &str = "/api/v1/auth/sessions/{id}";
 
 /// Checks that the answer is one that the contract describes for this operation.
-fn check(method: &str, path: &str, reply: &Reply) {
+pub(super) fn check(method: &str, path: &str, reply: &Reply) {
     let document = document();
     let responses = &document["paths"][path][method]["responses"];
     let response = &responses[reply.status.to_string()];
@@ -35,7 +35,7 @@ fn check(method: &str, path: &str, reply: &Reply) {
     assert_described(&document, response, reply);
 }
 
-async fn post(server: &Server, path: &str, body: &Value) -> Reply {
+pub(super) async fn post(server: &Server, path: &str, body: &Value) -> Reply {
     let body = body.to_string();
     let length = body.len().to_string();
     let headers = [JSON, ("Content-Length", length.as_str())];
@@ -44,17 +44,17 @@ async fn post(server: &Server, path: &str, body: &Value) -> Reply {
     reply
 }
 
-async fn login(server: &Server, email: &str, password: &str) -> Reply {
+pub(super) async fn login(server: &Server, email: &str, password: &str) -> Reply {
     let body = json!({ "email": email, "password": password });
     post(server, LOGIN, &body).await
 }
 
-async fn refresh(server: &Server, tokens: &Value) -> Reply {
+pub(super) async fn refresh(server: &Server, tokens: &Value) -> Reply {
     let body = json!({ "refresh_token": tokens["refresh_token"] });
     post(server, REFRESH, &body).await
 }
 
-async fn with_token(server: &Server, first: &str, tokens: &Value) -> Reply {
+pub(super) async fn with_token(server: &Server, first: &str, tokens: &Value) -> Reply {
     let token = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
     server.send(first, &[("Authorization", &token)], "").await
 }
@@ -65,7 +65,7 @@ async fn logout(server: &Server, tokens: &Value) -> Reply {
     reply
 }
 
-async fn list(server: &Server, query: &str, tokens: &Value) -> Reply {
+pub(super) async fn list(server: &Server, query: &str, tokens: &Value) -> Reply {
     let reply = with_token(server, &format!("GET {SESSIONS}{query}"), tokens).await;
     check("get", SESSIONS, &reply);
     reply
@@ -82,7 +82,7 @@ async fn registered(server: &Server) -> Value {
     register(server, &valid(EMAIL)).await.json()["tokens"].clone()
 }
 
-fn session_of(fixture: &Fixture, tokens: &Value) -> (UserId, SessionId) {
+pub(super) fn session_of(fixture: &Fixture, tokens: &Value) -> (UserId, SessionId) {
     let claims = fixture
         .tokens
         .verify(tokens["access_token"].as_str().unwrap());
@@ -91,7 +91,7 @@ fn session_of(fixture: &Fixture, tokens: &Value) -> (UserId, SessionId) {
 }
 
 /// A minute later, so that the limit of a client is not reached.
-fn next_minute(fixture: &Fixture) {
+pub(super) fn next_minute(fixture: &Fixture) {
     fixture.time.advance(Duration::from_secs(60));
 }
 

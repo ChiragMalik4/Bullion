@@ -139,7 +139,7 @@ pub(crate) async fn login(
         password: body.password,
         device_label: body.device_label,
     };
-    let SignedInUser { user, tokens } = state.logins.login(request, client).await?;
+    let SignedInUser { user, tokens } = state.services.logins.login(request, client).await?;
     let signed_in = SignedIn {
         user: user_of(&user)?,
         tokens: tokens_of(&tokens)?,
@@ -211,7 +211,7 @@ pub(crate) async fn refresh(
         let (field, code) = ("refresh_token", InvalidFieldCode::Required);
         Refusal::invalid(vec![InvalidField { field, code }])
     })?;
-    let tokens = state.sessions.refresh(&token, id.as_str()).await?;
+    let tokens = state.services.sessions.refresh(&token, id.as_str()).await?;
     let tokens = tokens_of(&tokens)?;
     Ok((NO_STORE, Json(Refreshed { tokens })))
 }
@@ -255,7 +255,7 @@ pub(crate) async fn logout(
     State(state): State<AppState>,
     Extension(id): Extension<RequestId>,
 ) -> Result<impl IntoResponse, Refusal> {
-    state.sessions.logout(caller, id.as_str()).await?;
+    state.services.sessions.logout(caller, id.as_str()).await?;
     Ok((StatusCode::NO_CONTENT, NO_STORE))
 }
 
@@ -322,7 +322,7 @@ pub(crate) async fn list(
     PageQuery { limit, after }: PageQuery,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let page = state.sessions.list(caller, after, limit).await?;
+    let page = state.services.sessions.list(caller, after, limit).await?;
     let data = page.sessions.into_iter().map(session_of);
     let list = SessionList {
         data: data.collect::<Result<_, _>>()?,
@@ -381,7 +381,11 @@ pub(crate) async fn end(
     // What is no ID at all is as unknown as the ID of somebody else.
     let target = target.ok().and_then(|Path(text)| SessionId::parse(&text));
     let target = target.ok_or(ProblemCode::NotFound)?;
-    state.sessions.end(caller, target, id.as_str()).await?;
+    state
+        .services
+        .sessions
+        .end(caller, target, id.as_str())
+        .await?;
     Ok((StatusCode::NO_CONTENT, NO_STORE))
 }
 

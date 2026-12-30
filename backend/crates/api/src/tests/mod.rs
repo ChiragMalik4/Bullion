@@ -4,6 +4,7 @@
 mod auth;
 mod body;
 mod client;
+mod codes;
 mod health;
 mod log;
 mod openapi;
@@ -19,17 +20,18 @@ use application::test_support::fakes::{
     FakeAccessTokens, FakeAccountProvider, FakeBackground, FakeCodeHasher, FakeExecutionProvider,
     FakeHistoricalProvider, FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher,
     FixedClock, InMemoryStore, ManualClock, RecordingEmails, RecordingPause, SequentialIds,
-    SequentialSecrets,
+    SequentialSecrets, SteeredBackground,
 };
 use application::test_support::samples::{at, catalogue};
 use application::{
-    ApprovedProviders, AuthenticationService, CodePorts, LoginPorts, LoginService, MarketDataMode,
-    ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
-    RegistrationService, RequestIdService, SessionPorts, SessionService,
+    ApprovedProviders, AuthenticationService, CodePorts, EmailVerificationService, LoginPorts,
+    LoginService, MarketDataMode, PasswordResetService, ProfileService, Providers, RateLimiter,
+    ReadinessService, RegistrationPorts, RegistrationService, RequestIdService, ResetPorts,
+    SessionPorts, SessionService, VerificationPorts,
 };
 use axum::{Extension, Router};
 
-use crate::{AppState, PeerAddress};
+use crate::{AppServices, AppState, PeerAddress};
 use client::Server;
 
 /// Services over working fakes. `execution` can be made unavailable, `store` can fail, and
@@ -41,11 +43,18 @@ struct Fixture {
     time: Arc<ManualClock>,
     tokens: Arc<FakeAccessTokens>,
     readiness: Arc<ReadinessService>,
+    emails: Arc<RecordingEmails>,
+    background: SteeredBackground,
     state: AppState,
 }
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_emails(true)
+    }
+
+    /// `false` for a server that cannot send emails.
+    fn with_emails(can_send: bool) -> Self {
         // Its own IDs for every server, so that the shared log can tell requests apart.
         static SERIES: AtomicU16 = AtomicU16::new(2);
         let series = SERIES.fetch_add(1, Ordering::Relaxed);
@@ -71,12 +80,12 @@ impl Fixture {
         let secrets = Arc::new(SequentialSecrets::default());
         let ids = Arc::new(SequentialIds::new(0));
         let emails = Arc::new(RecordingEmails::default());
-        let background = FakeBackground::default();
+        let background = SteeredBackground::new(Arc::new(FakeBackground::default()));
         let codes = CodePorts {
             hasher: Arc::new(FakeCodeHasher),
             secrets: secrets.clone(),
             ids: ids.clone(),
-            sender: Some(emails.clone()),
+            sender: can_send.then(|| emails.clone() as _),
             background: Arc::new(background.clone()),
         };
         let ports = RegistrationPorts {
@@ -86,7 +95,18 @@ impl Fixture {
             secrets: secrets.clone(),
             ids: ids.clone(),
             clock: clock.clone(),
+            codes: codes.clone(),
+        };
+        let verification = VerificationPorts {
+            store: Arc::new(store.clone()),
+            codes: codes.clone(),
+            clock: clock.clone(),
+        };
+        let resets = ResetPorts {
+            store: Arc::new(store.clone()),
+            passwords: passwords.clone(),
             codes,
+            clock: clock.clone(),
         };
         let time = Arc::new(ManualClock::default());
         let limiter = Arc::new(RateLimiter::new(time.clone()));
@@ -94,7 +114,7 @@ impl Fixture {
         let logins = LoginPorts {
             credentials: Arc::new(store.clone()),
             sessions: Arc::new(store.clone()),
-            passwords,
+            passwords: passwords.clone(),
             tokens: tokens.clone(),
             secrets: secrets.clone(),
             ids: ids.clone(),
@@ -110,15 +130,17 @@ impl Fixture {
             clock: clock.clone(),
         };
         let readiness = Arc::new(ReadinessService::new(Arc::new(approved)));
-        let state = AppState::new(
-            readiness.clone(),
-            RequestIdService::new(Arc::new(SequentialIds::new(series))),
-            AuthenticationService::new(tokens.clone(), limiter.clone()),
+        let state = AppState::new(AppServices {
+            readiness: readiness.clone(),
+            request_ids: RequestIdService::new(Arc::new(SequentialIds::new(series))),
+            authentication: AuthenticationService::new(tokens.clone(), limiter.clone()),
             registration,
-            ProfileService::new(Arc::new(store.clone())),
-            LoginService::new(limiter, logins),
-            SessionService::new(sessions),
-        );
+            profiles: ProfileService::new(Arc::new(store.clone())),
+            logins: LoginService::new(limiter.clone(), logins),
+            sessions: SessionService::new(sessions),
+            verification: EmailVerificationService::new(verification),
+            resets: PasswordResetService::new(limiter, resets),
+        });
         Self {
             execution,
             store,
@@ -126,6 +148,8 @@ impl Fixture {
             time,
             tokens,
             readiness,
+            emails,
+            background,
             state,
         }
     }
