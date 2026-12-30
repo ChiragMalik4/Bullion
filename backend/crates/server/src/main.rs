@@ -19,7 +19,7 @@ use api::AppState;
 use tokio::net::TcpListener;
 use tokio::runtime;
 use tokio::time::timeout;
-use tracing::info;
+use tracing::{info, warn};
 
 use config::Config;
 use serve::{LIMITS, Stopped};
@@ -80,7 +80,16 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
     let watch = database_monitor::watch(database.clone(), services.readiness.clone());
     let monitor = tokio::spawn(watch);
     let not_ready = || services.readiness.begin_shutdown();
-    let stopped = serve::serve(listener, app, LIMITS, signals, not_ready).await;
+    let background = services.background;
+    let finished = background.finish();
+    let stopped = serve::serve(listener, app, LIMITS, signals, not_ready, finished).await;
+    let lost_tasks = background.stop().await;
+    if lost_tasks > 0 {
+        warn!(
+            lost_tasks,
+            "stopped before every task in the background was finished"
+        );
+    }
     monitor.abort();
     // If the database is away, there is nothing to end properly.
     let _in_time = timeout(CLOSE_LIMIT, database.close()).await;

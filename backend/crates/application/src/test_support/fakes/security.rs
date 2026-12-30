@@ -203,6 +203,11 @@ pub struct RecordingEmails {
 }
 
 impl RecordingEmails {
+    /// Everything since the last call.
+    pub fn take(&self) -> Vec<CodeEmail> {
+        std::mem::take(&mut *lock(&self.sent))
+    }
+
     pub fn sent(&self) -> Vec<CodeEmail> {
         lock(&self.sent).clone()
     }

@@ -1,6 +1,7 @@
 //! Registration, login, sessions, and who sends a request (ADR-0006, ADR-0010).
 
 mod access;
+mod codes;
 mod fields;
 mod issue;
 mod login;
@@ -11,6 +12,7 @@ mod sessions;
 mod tests;
 
 pub use access::{AuthenticationService, Caller, Unauthenticated};
+pub use codes::CodePorts;
 pub use fields::{FieldError, FieldProblem, RequestField};
 pub use issue::SessionTokens;
 pub use login::{LoginError, LoginPorts, LoginRequest, LoginService, SignedIn};

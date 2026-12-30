@@ -196,7 +196,7 @@ fn settings(config: &Config) -> [(&'static str, String, bool); 16] {
         choice(EMAIL_SENDER, config.email),
         secret(ACCESS_TOKEN_SIGNING_KEY, Some(&keys.signing)),
         secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, keys.extra_public.as_ref()),
-        secret(EMAIL_CODE_HMAC_KEY, keys.codes.as_ref()),
+        secret(EMAIL_CODE_HMAC_KEY, Some(&keys.codes)),
         (
             HTTP_BIND_ADDR,
             address.value.to_string(),
@@ -254,7 +254,11 @@ mod tests {
     #[test]
     fn refusals_of_later_phases_have_a_clear_message() {
         let message = |error| {
-            let required = [DATABASE_PASSWORD, ACCESS_TOKEN_SIGNING_KEY];
+            let required = [
+                DATABASE_PASSWORD,
+                ACCESS_TOKEN_SIGNING_KEY,
+                EMAIL_CODE_HMAC_KEY,
+            ];
             let set = |name: &str| required.contains(&name).then(|| "secret".into());
             let config = Config::load(set).unwrap();
             StartupError::Composition(Box::new(config), error).to_string()

@@ -2,6 +2,7 @@
 //!
 //! Must not depend on `api` or `server`.
 
+mod background;
 mod clock;
 mod database;
 mod ids;
@@ -12,6 +13,7 @@ mod security;
 // Replace this line with real imports when the simulator gains code.
 use simulator as _;
 
+pub use background::TokioBackground;
 pub use clock::{SystemClock, SystemMonotonicClock, TokioPause};
 pub use database::{
     AccountLimits, Database, DatabaseAccess, DatabaseError, MigrationError, PostgresAccounts,

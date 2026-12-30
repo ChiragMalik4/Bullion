@@ -7,6 +7,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { KEYS } from './auth-keys.mjs';
 
 const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -58,10 +59,12 @@ export function environment(name, env) {
     if (!env[key]) throw new Error(`${key} is not set. Add it to .env; see .env.example.`);
   }
   for (const key of passwords) result[key] = env[key];
-  if (name === 'server' && !env.ACCESS_TOKEN_SIGNING_KEY) {
-    throw new Error('ACCESS_TOKEN_SIGNING_KEY is not set. Run `npm run auth:keys` once.');
+  for (const key of KEYS) {
+    if (keys.includes(key) && !env[key]) {
+      throw new Error(`${key} is not set. Run \`npm run auth:keys\` once.`);
+    }
   }
-  // The others are optional. The server checks them, and an empty one is an error.
+  // The server checks them. The other one is optional, but must not be empty.
   for (const key of keys) if (env[key] !== undefined) result[key] = env[key];
   result.DATABASE_PORT = env.DATABASE_PORT ?? env.POSTGRES_PORT ?? '5432';
   result.DATABASE_NAME = env.DATABASE_NAME ?? env.POSTGRES_DB ?? 'bullion';

@@ -10,6 +10,7 @@
 
 mod account;
 mod account_persistence;
+mod background;
 mod clock;
 mod codes;
 mod email;
@@ -31,6 +32,7 @@ pub use account::{
     ResetRequest,
 };
 pub use account_persistence::AccountPersistence;
+pub use background::{Background, BackgroundPlace, Delivery, Work};
 pub use clock::{Clock, MonotonicClock, Pause};
 pub use codes::{
     CodeRecord, CodeState, NewCode, ResetStore, ResetUnitOfWork, VerificationStore,

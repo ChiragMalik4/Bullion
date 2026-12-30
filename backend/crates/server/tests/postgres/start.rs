@@ -22,8 +22,8 @@ async fn it_starts_with_a_database_and_admits_that_nothing_works(pool: PgPool) {
         });
         assert_eq!(line.unwrap()[..2], ["unavailable:", reason], "{feature}");
     }
-    // All but the address, the signing key and the three of the database.
-    assert_eq!(stdout.matches(" default").count(), 11, "{stdout}");
+    // All but the address, the two keys and the three of the database.
+    assert_eq!(stdout.matches(" default").count(), 10, "{stdout}");
     assert!(!stdout.contains(": available"), "{stdout}");
     db.unused().await;
 }
@@ -33,7 +33,7 @@ async fn it_starts_with_a_database_and_admits_that_nothing_works(pool: PgPool) {
 async fn it_shows_which_settings_were_set(pool: PgPool) {
     let db = Db::new(pool);
     let stdout = db.start(&[("EXECUTION_PROVIDER", "paper")]).kill();
-    assert_eq!(stdout.matches(" default").count(), 10, "{stdout}");
+    assert_eq!(stdout.matches(" default").count(), 9, "{stdout}");
     assert!(stdout.contains("127.0.0.1:0 "), "{stdout}");
     db.unused().await;
 }

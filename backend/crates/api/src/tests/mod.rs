@@ -16,13 +16,14 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use application::test_support::fakes::{
-    FakeAccessTokens, FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider,
-    FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher, FixedClock, InMemoryStore,
-    ManualClock, RecordingPause, SequentialIds, SequentialSecrets,
+    FakeAccessTokens, FakeAccountProvider, FakeBackground, FakeCodeHasher, FakeExecutionProvider,
+    FakeHistoricalProvider, FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher,
+    FixedClock, InMemoryStore, ManualClock, RecordingEmails, RecordingPause, SequentialIds,
+    SequentialSecrets,
 };
 use application::test_support::samples::{at, catalogue};
 use application::{
-    ApprovedProviders, AuthenticationService, LoginPorts, LoginService, MarketDataMode,
+    ApprovedProviders, AuthenticationService, CodePorts, LoginPorts, LoginService, MarketDataMode,
     ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
     RegistrationService, RequestIdService, SessionPorts, SessionService,
 };
@@ -69,6 +70,15 @@ impl Fixture {
         let passwords = Arc::new(FakePasswordHasher::default());
         let secrets = Arc::new(SequentialSecrets::default());
         let ids = Arc::new(SequentialIds::new(0));
+        let emails = Arc::new(RecordingEmails::default());
+        let background = FakeBackground::default();
+        let codes = CodePorts {
+            hasher: Arc::new(FakeCodeHasher),
+            secrets: secrets.clone(),
+            ids: ids.clone(),
+            sender: Some(emails.clone()),
+            background: Arc::new(background.clone()),
+        };
         let ports = RegistrationPorts {
             transactions: Arc::new(store.clone()),
             passwords: passwords.clone(),
@@ -76,6 +86,7 @@ impl Fixture {
             secrets: secrets.clone(),
             ids: ids.clone(),
             clock: clock.clone(),
+            codes,
         };
         let time = Arc::new(ManualClock::default());
         let limiter = Arc::new(RateLimiter::new(time.clone()));

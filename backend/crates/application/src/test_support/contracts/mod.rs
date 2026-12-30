@@ -33,6 +33,7 @@
 //! | `execution_contract` | [`ExecutionHarness`] | |
 //! | `execution_failure_contract` | [`FailingExecutionHarness`] | A provider that can lose an answer |
 //! | `security_contract` | [`SecurityPorts`] | Passwords, tokens, secrets and codes |
+//! | `background_contract` | `Background` | Tasks that outlive their request |
 //! | `unavailable_contract` | [`UnavailableHarness`] | Providers that do not work, such as stubs |
 //!
 //! [`in_time`] makes a case fail that would otherwise wait forever for a broken adapter.
@@ -42,6 +43,7 @@
 
 use std::time::Duration;
 
+pub mod background;
 pub(crate) mod persistence;
 mod providers;
 pub mod security;
@@ -136,6 +138,20 @@ macro_rules! session_persistence_contract {
         $run!(sessions::waiting_too_long_for_a_session_changes_nothing);
         $run!(sessions::of_parallel_refreshes_one_succeeds_and_the_session_ends);
         $run!(sessions::of_two_sessions_ending_each_other_one_wins);
+    };
+}
+
+/// For a runtime whose time is paused.
+#[macro_export]
+macro_rules! background_contract {
+    ($run:ident) => {
+        $run!(background::an_email_follows_only_a_confirmed_commit);
+        $run!(background::work_without_a_result_follows_the_same_rule);
+        $run!(background::a_place_that_is_not_used_is_free_again);
+        $run!(background::a_task_goes_on_when_nobody_waits_for_it);
+        $run!(background::a_commit_never_waits_for_an_email);
+        $run!(background::preparing_and_sending_share_the_turns);
+        $run!(background::sending_has_a_limit_and_is_not_repeated);
     };
 }
 
@@ -319,6 +335,7 @@ mod tests {
         crate::execution_failure_contract!(list);
         crate::security_contract!(list);
         crate::unavailable_contract!(list);
+        crate::background_contract!(list);
 
         let sources = [
             ("accounts", include_str!("persistence/accounts.rs")),
@@ -336,6 +353,7 @@ mod tests {
             ("execution", include_str!("providers/execution.rs")),
             ("security", include_str!("security.rs")),
             ("unavailable", include_str!("providers/unavailable.rs")),
+            ("background", include_str!("background.rs")),
         ];
         let written: BTreeSet<_> = sources
             .into_iter()

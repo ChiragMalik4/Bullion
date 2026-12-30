@@ -8,18 +8,19 @@ use application::ports::{
     PasswordCheck, PasswordHasher, PasswordHasherError, RepositoryError, UserReader as _,
 };
 use application::test_support::fakes::{
-    FakeAccessTokens, FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider,
-    FakeLiveProvider,
+    FakeAccessTokens, FakeCodeHasher, FakeExecutionProvider, FakeHistoricalProvider,
+    FakeInstrumentProvider, FakeLiveProvider, RecordingEmails,
 };
 use application::test_support::samples::catalogue;
 use application::{
-    ApprovedProviders, MarketDataMode, Providers, Registered, RegistrationError, RegistrationPorts,
-    RegistrationRequest, RegistrationService,
+    ApprovedProviders, CodePorts, MarketDataMode, Providers, Registered, RegistrationError,
+    RegistrationPorts, RegistrationRequest, RegistrationService,
 };
 use async_trait::async_trait;
 use domain::{NOTICE_VERSION, Password, PasswordHash, UserId};
 use infrastructure::{
-    AccountLimits, Database, SystemClock, SystemSecrets, UuidV7Generator, VirtualAccountAdapter,
+    AccountLimits, Database, SystemClock, SystemSecrets, TokioBackground, UuidV7Generator,
+    VirtualAccountAdapter,
 };
 use sqlx::PgPool;
 use tokio::task::JoinSet;
@@ -37,9 +38,10 @@ const ROWS: &str = "
         (SELECT count(*) FROM users), (SELECT count(*) FROM accounts),
         (SELECT count(*) FROM portfolios), (SELECT count(*) FROM cash_ledger_entries),
         (SELECT count(*) FROM watchlists), (SELECT count(*) FROM auth_sessions),
-        (SELECT count(*) FROM refresh_tokens), (SELECT count(*) FROM audit_log))";
-const NOBODY: &str = "0 0 0 0 0 0 0 0";
-const ONE_USER: &str = "1 1 1 1 1 1 1 1";
+        (SELECT count(*) FROM refresh_tokens), (SELECT count(*) FROM audit_log),
+        (SELECT count(*) FROM email_codes))";
+const NOBODY: &str = "0 0 0 0 0 0 0 0 0";
+const ONE_USER: &str = "1 1 1 1 1 1 1 1 1";
 
 /// The real one is tested without a database, and with the real server.
 struct Constant;
@@ -60,6 +62,14 @@ impl PasswordHasher for Constant {
 }
 
 fn service(database: &Database, limits: AccountLimits) -> RegistrationService {
+    service_with(database, limits, Arc::new(RecordingEmails::default()))
+}
+
+fn service_with(
+    database: &Database,
+    limits: AccountLimits,
+    emails: Arc<RecordingEmails>,
+) -> RegistrationService {
     let (clock, ids) = (Arc::new(SystemClock), Arc::new(UuidV7Generator));
     let accounts = Arc::new(database.accounts(limits));
     let account = VirtualAccountAdapter::new(accounts.clone(), ids.clone(), clock.clone());
@@ -71,6 +81,13 @@ fn service(database: &Database, limits: AccountLimits) -> RegistrationService {
         account: Arc::new(account),
     };
     let approved = ApprovedProviders::approve(providers, MarketDataMode::Simulated, None);
+    let codes = CodePorts {
+        hasher: Arc::new(FakeCodeHasher),
+        secrets: Arc::new(SystemSecrets),
+        ids: ids.clone(),
+        sender: Some(emails),
+        background: Arc::new(TokioBackground::default()),
+    };
     let ports = RegistrationPorts {
         transactions: accounts,
         passwords: Arc::new(Constant),
@@ -78,6 +95,7 @@ fn service(database: &Database, limits: AccountLimits) -> RegistrationService {
         secrets: Arc::new(SystemSecrets),
         ids,
         clock,
+        codes,
     };
     RegistrationService::new(&approved.ok().unwrap(), ports)
 }
@@ -114,9 +132,10 @@ async fn a_registration_is_stored_completely(pool: PgPool) {
         FROM users u JOIN accounts a ON a.user_id = u.id JOIN portfolios p ON p.account_id = a.id
         JOIN cash_ledger_entries e ON e.portfolio_id = p.id JOIN watchlists w ON w.user_id = u.id
         JOIN auth_sessions s ON s.user_id = u.id JOIN refresh_tokens t ON t.session_id = s.id
-        JOIN audit_log l ON l.actor_user_id = u.id
+        JOIN audit_log l ON l.actor_user_id = u.id JOIN email_codes c ON c.user_id = u.id
         WHERE u.created_at = ALL (ARRAY[u.adult_declared_at, u.notice_accepted_at, a.created_at,
-            w.created_at, s.created_at, t.issued_at, l.created_at])";
+            w.created_at, s.created_at, t.issued_at, l.created_at, c.created_at])
+            AND c.purpose = 'VERIFY_EMAIL' AND c.ended_at IS NULL";
     let expected = format!(
         "{} {ADDRESS} t आशा $argon2id$constant {NOTICE_VERSION} PAPER ACTIVE 100000000 100000000 \
          INITIAL_CREDIT 100000000 Watchlist 0 t 30 days USER_REGISTERED req_test",
@@ -155,6 +174,7 @@ async fn a_failure_in_any_table_leaves_nothing(pool: PgPool) {
         "watchlists",
         "auth_sessions",
         "refresh_tokens",
+        "email_codes",
         "audit_log",
         "accounts",
         "portfolios",

@@ -124,7 +124,7 @@ async fn a_user_registers_and_is_still_signed_in_after_a_restart(pool: PgPool) {
     let second = server.kill();
 
     // With another key, it was never valid.
-    let other = "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    let other = "AgECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     let server = db.start(&[("ACCESS_TOKEN_SIGNING_KEY", other)]);
     assert_code(&me(server.address(), &access), 401, "UNAUTHENTICATED");
     server.kill();
