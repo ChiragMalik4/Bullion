@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first four milestones, the database foundation, accounts on PostgreSQL, the security building blocks and registration, are merged. The fifth, login and sessions, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, sign them in on several devices, and show and end their sessions. There is no way back without the password yet. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first five milestones, the database foundation, accounts on PostgreSQL, the security building blocks, registration, and login and sessions, are merged. The sixth, email codes and password reset, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, sign them in on several devices, and show and end their sessions. It can verify an email address and replace a forgotten password with a code, but no email service is connected yet: only a development build can write the codes to a local file. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -104,13 +104,13 @@ cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 
 Change the three passwords in `.env` before starting the database for the first time. `.env` is ignored by Git. If yours is older than Phase 3, add `DATABASE_PASSWORD` and `MIGRATION_DATABASE_PASSWORD` from `.env.example`; an existing database can stay.
 
-Add the keys for access tokens and email codes. The backend does not start without the first one. Close every editor that has `.env` open first. The command changes nothing that is already there and lets only you and the administrators read `.env`:
+Add the keys for access tokens and email codes. The backend does not start without both. Close every editor that has `.env` open first. The command changes nothing that is already there and lets only you and the administrators read `.env`:
 
 ```sh
 npm run auth:keys
 ```
 
-Then create the database roles and the tables. Run the last command again whenever a migration was added. If your set-up is older than registration, run `npm run auth:keys` and `npm run db:migrate` once:
+Then create the database roles and the tables. Run the last command again whenever a migration was added. After updating an older set-up, run `npm run auth:keys` and `npm run db:migrate` once:
 
 ```sh
 npm run db:up
@@ -132,14 +132,14 @@ npm run backend
 npm run mobile
 ```
 
-The backend starts only with a running database that has exactly its own migrations, and with a signing key.
+The backend starts only with a running database that has exactly its own migrations, and with both keys.
 
 Register a user (Bash). Use an invented address and password:
 
 ```sh
 curl http://127.0.0.1:8080/api/v1/auth/register -H 'Content-Type: application/json' -d '{
   "email": "asha@example.com", "password": "an invented long password",
-  "adult_declaration": true, "notice_version": "draft-2" }'
+  "adult_declaration": true, "notice_version": "draft-3" }'
 curl http://127.0.0.1:8080/api/v1/me -H 'Authorization: Bearer <access_token from above>'
 
 # Sign in on another device, then list both sessions
@@ -149,11 +149,25 @@ curl http://127.0.0.1:8080/api/v1/auth/login -H 'Content-Type: application/json'
 curl http://127.0.0.1:8080/api/v1/auth/sessions -H 'Authorization: Bearer <access_token from above>'
 ```
 
+**Codes by email.** Without an email service, a request for a code gets `503 EMAIL_UNAVAILABLE`. For development, a special build writes the emails to files in `dev-mail/`, which Git ignores. Set `EMAIL_SENDER=dev-file` in `.env`, then:
+
+```sh
+npm run backend -- --features dev-email
+
+# Forgotten password: ask for a code, read it in dev-mail/, then replace the password
+curl http://127.0.0.1:8080/api/v1/auth/password/forgot -H 'Content-Type: application/json' -d '{
+  "email": "asha@example.com" }'
+curl http://127.0.0.1:8080/api/v1/auth/password/reset -H 'Content-Type: application/json' -d '{
+  "email": "asha@example.com", "code": "<code>", "new_password": "another long password" }'
+```
+
+Set it back to `none` for a normal build, which refuses `dev-file`.
+
 **Keep the backend on `127.0.0.1`.** There is no TLS yet, so on any other address passwords and tokens would cross the network unencrypted. A phone connected by USB reaches the backend with `adb reverse tcp:8080 tcp:8080`. Do not put the backend behind a proxy yet: all users would share one rate limit ([ADR-0010](docs/adr/0010-security-policy.md#the-address-of-the-client)).
 
 ### Backend settings
 
-The server reads environment variables only. `npm run backend` passes on those it needs from `.env`; with `cargo run -p server`, set `DATABASE_PASSWORD` and `ACCESS_TOKEN_SIGNING_KEY` yourself. Everything else has a default. If you change `POSTGRES_PORT` or `POSTGRES_DB`, the npm scripts follow.
+The server reads environment variables only. `npm run backend` passes on those it needs from `.env`; with `cargo run -p server`, set `DATABASE_PASSWORD`, `ACCESS_TOKEN_SIGNING_KEY` and `EMAIL_CODE_HMAC_KEY` yourself. Everything else has a default. If you change `POSTGRES_PORT` or `POSTGRES_DB`, the npm scripts follow.
 
 | Variable | Accepted | Default |
 |---|---|---|
@@ -167,7 +181,7 @@ The server reads environment variables only. `npm run backend` passes on those i
 | `DATABASE_NAME` | Letters, digits, `_` and `-` | `bullion` |
 | `DATABASE_PASSWORD` | Password of the role `bullion_app` | None, required |
 | `ACCESS_TOKEN_SIGNING_KEY` | A key made by `npm run auth:keys` for local development | None, required |
-| `EMAIL_CODE_HMAC_KEY` | Another key, made by the same command | None; may be missing for now |
+| `EMAIL_CODE_HMAC_KEY` | Another key, made by the same command | None, required |
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only while a key is replaced ([ADR-0010](docs/adr/0010-security-policy.md#keys)) | None |
 | `EMAIL_SENDER` | `none`; `dev-file` only in a debug build with the feature `dev-email` | `none` |
 | `HTTP_BIND_ADDR` | IP address and port | `127.0.0.1:8080` |
@@ -198,6 +212,7 @@ With PostgreSQL running and the roles created. The tests use databases of their 
 
 ```sh
 npm run db:test
+npm run db:test:email                      # the way of a code, with the development email adapter
 npm run db:roles:test                      # how passwords are handled
 npm run db:prepare -- --check              # query metadata; needs sqlx-cli, see below
 ```

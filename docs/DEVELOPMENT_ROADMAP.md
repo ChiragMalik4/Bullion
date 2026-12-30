@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 is merged. The plan of M2 was approved on 2026-12-28; M2 is implemented and awaits review. |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 to M5 are merged. The plan of M6 was approved on 2026-12-30; M6 is implemented and awaits review. |
 | **Last updated** | 2026-12-28 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 to M4 are merged. The plan of M5 was approved on 2026-12-30; M5 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 to M5 are merged. The plan of M6 was approved on 2026-12-30; M6 is implemented and awaits the owner's review. No other milestone is authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -159,7 +159,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** a registration stores all records or none; cash equals the ledger sum of ₹10,00,000; the notice version and time are stored; the ownership check covers the new access.
 
 #### M5 — Login and sessions
-- **Status:** plan approved on 2026-12-30 in its third revision, with the decisions M5-1 to M5-14 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-30 in its third revision, with the decisions M5-1 to M5-14 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)). Merged.
 - **Objective:** several devices with independent sessions.
 - **Scope:** login, refresh with rotation and reuse detection, logout, session list, revocation of one device, limits on failed logins. The login performs the delay that the rate limiter asks for and limits how many logins wait at once.
 - **Settled in the plan:**
@@ -171,11 +171,15 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Done when:** reuse revokes the session, and the revocation is stored although the request fails; ending one session leaves the others working.
 
 #### M6 — Email codes and password reset
+- **Status:** plan approved on 2026-12-30 in its eighth revision, with the decisions M6-1 to M6-15 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)). Implemented, awaiting review.
 - **Objective:** verified addresses, and a way back into an account.
 - **Scope:** `email_codes`; verify, resend, forgot and reset; sending only after the commit.
-- **To settle in the plan:** someone who knows an email address can use up its attempts and block the password reset of that user. Attempts and sent emails must be stored and changed atomically ([ADR-0010](adr/0010-security-policy.md#email-codes)). Condition of the M3 approval.
-- **Also to settle:** a login with an old password must not create a session after a simultaneous password reset has ended the sessions. Condition of the M5 approval. Whether outdated password hashes are renewed at a login (M5-11).
-- **Modules:** `application`, `infrastructure`, `api`, `contracts`, migrations.
+- **Settled in the plan:**
+  - Someone who knows an email address can use up its attempts and block the password reset of that user. One network can no longer do this for a whole day; what remains is OQ-109. Attempts and sent emails are stored and changed atomically ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)). This was a condition of the M3 approval.
+  - A login with an old password leaves no session behind after a simultaneous password reset (M6-2). This was a condition of the M5 approval.
+  - Password hashes are not renewed at a login (M6-3).
+- **Limitation:** only a development build can send codes, into a local file, until an email service is chosen (OQ-085). Nothing deletes old codes and attempts before M7.
+- **Modules:** migration 0006, `domain`, `application` (`EmailVerificationService`, `PasswordResetService`, port `Background`), `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, CI, ADR-0006, ADR-0008, ADR-0009, ADR-0010.
 - **Tests:** expiry, cooldown, sending limits and attempts at the approved values, also under parallel guesses; a code works once and only for its purpose; `forgot` answers the same for unknown addresses; no code in a log or response.
 - **Done when:** parallel guesses cannot pass the attempt limit; a reset ends every session; a code is never sent for a transaction that was rolled back.
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-27 (regulatory sources checked on 2026-12-23; see §11) |
+| **Last updated** | 2026-12-30 (regulatory sources checked on 2026-12-23; see §11) |
 | **Related** | [PROJECT_BRIEF](PROJECT_BRIEF.md) · [ARCHITECTURE §6](ARCHITECTURE.md#6-canonical-models-and-normalisation) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 > **Not legal advice.** This document records engineering intent and the author's current understanding. It makes no claim that any approach is lawful or compliant. Items marked **⚖ Review** require review by a qualified legal or licensing professional before they are relied upon, and always before any public release that uses real market data.
@@ -128,11 +128,11 @@ The outcome is recorded as an ADR, plus a row in the table above.
 |---|---|---|
 | Email | Login, verification, password reset | Until account deletion |
 | Password hash | Authentication | Until account deletion |
-| IP addresses of registrations and logins, and email addresses of login attempts, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by the first request after at most 15 minutes, or when the server stops |
+| IP addresses of requests without a sign-in, email addresses of login attempts, and which network asked for or wrongly entered a reset code of which user, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by a later request once they no longer count: after at most 15 minutes, for reset codes after 24 hours. Otherwise when the server stops. |
 | Consent record (notice version, time) and the 18+ declaration | Evidence of consent and of the declaration (Confirmed, P3-D10, OQ-044) | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
 | Display name (optional) | UI | Until account deletion |
 | Sessions (time of login and of last use, when and why one ended), refresh token hashes, optional device label | Session management across devices | Until expiry + 7 days, or account deletion. Used refresh token hashes: 30 days. **Not met yet:** nothing deletes them before M7 of Phase 3. |
-| Email verification and reset codes (hashed) | Verification, password reset | Until used or expired + 7 days, or account deletion |
+| Email verification and reset codes (hashed), with the times when they were made and ended; times of wrong attempts; when the address was verified | Verification, password reset, limits on guessing and on emails | Codes and attempts: until used or expired + 7 days, or account deletion. Time of verification: until account deletion. **Not met yet:** nothing deletes them before M7 of Phase 3. |
 | Paper orders, trades, ledger, holdings (archived portfolios included), watchlists | Core features | Until account deletion, then deleted. A portfolio reset moves past records to the read-only Portfolio History; it does not delete them. |
 | Audit log (minimal metadata) | Security | Period subject to legal review (§8.4). The user's identity is removed on account deletion. ⚖ Review |
 | Application logs (no personal data by design) | Operations | Proposed 30 days, valid only if they really contain no personal data and no logging obligation applies (§8.2). ⚖ Review |
@@ -170,7 +170,7 @@ As of this document's date, the main obligations are therefore published but not
 
 **Outstanding before any public release (Confirmed 2026-12-27).** None of this has been done. Development may continue meanwhile, but no build may be given to the public.
 - Legal review (OQ-042), including the 18+ self-declaration, the consent record and the retention obligations.
-- A final privacy notice. Until then, registration records the version of a **draft** notice, [`draft-2`](PRIVACY_NOTICE_DRAFT.md), which has not been legally reviewed and is not suitable for a public release.
+- A final privacy notice. Until then, registration records the version of a **draft** notice, [`draft-3`](PRIVACY_NOTICE_DRAFT.md), which has not been legally reviewed and is not suitable for a public release.
 - A decision on what registration reveals (OQ-107): anyone can find out whether an email address is registered.
 
 ### 8.3 Other considerations (⚖ Review)

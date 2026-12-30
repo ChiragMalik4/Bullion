@@ -2,12 +2,12 @@
 
 ## Current phase
 
-**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, M1 (database foundation), M2 (accounts on PostgreSQL), M3 (security building blocks) and M4 (registration and `/me`) are merged and M5 (login and sessions) is authorised. M5 is implemented and awaits the owner's review.
+**Phase 3 — database and authentication. In progress, one milestone at a time.** The project owner approved Phase 0 on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Of Phase 3, M1 (database foundation), M2 (accounts on PostgreSQL), M3 (security building blocks), M4 (registration and `/me`) and M5 (login and sessions) are merged and M6 (email codes and password reset) is authorised. M6 is implemented and awaits the owner's review.
 
-- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10, M2-1 to M2-10, M3-1 to M3-11, M4-0 to M4-10 and M5-1 to M5-14 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones and the plan of M1 on 2026-12-27, the plans of M2 and M3 on 2026-12-28, the plan of M4 on 2026-12-29 and the plan of M5 on 2026-12-30 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M6 needs its own review and explicit approval first.
+- No new phase or milestone may start without the explicit approval of the project owner. The gate questions of Phase 3, the decisions P3-D1 to P3-D11 and the details M1-1 to M1-10, M2-1 to M2-10, M3-1 to M3-11, M4-0 to M4-10, M5-1 to M5-14 and M6-1 to M6-15 are Confirmed ([docs/OPEN_QUESTIONS.md](docs/OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3), section G), and the owner approved the sequence of the eight milestones and the plan of M1 on 2026-12-27, the plans of M2 and M3 on 2026-12-28, the plan of M4 on 2026-12-29 and the plans of M5 and M6 on 2026-12-30 ([docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#milestones-of-phase-3)). That approves no other milestone: the plan of M7 needs its own review and explicit approval first.
 - All future phases must be developed through individually planned and approved milestones, one at a time. Each milestone follows planning, review, approval, implementation, source review, pull request, CI validation and merge before proceeding to the next milestone.
 - The transaction and repository ownership rules are in [ADR-0008](docs/adr/0008-unit-of-work-and-account-lock.md) (OQ-095); do not widen them without approval.
-- Do **not** start M6 or later. In particular: no email verification, password reset or account deletion, no watchlist endpoints, no table or right beyond those of M1 to M5, no instrument master or real company listings, no market simulation, no trading implementation.
+- Do **not** start M7 or later. In particular: no account deletion, no clean-up of old records, no real email service, no watchlist endpoints, no table or right beyond those of M1 to M6, no instrument master or real company listings, no market simulation, no trading implementation.
 - The owner approves each phase and decides when the next one starts. Do not mark a phase as approved yourself.
 - If a task seems to require work from a later phase, stop and ask.
 
@@ -77,6 +77,8 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before writing backend code.
 - Concurrency (no overdraw) and idempotency tests are mandatory for trading changes.
 - Authentication: rotation, reuse detection and revocation follow [ADR-0006](docs/adr/0006-authentication-and-sessions.md) and are tested.
 - A refresh whose outcome is unknown is never repeated or resolved by the server, and no document or contract may tell a client to send the old token again (M5-2). Clients send one refresh at a time (M5-1). A device label never influences a decision (M5-8).
+- Email codes and resets (M6): a wrong code is reported only after it was counted; the limit of one network is silent; an email starts only after a confirmed commit and is never repeated; `password/forgot` answers before any lookup. Never log or return a code. Emails go only through the `Background` port ([ADR-0010](docs/adr/0010-security-policy.md#emails-in-the-background)).
+- A login stores its session only while the compared hash is current, and only a reset replaces a hash (M6-2, M6-3).
 - Registration is one transaction. Never repeat it automatically, in the server or the app (M4-10). Trust no proxy header (M4-3, OQ-106). The notice is a draft (`docs/PRIVACY_NOTICE_DRAFT.md`): never present it as approved, and change its version with its text (OQ-042).
 - The server has separate connections for transactions, reads and the database check ([ADR-0009](docs/adr/0009-postgresql-startup-migrations-and-roles.md#connections)); do not merge them. Silent transaction connections must be solved before the database moves to another machine.
 - Security numbers and rules follow [ADR-0010](docs/adr/0010-security-policy.md). They are only in `domain/src/security/policy.rs`; a change needs approval. Never make the feature `dev-email` a default or usable in a release build, never add password data without a confirmed right to redistribute it, and claim no NIST conformance (OQ-105).
@@ -101,7 +103,7 @@ From the repository root, unless noted. Setup is in [README.md](README.md#develo
 | Install JavaScript dependencies | `npm ci` |
 | Start / stop local PostgreSQL | `npm run db:up` / `npm run db:down` |
 | Create the database roles / apply the migrations | `npm run db:roles` / `npm run db:migrate` |
-| Tests that need PostgreSQL | `npm run db:test`, `npm run db:roles:test` |
+| Tests that need PostgreSQL | `npm run db:test`, `npm run db:test:email` (with `dev-email`), `npm run db:roles:test` |
 | Generate / check the query metadata | `npm run db:prepare` / `npm run db:prepare -- --check` |
 | Run the mobile app | `npm run mobile` |
 | Run the backend | `npm run backend` |

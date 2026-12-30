@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3, login, refresh, logout and the session list since M5. Codes and password reset do not yet. |
-| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28; rules for refreshing 2026-12-30 (M5-1 to M5-5, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)) |
+| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3, login, refresh, logout and the session list since M5, email codes and password reset since M6. |
+| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28; rules for refreshing 2026-12-30 (M5-1 to M5-5, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)); codes and reset 2026-12-30 (M6-2, M6-5, M6-9 to M6-11, [section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)) |
 | **Related** | [ADR-0010](0010-security-policy.md) · [ARCHITECTURE §9](../ARCHITECTURE.md#9-authentication-boundaries) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) · [API_SPECIFICATION §5.2](../API_SPECIFICATION.md#52-authentication) |
 
 ## Context
@@ -30,13 +30,24 @@ Users sign in with one set of credentials on several Android devices and must se
 - **A device label** is optional at registration and login. It is only a description: it proves nothing about the device and changes no decision.
 - An app that signs in again gets another session; the earlier one stays until it is ended or expires.
 
+### Codes and password reset, as built in M6
+**Confirmed 2026-12-30.** The rules for codes are in [ADR-0010](0010-security-policy.md#email-codes).
+- **A registration stores the first verification code** in its one transaction and sends it after the commit (M6-5). If this server cannot send emails, no code is made.
+- **A reset is one transaction:** use up the code, store the new hash, end **every** session that has not ended with the reason `PASSWORD_RESET`, and write one audit entry. Everything is stored or nothing. The new password is hashed before, so no user is locked meanwhile and a busy server uses up no code (M6-9).
+- **A reset signs nobody in.** Access tokens of the ended sessions work for up to 15 more minutes, as after every other end of a session.
+- **No session of the old password survives (M6-2).** A login stores its session only if the hash is still the one that it compared. If the reset was first, the login gets the usual `401`. If the login was first, the reset waits for it and ends its session.
+- The user is not told by email that the password was changed (OQ-110).
+
 ### Rules for clients
 They bind the app of Phase 8 and every other client.
 
 1. **One refresh at a time.** All parts of an app, also in the background, share one running refresh of a session and wait for its result. Two simultaneous requests with the same token can end the session, although nobody stole anything.
 2. **After a refresh with an unknown outcome, never send the old token again.** Unknown means `COMMIT_OUTCOME_UNKNOWN`, any other `5xx` except `SERVICE_UNAVAILABLE`, or no answer after the request was sent. The client deletes both tokens and lets the user sign in again.
 
-**Why not simply try once more?** Nobody knows which of two states the database has:
+3. **After a reset with an unknown outcome, sign in with the new password first.** Unknown means the same as above, a `500` included. Only if the login fails, the user asks for another code. Sending the same code again is safe, but `CODE_INVALID_OR_EXPIRED` can then mean that the first attempt worked.
+4. **An email can be missing after any answer.** The client always offers to request another code. A verification may be repeated at any time.
+
+**Why not simply try a refresh once more?** Nobody knows which of two states the database has:
 - The transaction was **rolled back:** the old token still works, and the session was not extended.
 - The transaction was **committed:** the old token is used up, and the new one never reached the client. Sending the old one again is reuse, ends the session and records a theft that never happened.
 
@@ -58,6 +69,7 @@ The server does not know either. It never repeats the refresh, and writes nothin
 - Trading depends on email delivery, so a working email service is needed before anyone else uses the app.
 - A session in regular use has no fixed end. A stolen one could therefore last until it is noticed; reuse detection, the session list, per-device revocation and password reset are the safeguards.
 - A six-digit code is easy to guess without limits, so the attempt and sending limits must be correct under parallel requests.
+- Whoever can read the emails of a user can take over the account. The user notices it only because their devices are signed out (OQ-110).
 
 ## Alternatives considered
 - **HS256:** simpler, but any verifier could also issue tokens. Not chosen.

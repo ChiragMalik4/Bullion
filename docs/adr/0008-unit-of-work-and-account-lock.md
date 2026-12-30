@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5. Orders, trades, holdings and their services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5, the [transactions for codes](#the-transactions-for-email-codes) in M6. Orders, trades, holdings and their services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13); the transactions for codes, and the hash that a login compared, 2026-12-30 (M6-2, M6-5, M6-15) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -12,7 +12,7 @@ Placing an order changes rows owned by several components: the order, its events
 ## Decision
 
 ### Three kinds of transaction
-Each use case that touches an account gets a transaction type that offers only what it needs. Sessions have [one of their own](#the-transaction-of-a-refresh). All are port traits in `application`, and no SQL type appears in them.
+Each use case that touches an account gets a transaction type that offers only what it needs. Sessions have [one of their own](#the-transaction-of-a-refresh), and email codes [two](#the-transactions-for-email-codes). All are port traits in `application`, and no SQL type appears in them.
 
 | Type | Obtained from | Held by | Offers |
 |---|---|---|---|
@@ -166,10 +166,32 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 
 `check:ownership` proves that these transactions offer nothing else.
 
-**For the plan of M6 (condition):** a login that has checked an old password must not create a session after a simultaneous password reset has ended the sessions. **For the plan of M7:** the order in which a deletion locks the user and the sessions.
+**The condition for M6 is met (M6-2).** `SessionStore::start` also receives the hash that the login compared. It first locks the user with `FOR SHARE`, but only if that hash is still stored; otherwise it stores nothing. So no session of an old password outlives a reset, in either order of events.
+
+### The transactions for email codes
+**Confirmed 2026-12-30 (M6-15).** A registration stores its first code through the access to the records of a new user (M6-5). Everything else about codes goes through two types. Both exist only with the user already locked, name no user in their operations, and reach no account.
+
+| Type | Obtained from | Held by | Offers | Cannot |
+|---|---|---|---|---|
+| `VerificationUnitOfWork` | `VerificationStore::lock_for_verification` | `EmailVerificationService` | The verification codes of the user; `replace_code`, `count_wrong`, `confirm_address`, `commit`, `rollback` | Change a password, end a session, touch codes for a reset |
+| `ResetUnitOfWork` | `ResetStore::lock_for_reset` | `PasswordResetService` | The reset codes of the user; `replace_code`, `count_wrong`, `replace_password`, `commit`, `rollback` | Verify an address, touch verification codes |
+
+- **`replace_password` is one operation** that also ends every session. No caller can do one without the other.
+- **A transaction with an email is handed over.** The request gives the open transaction and the email to a task of the `Background` port, which commits and then sends ([ADR-0010](0010-security-policy.md#emails-in-the-background)). In Rust, the request cannot use either any more. `RegistrationUnitOfWork` can be handed over in the same way.
+
+**Order of locks.** Each row takes them from left to right, so no two can wait for each other:
+
+| Operation | Locks |
+|---|---|
+| Login | User (`FOR SHARE`) |
+| Verifying, another code, `forgot` | User (`FOR NO KEY UPDATE`) |
+| Reset | User (`FOR NO KEY UPDATE`), then sessions by ID |
+| Refresh, logout, ending a session | Sessions by ID. Their audit entry refers to the user, which `FOR NO KEY UPDATE` allows. |
+
+**For the plan of M7:** the order in which a deletion locks the user and the sessions. Deleting a user needs the stronger lock, which the audit entry of a logout would wait for. A reset that took it met exactly this deadlock in a test.
 
 ### Deleting an account
-**Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the three transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data. The interface is OQ-102 and will amend this record before it is built.
+**Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data. The interface is OQ-102 and will amend this record before it is built.
 
 ### Failure rules
 1. **A repository error makes the transaction uncommittable.** After any repository operation fails, `commit` must return `RolledBack` and store nothing, even if the caller ignored the error. This is needed because PostgreSQL answers `COMMIT` on a failed transaction by rolling back without reporting an error.
@@ -288,7 +310,7 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 | `trading_persistence_contract` | – | All 19 |
 
 - The in-memory fakes keep running every case.
-- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL. The same is true of `session_persistence_contract` since M5.
+- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL. The same is true of `session_persistence_contract` since M5 and of `code_persistence_contract` since M6. `background_contract` runs on the fake and on the adapter of the server; it needs no database.
 - **The provider is partly available (P3-D3).** Opening, locking and reading balances work. `portfolio_reset` is `false`. Order checks, holdings and reset are refused without changing anything. `unavailable_contract` is meant for providers that do nothing, so it no longer fits the `virtual` adapter; tests of its own check each refusal.
 - A postponed case is left out by name in one visible list, `backend/crates/infrastructure/tests/postponed/mod.rs`, with Phase 7 as the reason. A test proves that each case either runs or is in the list. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
 - A repository whose table does not exist yet returns `RepositoryError::Unsupported`, and the provider `AccountError::Unsupported` (M2-1).
@@ -299,8 +321,10 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 OrderService ──> OrderAccountAccess, SettlementService, ExecutionProvider, QuoteSource
 SettlementService ──> SettlementStore (through SettlementAccess), domain rules
 Reset use case ──> AccountManagement, AccountQueries, QuoteSource
-RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement
+RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement, Background
 LoginService ──> CredentialReader, SessionStore
+EmailVerificationService ──> VerificationStore, Background
+PasswordResetService ──> ResetStore, Background
 SessionService ──> SessionStore, SessionReader
 Account adapter (virtual) ──> AccountPersistence
 Persistence adapter (PostgreSQL, or the in-memory fake) ──> implements AccountPersistence,
