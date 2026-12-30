@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_sessions SET revoked_at = $3, revoke_reason = $4\n         WHERE user_id = $1 AND id = ANY($2) AND revoked_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a57b8b3360238e96247f204201819e9d4ba8483ddc0f1bfebb52fcdf48cec0d7"
+}

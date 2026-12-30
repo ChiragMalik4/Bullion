@@ -1,6 +1,7 @@
 //! In-memory adapters for tests.
 
 mod account;
+mod codes;
 mod execution;
 mod faults;
 mod harness;

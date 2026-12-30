@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use super::super::Database;
 use super::super::reading::{READ_LIMIT, Reads};
 use super::AccountLimits;
-use super::error::Failure;
+use super::error::{Failure, one_row};
 use super::session::Session;
 use super::users::insert_session;
 
@@ -38,7 +38,7 @@ impl Database {
     }
 }
 
-const fn reason_name(reason: SessionEndReason) -> &'static str {
+pub(super) const fn reason_name(reason: SessionEndReason) -> &'static str {
     match reason {
         SessionEndReason::Logout => "LOGOUT",
         SessionEndReason::UserRevoked => "USER_REVOKED",
@@ -52,15 +52,6 @@ const fn action(reason: SessionEndReason) -> &'static str {
         SessionEndReason::Logout | SessionEndReason::UserRevoked => "SESSION_REVOKED",
         SessionEndReason::TokenReuse => "REFRESH_TOKEN_REUSE_DETECTED",
         SessionEndReason::PasswordReset => "PASSWORD_RESET",
-    }
-}
-
-/// What must have changed exactly one row. The lock makes sure of it, and this notices if not.
-fn one_row(rows: u64) -> Result<(), Failure> {
-    if rows == 1 {
-        Ok(())
-    } else {
-        Err(RepositoryError::NotWritable.into())
     }
 }
 

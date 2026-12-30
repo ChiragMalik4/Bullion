@@ -58,9 +58,9 @@ pub trait AccountUnitOfWork: Send {
     async fn rollback(self: Box<Self>) -> Result<(), UnitOfWorkError>;
 }
 
-/// The transaction of a registration: the user with their watchlist, first session and audit
-/// entry, the account, its first portfolio and the initial credit are stored together or not
-/// at all.
+/// The transaction of a registration: the user with their watchlist, first session, first code and
+/// audit entry, the account, its first portfolio and the initial credit are stored together or
+/// not at all.
 ///
 /// Can only add records. It gives no access to existing users or accounts. If it has stored
 /// a user, an account of anybody else is refused with

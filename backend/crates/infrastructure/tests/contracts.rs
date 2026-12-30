@@ -26,6 +26,13 @@ mod account_persistence {
     application::account_persistence_contract!(run);
 }
 
+mod user_persistence {
+    use super::*;
+    application::user_registration_contract!(run);
+    application::session_persistence_contract!(run);
+    application::code_persistence_contract!(run);
+}
+
 mod trading_persistence {
     use super::*;
     application::trading_persistence_contract!(run);

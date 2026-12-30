@@ -2,14 +2,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::{
-    EmailAddress, RefreshState, RefreshTokenHash, SessionEndReason, SessionId, SessionPosition,
-    UserId,
+    EmailAddress, PasswordHash, RefreshState, RefreshTokenHash, SessionEndReason, SessionId,
+    SessionPosition, UserId,
 };
 use time::OffsetDateTime;
 use tokio::sync::OwnedMutexGuard;
 
 use super::InMemoryStore;
-use super::store::{Shared, profile_of};
+use super::store::Shared;
+use crate::UserProfile;
 use crate::ports::{
     CommitError, CredentialReader, Credentials, LiveSession, NewSession, RefreshUnitOfWork,
     RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord,
@@ -156,7 +157,7 @@ impl SessionStore for InMemoryStore {
         self.0.faults.operation()?;
         {
             let committed = self.0.committed();
-            if !committed.users.contains(&user_id) {
+            if !committed.users.contains_key(&user_id) {
                 return Err(RepositoryError::MissingReference.into());
             }
             let has_token = |s: &StoredSession| {
@@ -305,12 +306,15 @@ impl CredentialReader for InMemoryStore {
         email: &EmailAddress,
     ) -> Result<Option<Credentials>, RepositoryError> {
         self.0.faults.operation()?;
+        let is_wanted = |user: &UserProfile| user.email.canonical() == email.canonical();
+        let Some(user) = self.0.profile(is_wanted) else {
+            return Ok(None);
+        };
         let committed = self.0.committed();
-        let mut users = committed.registered.iter().map(|r| &r.user);
-        let user = users.find(|user| user.email.canonical() == email.canonical());
-        Ok(user.map(|user| Credentials {
-            user: profile_of(user),
-            password_hash: user.password_hash.clone(),
+        let stored = committed.users.get(&user.id);
+        Ok(stored.map(|stored| Credentials {
+            user,
+            password_hash: PasswordHash::from_stored(stored.password_hash.clone()),
         }))
     }
 }

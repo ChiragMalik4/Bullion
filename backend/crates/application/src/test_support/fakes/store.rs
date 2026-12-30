@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -7,17 +7,18 @@ use domain::{
     AccountId, Balances, Holding, InstrumentId, LedgerEntry, OrderEvent, OrderId, OrderStatus,
     Portfolio, PortfolioId, SecurityId, SessionId, Trade, UserId,
 };
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{OwnedMutexGuard, OwnedRwLockWriteGuard, RwLock};
 
 use super::faults::{CommitFault, Faults};
 use super::transactions::{InMemoryRegistration, InMemoryTransaction};
 use crate::UserProfile;
 use crate::ports::{
-    AccountError, AccountPersistence, AccountUnitOfWork, NewAccount, NewSession, NewUser,
+    AccountError, AccountPersistence, AccountUnitOfWork, NewAccount, NewCode, NewSession, NewUser,
     NewWatchlist, OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWork,
     RegistrationUnitOfWorkFactory, RepositoryError, StoredOrder, UnitOfWorkError, UserReader,
 };
-use crate::test_support::contracts::StoredSession;
+use crate::test_support::contracts::{StoredCodes, StoredSession};
+use crate::test_support::samples::PREPARED_HASH;
 
 /// An in-memory stand-in for the database. Clones share the same data.
 ///
@@ -37,6 +38,7 @@ pub(super) struct Shared {
     committed: Mutex<Committed>,
     account_locks: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
     session_locks: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    user_locks: Mutex<HashMap<UserId, Arc<RwLock<()>>>>,
     registration_lock: Arc<tokio::sync::Mutex<()>>,
     lock_limit: Duration,
     pub faults: Faults,
@@ -45,7 +47,8 @@ pub(super) struct Shared {
 /// What every reader sees.
 #[derive(Debug, Default)]
 pub(super) struct Committed {
-    pub users: HashSet<UserId>,
+    /// What can change about a user, and their codes.
+    pub users: HashMap<UserId, StoredCodes>,
     pub listings: HashMap<InstrumentId, SecurityId>,
     pub accounts: HashMap<AccountId, AccountData>,
     /// Those that a registration stored. Their IDs are also in `users`.
@@ -60,6 +63,7 @@ pub struct RegisteredUser {
     pub watchlists: Vec<NewWatchlist>,
     pub sessions: Vec<NewSession>,
     pub records: Vec<RegistrationRecord>,
+    pub codes: Vec<NewCode>,
 }
 
 /// Everything stored for one account.
@@ -119,6 +123,32 @@ impl Shared {
         guard.ok_or(RepositoryError::Unavailable)
     }
 
+    fn user_lock(&self, id: UserId) -> Arc<RwLock<()>> {
+        let locks = self.user_locks.lock();
+        let mut locks = locks.unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(locks.entry(id).or_default())
+    }
+
+    /// Waits for everybody who has locked the user or shares them.
+    pub async fn lock_user(
+        &self,
+        id: UserId,
+    ) -> Result<OwnedRwLockWriteGuard<()>, RepositoryError> {
+        let lock = self.user_lock(id).write_owned();
+        let guard = tokio::time::timeout(self.lock_limit, lock).await;
+        guard.map_err(|_| RepositoryError::Unavailable)
+    }
+
+    /// The first user that a registration stored and that fits.
+    pub fn profile(&self, is_wanted: impl Fn(&UserProfile) -> bool) -> Option<UserProfile> {
+        let committed = self.committed();
+        let mut users = committed.registered.iter().map(|r| {
+            let user = committed.users.get(&r.user.id);
+            profile_of(&r.user, user.is_some_and(|user| user.verified_at.is_some()))
+        });
+        users.find(is_wanted)
+    }
+
     pub async fn lock_registration(&self) -> Result<OwnedMutexGuard<()>, RepositoryError> {
         self.wait_for(Arc::clone(&self.registration_lock))
             .await
@@ -134,6 +164,7 @@ impl InMemoryStore {
             committed: Mutex::default(),
             account_locks: Mutex::default(),
             session_locks: Mutex::default(),
+            user_locks: Mutex::default(),
             registration_lock: Arc::default(),
             lock_limit,
             faults: Faults::default(),
@@ -146,7 +177,8 @@ impl InMemoryStore {
 
     /// Adds a user, whom an account needs.
     pub fn add_user(&self, id: UserId) {
-        self.0.committed().users.insert(id);
+        let user = StoredCodes::new(PREPARED_HASH);
+        self.0.committed().users.insert(id, user);
     }
 
     /// Adds a listing, which orders and trades need, and its security.
@@ -167,6 +199,11 @@ impl InMemoryStore {
     /// Everything about every session.
     pub fn sessions(&self) -> Vec<StoredSession> {
         self.0.committed().sessions.values().cloned().collect()
+    }
+
+    /// The codes of a user, and what can change about them.
+    pub fn codes(&self, id: UserId) -> Option<StoredCodes> {
+        self.0.committed().users.get(&id).cloned()
     }
 
     /// Removes a user, as the deletion of an account will.
@@ -290,18 +327,15 @@ impl AccountPersistence for InMemoryStore {
 impl UserReader for InMemoryStore {
     async fn find_profile(&self, id: UserId) -> Result<Option<UserProfile>, RepositoryError> {
         self.0.faults.operation()?;
-        let committed = self.0.committed();
-        let mut users = committed.registered.iter().map(|r| &r.user);
-        let user = users.find(|user| user.id == id);
-        Ok(user.map(profile_of))
+        Ok(self.0.profile(|user| user.id == id))
     }
 }
 
-pub(super) fn profile_of(user: &NewUser) -> UserProfile {
+fn profile_of(user: &NewUser, is_email_verified: bool) -> UserProfile {
     UserProfile {
         id: user.id,
         email: user.email.clone(),
-        is_email_verified: false,
+        is_email_verified,
         name: user.name.clone(),
         created_at: user.created_at,
     }

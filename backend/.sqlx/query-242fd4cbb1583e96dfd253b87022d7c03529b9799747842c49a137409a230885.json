@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT attempted_at FROM wrong_email_codes\n         WHERE user_id = $1 AND purpose = $2 ORDER BY attempted_at DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "wrong_email_codes",
+            "name": "attempted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "242fd4cbb1583e96dfd253b87022d7c03529b9799747842c49a137409a230885"
+}

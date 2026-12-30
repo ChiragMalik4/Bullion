@@ -11,6 +11,7 @@
 mod account;
 mod account_persistence;
 mod clock;
+mod codes;
 mod email;
 mod error;
 mod execution;
@@ -31,6 +32,10 @@ pub use account::{
 };
 pub use account_persistence::AccountPersistence;
 pub use clock::{Clock, MonotonicClock, Pause};
+pub use codes::{
+    CodeRecord, CodeState, NewCode, ResetStore, ResetUnitOfWork, VerificationStore,
+    VerificationUnitOfWork, WrongCode,
+};
 pub use email::{CodeEmail, EmailSender, EmailSenderError};
 pub use error::{
     AccountError, CommitError, ExecutionError, ProviderError, ProviderErrorKind, RepositoryError,

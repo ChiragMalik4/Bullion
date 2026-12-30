@@ -5,20 +5,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use application::ports::{
-    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CredentialReader,
-    NewSession, OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWorkFactory, SessionReader,
-    SessionRecord, SessionStore, UserReader,
+    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CodeRecord,
+    CredentialReader, NewSession, OrderUnitOfWork, RegistrationRecord,
+    RegistrationUnitOfWorkFactory, ResetStore, SessionReader, SessionRecord, SessionStore,
+    UserReader, VerificationStore, WrongCode,
 };
 use application::test_support::contracts::{
-    self, AccountProviderHarness, PersistenceHarness, SessionHarness, StoredSession, StoredToken,
-    StoredUser, UserHarness,
+    self, AccountProviderHarness, CodeHarness, PersistenceHarness, SessionHarness, StoredCode,
+    StoredCodes, StoredSession, StoredToken, StoredUser, UserHarness,
 };
 use application::test_support::fakes::{FixedClock, SequentialIds};
 use application::test_support::samples::at;
 use async_trait::async_trait;
 use domain::{
-    AccountId, AuditEntryId, Balances, DeviceLabel, Holding, PortfolioId, RefreshTokenHash,
-    RefreshTokenId, SessionEndReason, SessionId, UserId, WatchlistId,
+    AccountId, AuditEntryId, Balances, CodePurpose, DeviceLabel, EmailCodeId, Holding, PortfolioId,
+    RefreshTokenHash, RefreshTokenId, SessionEndReason, SessionId, UserId, WatchlistId,
+    WrongCodeId,
 };
 use infrastructure::{AccountLimits, Database, PostgresAccounts, VirtualAccountAdapter};
 use sqlx::PgPool;
@@ -240,6 +242,99 @@ impl SessionHarness for PostgresHarness {
     }
 }
 
+#[async_trait]
+impl CodeHarness for PostgresHarness {
+    fn verification(&self) -> Arc<dyn VerificationStore> {
+        Arc::new(self.database.codes(LIMITS))
+    }
+
+    fn resets(&self) -> Arc<dyn ResetStore> {
+        Arc::new(self.database.codes(LIMITS))
+    }
+
+    async fn stored_codes(&self, id: UserId) -> Option<StoredCodes> {
+        stored_codes(&self.owner, id).await
+    }
+}
+
+/// Read by the owner of the tables: the server may not see an audit entry.
+pub async fn stored_codes(owner: &PgPool, id: UserId) -> Option<StoredCodes> {
+    let id = id.as_uuid();
+    let purpose = |name: String| match name.as_str() {
+        "VERIFY_EMAIL" => CodePurpose::VerifyEmail,
+        "RESET_PASSWORD" => CodePurpose::ResetPassword,
+        other => panic!("unknown purpose {other}"),
+    };
+    let user = "SELECT password_hash, email_verified_at FROM users WHERE id = $1";
+    let user: Option<(String, Option<OffsetDateTime>)> = sqlx::query_as(user)
+        .bind(id)
+        .fetch_optional(owner)
+        .await
+        .unwrap();
+    type CodeRow = (
+        Uuid,
+        String,
+        Vec<u8>,
+        OffsetDateTime,
+        Option<OffsetDateTime>,
+    );
+    let codes = "SELECT id, purpose, code_hash, created_at, ended_at FROM email_codes
+                 WHERE user_id = $1 ORDER BY id";
+    let codes: Vec<CodeRow> = sqlx::query_as(codes)
+        .bind(id)
+        .fetch_all(owner)
+        .await
+        .unwrap();
+    let wrong = "SELECT id, purpose, attempted_at FROM wrong_email_codes
+                 WHERE user_id = $1 ORDER BY id";
+    let wrong: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(wrong)
+        .bind(id)
+        .fetch_all(owner)
+        .await
+        .unwrap();
+    let records = "SELECT action, id, request_id, created_at FROM audit_log
+                   WHERE actor_user_id = $1 AND action IN ('EMAIL_VERIFIED', 'PASSWORD_RESET')
+                   ORDER BY id";
+    let records: Vec<(String, Uuid, String, OffsetDateTime)> = sqlx::query_as(records)
+        .bind(id)
+        .fetch_all(owner)
+        .await
+        .unwrap();
+    let (password_hash, verified_at) = user?;
+    Some(StoredCodes {
+        password_hash,
+        verified_at,
+        codes: codes
+            .into_iter()
+            .map(|(id, name, hash, created_at, ended_at)| StoredCode {
+                id: EmailCodeId::from_uuid(id),
+                purpose: purpose(name),
+                hash: hash.try_into().unwrap(),
+                created_at,
+                ended_at,
+            })
+            .collect(),
+        wrong: wrong
+            .into_iter()
+            .map(|(id, name, attempted_at)| {
+                let id = WrongCodeId::from_uuid(id);
+                (purpose(name), WrongCode { id, attempted_at })
+            })
+            .collect(),
+        records: records
+            .into_iter()
+            .map(|(action, id, request_id, created_at)| {
+                let record = CodeRecord {
+                    id: AuditEntryId::from_uuid(id),
+                    request_id,
+                    created_at,
+                };
+                (action, record)
+            })
+            .collect(),
+    })
+}
+
 /// Read by the owner of the tables: the server may see neither the reason nor an audit entry.
 pub async fn stored_session(owner: &PgPool, id: SessionId) -> Option<StoredSession> {
     type SessionRow = (
@@ -279,6 +374,7 @@ pub async fn stored_session(owner: &PgPool, id: SessionId) -> Option<StoredSessi
         "LOGOUT" => SessionEndReason::Logout,
         "USER_REVOKED" => SessionEndReason::UserRevoked,
         "TOKEN_REUSE" => SessionEndReason::TokenReuse,
+        "PASSWORD_RESET" => SessionEndReason::PasswordReset,
         other => panic!("unknown reason {other}"),
     });
     Some(StoredSession {
@@ -345,6 +441,7 @@ mod account_persistence {
     application::trading_persistence_contract!(run_possible);
     application::user_registration_contract!(run_possible);
     application::session_persistence_contract!(run_possible);
+    application::code_persistence_contract!(run_possible);
 }
 
 mod account_provider {

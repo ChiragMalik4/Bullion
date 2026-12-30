@@ -15,7 +15,7 @@ use simulator as _;
 pub use clock::{SystemClock, SystemMonotonicClock, TokioPause};
 pub use database::{
     AccountLimits, Database, DatabaseAccess, DatabaseError, MigrationError, PostgresAccounts,
-    PostgresCredentials, PostgresSessions, PostgresUsers, SchemaProblem, migrate,
+    PostgresCodes, PostgresCredentials, PostgresSessions, PostgresUsers, SchemaProblem, migrate,
 };
 pub use ids::UuidV7Generator;
 pub use providers::{

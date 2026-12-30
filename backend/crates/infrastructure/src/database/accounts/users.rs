@@ -111,30 +111,37 @@ impl Database {
     }
 }
 
+async fn read_row(
+    connection: &mut PgConnection,
+    id: UserId,
+) -> Result<Option<ProfileRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ProfileRow,
+        r#"SELECT email, email_verified_at IS NOT NULL AS "is_email_verified!",
+                  display_name, created_at
+           FROM users WHERE id = $1"#,
+        id.as_uuid()
+    )
+    .fetch_optional(connection)
+    .await
+}
+
+/// Within a transaction.
+pub(super) async fn read_profile(
+    connection: &mut PgConnection,
+    id: UserId,
+) -> Result<Option<UserProfile>, Failure> {
+    let row = read_row(connection, id).await?;
+    Ok(row.map(|row| row.profile(id)).transpose()?)
+}
+
 #[async_trait]
 impl UserReader for PostgresUsers {
     async fn find_profile(&self, id: UserId) -> Result<Option<UserProfile>, RepositoryError> {
-        let read = async |connection: &mut PgConnection| {
-            sqlx::query!(
-                r#"SELECT email, email_verified_at IS NOT NULL AS "is_email_verified!",
-                          display_name, created_at
-                   FROM users WHERE id = $1"#,
-                id.as_uuid()
-            )
-            .fetch_optional(connection)
-            .await
-        };
+        let read = async |connection: &mut PgConnection| read_row(connection, id).await;
         let row = self.0.read(READ_LIMIT, read).await;
         let row = row.map_err(|error| Failure::from(error).explain("read a user"))?;
-        let profile = row.map(|row| {
-            let row = ProfileRow {
-                email: row.email,
-                is_email_verified: row.is_email_verified,
-                display_name: row.display_name,
-                created_at: row.created_at,
-            };
-            row.profile(id)
-        });
+        let profile = row.map(|row| row.profile(id));
         profile.transpose().map_err(RepositoryError::InvalidRecord)
     }
 }

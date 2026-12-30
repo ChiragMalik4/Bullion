@@ -3,16 +3,16 @@
 use domain::{
     AccountId, AuditEntryId, Balances, Candle, CandleSeries, Candles, CatalogueData, ChargeBasis,
     ChargeBreakdown, ChargeComponent, ChargeLine, ChargeScheduleVersion, ClientOrderId,
-    ClosingQuote, CompanyKey, CompanyRecord, DepthBook, DepthLevel, DepthUpdate, DeviceLabel,
-    DisplayName, EmailAddress, Exchange, FIRST_WATCHLIST_NAME, Fill, Freshness, Holding,
-    HoldingData, IndexRecord, InstrumentCatalogue, InstrumentId, Interval, Isin, LedgerEntry,
-    LedgerEntryData, LedgerEntryId, LedgerEntryKind, ListingRecord, ListingStatus, MarketSession,
-    Money, NOTICE_VERSION, NewOrder, Order, OrderEvent, OrderEventId, OrderId, OrderType, Origin,
-    PasswordHash, Portfolio, PortfolioData, PortfolioId, PortfolioStatus, Price, ProductType,
-    Provenance, ProviderCode, ProviderKey, Quantity, Quote, QuotePrices, QuoteUpdate, QuotedPrice,
-    RefreshTokenHash, RefreshTokenId, RejectionCode, SaleResult, SecurityId, SecurityRecord,
-    SecurityType, SessionId, Side, SourceType, Symbol, Trade, TradeData, TradeId, UserId, UserName,
-    WatchlistId,
+    ClosingQuote, CodeHash, CompanyKey, CompanyRecord, DepthBook, DepthLevel, DepthUpdate,
+    DeviceLabel, DisplayName, EmailAddress, EmailCodeId, Exchange, FIRST_WATCHLIST_NAME, Fill,
+    Freshness, Holding, HoldingData, IndexRecord, InstrumentCatalogue, InstrumentId, Interval,
+    Isin, LedgerEntry, LedgerEntryData, LedgerEntryId, LedgerEntryKind, ListingRecord,
+    ListingStatus, MarketSession, Money, NOTICE_VERSION, NewOrder, Order, OrderEvent, OrderEventId,
+    OrderId, OrderType, Origin, PasswordHash, Portfolio, PortfolioData, PortfolioId,
+    PortfolioStatus, Price, ProductType, Provenance, ProviderCode, ProviderKey, Quantity, Quote,
+    QuotePrices, QuoteUpdate, QuotedPrice, RefreshTokenHash, RefreshTokenId, RejectionCode,
+    SaleResult, SecurityId, SecurityRecord, SecurityType, SessionId, Side, SourceType, Symbol,
+    Trade, TradeData, TradeId, UserId, UserName, WatchlistId, WrongCodeId,
 };
 use rust_decimal::Decimal;
 use time::{Duration, OffsetDateTime};
@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use super::fakes::SequentialIds;
 use crate::ports::{
-    IdGenerator as _, NewAccount, NewSession, NewUser, NewWatchlist, OrderDetails,
-    RegistrationRecord, RequestHash, SessionRecord,
+    CodeRecord, IdGenerator as _, NewAccount, NewCode, NewSession, NewUser, NewWatchlist,
+    OrderDetails, RegistrationRecord, RequestHash, SessionRecord, WrongCode,
 };
 
 /// Best ask of every sample quote, in paise.
@@ -30,6 +30,9 @@ pub const ASK: i64 = 10_000;
 pub const BID: i64 = 9_995;
 /// Total charges of every sample trade, in paise.
 pub const CHARGES: i64 = 150;
+
+/// The password hash of a user that `prepare_user` stores.
+pub const PREPARED_HASH: &str = "$argon2id$none";
 
 /// A whole number of seconds after a fixed start.
 pub fn at(seconds: i64) -> OffsetDateTime {
@@ -269,6 +272,33 @@ impl Samples {
 
     pub fn session_record(&self, second: i64) -> SessionRecord {
         SessionRecord {
+            id: self.id(AuditEntryId::from_uuid),
+            request_id: "req_sample".to_owned(),
+            created_at: at(second),
+        }
+    }
+
+    /// The hash is made from the ID, so no two are equal.
+    pub fn code(&self, second: i64) -> NewCode {
+        let id = self.id(EmailCodeId::from_uuid);
+        let mut hash = [0; 32];
+        hash[..16].copy_from_slice(id.as_uuid().as_bytes());
+        NewCode {
+            id,
+            hash: CodeHash::from_bytes(hash),
+            created_at: at(second),
+        }
+    }
+
+    pub fn wrong_code(&self, second: i64) -> WrongCode {
+        WrongCode {
+            id: self.id(WrongCodeId::from_uuid),
+            attempted_at: at(second),
+        }
+    }
+
+    pub fn code_record(&self, second: i64) -> CodeRecord {
+        CodeRecord {
             id: self.id(AuditEntryId::from_uuid),
             request_id: "req_sample".to_owned(),
             created_at: at(second),
