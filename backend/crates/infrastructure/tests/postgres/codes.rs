@@ -883,6 +883,7 @@ async fn a_lost_email_counts_and_is_not_sent_later(pool: PgPool) {
                 s.send(user, purpose).await.unwrap();
             }
             assert_eq!(s.emailed().await, None);
+            assert_eq!(s.emails.take_refused(), usize::from(!is_stopped));
             s.database.close().await;
 
             let s = Setup::new(&pool, LIMITS).await;

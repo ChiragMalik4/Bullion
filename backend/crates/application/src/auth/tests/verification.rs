@@ -290,7 +290,7 @@ async fn a_code_that_is_not_stored_for_certain_is_not_sent() {
     assert_eq!(s.f.background.free(), BACKGROUND_PLACES);
 }
 
-/// An email that could not be delivered counts all the same.
+/// An email that could not be delivered counts all the same, and nobody tries it again.
 #[tokio::test(start_paused = true)]
 async fn a_lost_email_leaves_a_code_that_can_be_replaced() {
     let s = Setup::new().await;
@@ -299,6 +299,7 @@ async fn a_lost_email_leaves_a_code_that_can_be_replaced() {
     s.resend().await.unwrap();
     settle().await;
     s.f.emails.set_broken(false);
+    assert_eq!(s.f.emails.take_refused(), 1);
     assert_eq!(s.count(VerifyEmail), (2, 1));
     assert_eq!(
         s.verify(&s.first_code).await,

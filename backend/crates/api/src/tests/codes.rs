@@ -557,12 +557,8 @@ async fn the_log_contains_no_code_and_no_address() {
     for id in &ids {
         assert!(!lines_of(id).await.is_empty());
     }
-    let text = text();
-    let lines = text.lines();
-    let own: Vec<_> = lines
-        .filter(|line| ids.iter().any(|id| line.contains(id)))
-        .collect();
-    for line in own {
+    // Also the lines without an ID, and those of other tests: none of them may show a code.
+    for line in text().lines() {
         assert!(
             !line.contains("covered-value") && !line.contains("198.51.100.88"),
             "{line}"
