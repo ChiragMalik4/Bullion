@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards; `market_data_mode` exists since M1 of Phase 3; `users` (only its key), `accounts`, `portfolios` and `cash_ledger_entries` since M2. Where a table exists, its migration is authoritative. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099 and OQ-103. |
-| **Last updated** | 2026-12-28 |
+| **Last updated** | 2026-12-30 |
 | **Related** | [ADR-0003](adr/0003-postgresql-database.md) · [ARCHITECTURE §11](ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 The column lists below are design specifications, not migration code.
@@ -107,7 +107,7 @@ Consequences:
 
 **`users`**
 
-**As built in M4 (M4-5, `0004_registration.sql`):** all columns below except `status`, `updated_at` and `last_login_at`, which nothing uses yet. The server may insert, and read only the columns that `/me` needs and, since M5, the password hash for a login. It may change nothing ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)).
+**As built in M4 (M4-5, `0004_registration.sql`):** all columns below except `status`, `updated_at` and `last_login_at`, which nothing uses yet. The server may insert, and read only the columns that `/me` needs and, since M5, the password hash for a login. Since M6 it may change `email_verified_at` and `password_hash`, nothing else ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)).
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -129,7 +129,7 @@ Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A u
 
 **`auth_sessions`** (one row per login, so one per device)
 
-**As built in M5 (M5-7, `0005_sessions.sql`):** all columns below, except that `PASSWORD_RESET` follows in M6. The server may insert, extend and end a session, but not delete it. Sessions of M4 stay valid; their `last_used_at` is the time of the registration.
+**As built in M5 (M5-7, `0005_sessions.sql`):** all columns below; the reason `PASSWORD_RESET` since M6. The server may insert, extend and end a session, but not delete it. Sessions of M4 stay valid; their `last_used_at` is the time of the registration.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -159,21 +159,31 @@ Index: `(user_id)`.
 
 **`email_codes`** (six-digit, single-use codes; Confirmed for email verification, OQ-086. Limits are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes))
 
+**As built in M6 (M6-4, `0006_email_codes.sql`):** all columns below. One row is one email, so the sending limits count rows. The server may insert and read a code and end it, but not delete it or change when it was made.
+
 | Column | Type | Constraints / notes |
 |---|---|---|
 | `id` | `uuid` | PK |
 | `user_id` | `uuid` | FK → `users.id` ON DELETE CASCADE |
-| `purpose` | `text` | `VERIFY_EMAIL` \| `RESET_PASSWORD` |
-| `code_hash` | `bytea` | NOT NULL; HMAC of user, purpose and code with a server secret, because six digits could be guessed from a plain hash |
-| `created_at` | `timestamptz` | NOT NULL; used for the resend cooldown and the hourly and daily limits |
-| `expires_at` | `timestamptz` | NOT NULL; `created_at` + 10 minutes |
-| `consumed_at` | `timestamptz` | NULL |
+| `purpose` | `text` | NOT NULL; `VERIFY_EMAIL` \| `RESET_PASSWORD` |
+| `code_hash` | `bytea` | NOT NULL; 32 bytes; HMAC of user, purpose and code with a server secret, because six digits could be guessed from a plain hash |
+| `created_at` | `timestamptz` | NOT NULL; used for the resend cooldown and the hourly and daily limits. A code expires 10 minutes later; `domain` decides this, so no column stores it. |
+| `ended_at` | `timestamptz` | NULL; when the code was used or replaced by a newer one |
 
-Issuing a new code voids earlier ones for the same purpose.
+`UNIQUE (user_id, purpose) WHERE ended_at IS NULL`: at most one live code for each purpose. Issuing a new one ends the one before in the same transaction. Index: `(user_id, created_at)`.
 
-**Wrong attempts (rules Confirmed, OQ-100; storage settled in the plan of M6).** They belong to the user and the purpose, not to a code: 5 in 15 minutes and 20 in 24 hours. A counter in this table would be reset by a new code, so their times must be stored separately, for 24 hours. They are changed under a lock and committed even though the request fails. The plan of M6 must also deal with someone using up the attempts of another user ([ADR-0010](adr/0010-security-policy.md#email-codes)).
+**`wrong_email_codes`** (one row for each wrong attempt; rules Confirmed, OQ-100; as built in M6)
 
- Expired sessions, tokens and codes are purged by a periodic job (M7; until then they stay). No IP address or device fingerprint is stored (data minimisation).
+| Column | Type | Constraints / notes |
+|---|---|---|
+| `id` | `uuid` | PK |
+| `user_id` | `uuid` | FK → `users.id` ON DELETE CASCADE |
+| `purpose` | `text` | NOT NULL; as above |
+| `attempted_at` | `timestamptz` | NOT NULL |
+
+Attempts belong to the user and the purpose, not to a code: a counter in `email_codes` would be reset by a new code. They are read and written with the row of the user locked, and committed even though the request fails. The server may insert and read them, but neither change nor delete one. Index: `(user_id, purpose, attempted_at)`. How often one network may use up the attempts of a user is counted in memory, not here ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)).
+
+Expired sessions, tokens, codes and attempts are purged by a periodic job (M7; until then they stay). No IP address or device fingerprint is stored (data minimisation).
 
 ### 4.2 Reference-data module
 
@@ -533,7 +543,7 @@ Ticks are **not** persisted in the MVP (Proposed, OQ-027).
 
 `id uuid PK`, `actor_user_id uuid NULL` (NULL for system), `action text` (for example `USER_REGISTERED`, `SESSION_REVOKED`, `REFRESH_TOKEN_REUSE_DETECTED`, `ACCOUNT_DELETED`, `ORDER_REJECTED`), `entity_type text`, `entity_id uuid NULL`, `metadata jsonb` (no secrets, no passwords, minimal personal data), `request_id text`, `created_at timestamptz`. Index `(actor_user_id, created_at DESC)`, `(action, created_at DESC)`. The retention period is subject to legal review. `actor_user_id` is itself an identity link and is cleared on account deletion (§4.8).
 
-**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. **M5 (M5-7)** adds `session_id`, without a foreign key because an entry outlives its session, and the actions `SESSION_REVOKED` and `REFRESH_TOKEN_REUSE_DETECTED`. Failed logins are not stored (M5-10). Later milestones add what their events need; M7 decides what a deletion does to `session_id`.
+**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. **M5 (M5-7)** adds `session_id`, without a foreign key because an entry outlives its session, and the actions `SESSION_REVOKED` and `REFRESH_TOKEN_REUSE_DETECTED`. Failed logins are not stored (M5-10). **M6 (M6-12)** adds the actions `EMAIL_VERIFIED` and `PASSWORD_RESET`; requested codes and wrong attempts are not stored here. Later milestones add what their events need; M7 decides what a deletion does to `session_id`.
 
 Order transitions are audited in `order_events` and money in `cash_ledger_entries`; `audit_log` covers security and administrative events, so the same fact is not recorded twice.
 
@@ -573,6 +583,7 @@ erDiagram
     users ||--o{ auth_sessions : "signs in"
     auth_sessions ||--|{ refresh_tokens : rotates
     users ||--o{ email_codes : "is sent"
+    users ||--o{ wrong_email_codes : "enters"
     users ||--|| accounts : owns
     users ||--o{ watchlists : owns
     watchlists ||--o{ watchlist_items : contains

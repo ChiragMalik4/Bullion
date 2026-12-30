@@ -5,18 +5,20 @@
 
 use application::ports::{
     CommitError, LiveSession, NewSession, RefreshUnitOfWork, RepositoryError, Rotation,
-    SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStore, SessionStoreError,
-    SessionToEnd, UnitOfWorkError,
+    SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStart, SessionStore,
+    SessionStoreError, SessionToEnd, UnitOfWorkError,
 };
 use async_trait::async_trait;
-use domain::{DeviceLabel, RefreshState, RefreshTokenHash, SessionEndReason, SessionId, UserId};
+use domain::{
+    DeviceLabel, PasswordHash, RefreshState, RefreshTokenHash, SessionEndReason, SessionId, UserId,
+};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use super::super::Database;
 use super::super::reading::{READ_LIMIT, Reads};
 use super::AccountLimits;
-use super::error::Failure;
+use super::error::{Failure, one_row};
 use super::session::Session;
 use super::users::insert_session;
 
@@ -38,11 +40,12 @@ impl Database {
     }
 }
 
-const fn reason_name(reason: SessionEndReason) -> &'static str {
+pub(super) const fn reason_name(reason: SessionEndReason) -> &'static str {
     match reason {
         SessionEndReason::Logout => "LOGOUT",
         SessionEndReason::UserRevoked => "USER_REVOKED",
         SessionEndReason::TokenReuse => "TOKEN_REUSE",
+        SessionEndReason::PasswordReset => "PASSWORD_RESET",
     }
 }
 
@@ -50,16 +53,31 @@ const fn action(reason: SessionEndReason) -> &'static str {
     match reason {
         SessionEndReason::Logout | SessionEndReason::UserRevoked => "SESSION_REVOKED",
         SessionEndReason::TokenReuse => "REFRESH_TOKEN_REUSE_DETECTED",
+        SessionEndReason::PasswordReset => "PASSWORD_RESET",
     }
 }
 
-/// What must have changed exactly one row. The lock makes sure of it, and this notices if not.
-fn one_row(rows: u64) -> Result<(), Failure> {
-    if rows == 1 {
-        Ok(())
-    } else {
-        Err(RepositoryError::NotWritable.into())
+/// Shares the row of the user until the session is stored: several logins can do so at once, but
+/// a new password has to wait, and will then find this session. If the password changed first,
+/// PostgreSQL waits for that and then finds no such row.
+async fn start_session(
+    connection: &mut PgConnection,
+    user_id: UserId,
+    compared: &PasswordHash,
+    session: &NewSession,
+) -> Result<SessionStart, Failure> {
+    let unchanged = sqlx::query_scalar!(
+        r#"SELECT 1 AS "one!" FROM users WHERE id = $1 AND password_hash = $2 FOR SHARE"#,
+        user_id.as_uuid(),
+        compared.reveal()
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    if unchanged.is_none() {
+        return Ok(SessionStart::PasswordChanged);
     }
+    insert_session(connection, user_id, session).await?;
+    Ok(SessionStart::Started)
 }
 
 /// Ends a session that is locked and has not ended, and writes the audit entry.
@@ -161,11 +179,17 @@ async fn end_chosen(
 
 #[async_trait]
 impl SessionStore for PostgresSessions {
-    async fn start(&self, user_id: UserId, session: &NewSession) -> Result<(), SessionStoreError> {
+    async fn start(
+        &self,
+        user_id: UserId,
+        compared: &PasswordHash,
+        session: &NewSession,
+    ) -> Result<SessionStart, SessionStoreError> {
         let mut transaction = Session::begin(&self.transactions, self.limits).await?;
-        let insert = async |c: &mut _| insert_session(c, user_id, session).await;
-        let inserted = transaction.run("insert a session", insert).await;
-        finish(transaction, inserted, true).await
+        let start = async |c: &mut _| start_session(c, user_id, compared, session).await;
+        let started = transaction.run("start a session", start).await;
+        let is_changed = started == Ok(SessionStart::Started);
+        finish(transaction, started, is_changed).await
     }
 
     async fn end(

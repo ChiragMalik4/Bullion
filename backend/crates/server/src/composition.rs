@@ -5,14 +5,16 @@
 
 use std::sync::Arc;
 
+use api::AppServices;
 use application::ports::{
     AccessTokens, Clock, CodeHasher, EmailSender, HistoricalDataProvider, IdGenerator,
     LiveMarketDataProvider, PasswordHasherError,
 };
 use application::{
-    ApprovalError, ApprovedProviders, AuthenticationService, DataModeViolation, LoginPorts,
-    LoginService, ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
-    RegistrationService, RequestIdService, SessionPorts, SessionService,
+    ApprovalError, ApprovedProviders, AuthenticationService, CodePorts, DataModeViolation,
+    EmailVerificationService, LoginPorts, LoginService, PasswordResetService, ProfileService,
+    Providers, RateLimiter, ReadinessService, RegistrationPorts, RegistrationService,
+    RequestIdService, ResetPorts, SessionPorts, SessionService, VerificationPorts,
 };
 use domain::DomainError;
 use infrastructure::{
@@ -21,7 +23,7 @@ use infrastructure::{
     SimulatedLiveAdapter, SyntheticHistoryAdapter, SystemClock, SystemMonotonicClock,
     SystemSecrets, TokioPause, UuidV7Generator, VirtualAccountAdapter,
 };
-pub use infrastructure::{Database, DatabaseError};
+pub use infrastructure::{Database, DatabaseError, TokioBackground};
 
 use crate::config::{
     ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, ACCESS_TOKEN_SIGNING_KEY, AccountChoice, Config,
@@ -61,25 +63,11 @@ impl From<DatabaseError> for CompositionError {
 
 /// The services of a running server. The ports behind them stay hidden.
 pub struct Services {
-    pub readiness: Arc<ReadinessService>,
-    pub request_ids: RequestIdService,
-    pub authentication: AuthenticationService,
-    pub registration: RegistrationService,
-    pub profiles: ProfileService,
-    pub logins: LoginService,
-    pub sessions: SessionService,
-    #[expect(dead_code, reason = "email verification (M6 of Phase 3) uses it")]
-    pub emails: EmailCodes,
+    pub app: AppServices,
+    /// For ending it, not for handlers.
+    pub background: TokioBackground,
     /// For watching and closing it, not for handlers.
     pub database: Database,
-}
-
-/// What email verification needs. Made at every start, so that an unusable key is noticed at
-/// once. Each is `None` without its setting; M6 makes the key required.
-#[expect(dead_code, reason = "email verification (M6 of Phase 3) uses it")]
-pub struct EmailCodes {
-    pub codes: Option<Arc<dyn CodeHasher>>,
-    pub sender: Option<Arc<dyn EmailSender>>,
 }
 
 /// Connects to the database and checks it, makes the configured adapters, has them approved
@@ -88,9 +76,13 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     let clock = Arc::new(SystemClock);
     let ids = Arc::new(UuidV7Generator);
     let keys = keys(&config.keys, clock.clone()).map_err(CompositionError::Settings)?;
-    let emails = EmailCodes {
-        codes: keys.codes,
+    let background = TokioBackground::default();
+    let codes = CodePorts {
+        hasher: keys.codes,
+        secrets: Arc::new(SystemSecrets),
+        ids: ids.clone(),
         sender: emails(config, ids.clone())?,
+        background: Arc::new(background.clone()),
     };
     let passwords = Argon2PasswordHasher::start().await;
     let passwords = Arc::new(passwords.map_err(CompositionError::PasswordHasher)?);
@@ -122,12 +114,13 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
         clock: clock.clone(),
+        codes: codes.clone(),
     };
     let sessions = Arc::new(database.sessions(AccountLimits::default()));
     let logins = LoginPorts {
         credentials: Arc::new(database.credentials()),
         sessions: sessions.clone(),
-        passwords,
+        passwords: passwords.clone(),
         tokens: keys.tokens.clone(),
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
@@ -140,26 +133,43 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         tokens: keys.tokens.clone(),
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
+        clock: clock.clone(),
+    };
+    let stored_codes = Arc::new(database.codes(AccountLimits::default()));
+    let verification = VerificationPorts {
+        store: stored_codes.clone(),
+        codes: codes.clone(),
+        clock: clock.clone(),
+    };
+    let resets = ResetPorts {
+        store: stored_codes,
+        passwords,
+        codes,
         clock,
     };
-    // One for all: every login also counts as a request.
+    // One for all: every login and reset also counts as a request.
     let limiter = Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start())));
-    Ok(Services {
+    let app = AppServices {
         registration: RegistrationService::new(&approved, registration),
         profiles: ProfileService::new(Arc::new(database.users())),
         authentication: AuthenticationService::new(keys.tokens, limiter.clone()),
-        logins: LoginService::new(limiter, logins),
+        logins: LoginService::new(limiter.clone(), logins),
         sessions: SessionService::new(sessions),
-        database,
+        verification: EmailVerificationService::new(verification),
+        resets: PasswordResetService::new(limiter, resets),
         readiness: Arc::new(ReadinessService::new(Arc::new(approved))),
         request_ids: RequestIdService::new(ids),
-        emails,
+    };
+    Ok(Services {
+        app,
+        background,
+        database,
     })
 }
 
 struct Keyed {
     tokens: Arc<dyn AccessTokens>,
-    codes: Option<Arc<dyn CodeHasher>>,
+    codes: Arc<dyn CodeHasher>,
 }
 
 /// Makes the adapters that need a key, and reports every key that cannot be used.
@@ -185,20 +195,18 @@ fn keys(keys: &KeySettings, clock: Arc<dyn Clock>) -> Result<Keyed, Vec<SettingE
         }
     }
     let mut codes: Option<Arc<dyn CodeHasher>> = None;
-    if let Some(key) = &keys.codes {
-        // A key has one written form, so equal keys are equal texts.
-        if keys.signing == *key {
-            let problem = Problem::Refused("the same key as ACCESS_TOKEN_SIGNING_KEY");
-            report(EMAIL_CODE_HMAC_KEY, problem, KEY_FORM);
-        } else {
-            match HmacCodeHasher::new(key.reveal()) {
-                Ok(adapter) => codes = Some(Arc::new(adapter)),
-                Err(problem) => report(EMAIL_CODE_HMAC_KEY, refusal(problem), KEY_FORM),
-            }
+    // A key has one written form, so equal keys are equal texts.
+    if keys.signing == keys.codes {
+        let problem = Problem::Refused("the same key as ACCESS_TOKEN_SIGNING_KEY");
+        report(EMAIL_CODE_HMAC_KEY, problem, KEY_FORM);
+    } else {
+        match HmacCodeHasher::new(keys.codes.reveal()) {
+            Ok(adapter) => codes = Some(Arc::new(adapter)),
+            Err(problem) => report(EMAIL_CODE_HMAC_KEY, refusal(problem), KEY_FORM),
         }
     }
-    match tokens {
-        Some(tokens) if errors.is_empty() => Ok(Keyed { tokens, codes }),
+    match (tokens, codes) {
+        (Some(tokens), Some(codes)) if errors.is_empty() => Ok(Keyed { tokens, codes }),
         _ => Err(errors),
     }
 }

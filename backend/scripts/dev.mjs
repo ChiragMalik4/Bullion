@@ -1,16 +1,19 @@
 // Runs a backend program with the settings of .env, but only those that it needs. The
 // server therefore never receives the password of the migration role (ADR-0009).
 //
-//   node --env-file=.env backend/scripts/dev.mjs server | migrate | test | prepare [arguments]
+//   node --env-file=.env backend/scripts/dev.mjs server | migrate | test | test-email | prepare [arguments]
 //
 // Passwords are passed on in the environment, never as arguments.
 import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { KEYS } from './auth-keys.mjs';
 
 const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const TESTS = ['--package', 'infrastructure', '--package', 'server', '--test', 'postgres'];
+
+const EMAIL = ['--features', 'dev-email'];
 
 /** What each command runs, and which passwords and keys it gets. */
 export const COMMANDS = {
@@ -25,6 +28,12 @@ export const COMMANDS = {
   },
   test: {
     cargo: ['test', '--locked', ...TESTS, '--', '--ignored'],
+    passwords: ['DATABASE_PASSWORD', 'MIGRATION_DATABASE_PASSWORD'],
+    url: 'bullion_test',
+  },
+  // What only a program with the development email adapter can do.
+  'test-email': {
+    cargo: ['test', '--locked', ...TESTS.slice(2), ...EMAIL, '--', '--ignored', 'codes::'],
     passwords: ['DATABASE_PASSWORD', 'MIGRATION_DATABASE_PASSWORD'],
     url: 'bullion_test',
   },
@@ -58,10 +67,12 @@ export function environment(name, env) {
     if (!env[key]) throw new Error(`${key} is not set. Add it to .env; see .env.example.`);
   }
   for (const key of passwords) result[key] = env[key];
-  if (name === 'server' && !env.ACCESS_TOKEN_SIGNING_KEY) {
-    throw new Error('ACCESS_TOKEN_SIGNING_KEY is not set. Run `npm run auth:keys` once.');
+  for (const key of KEYS) {
+    if (keys.includes(key) && !env[key]) {
+      throw new Error(`${key} is not set. Run \`npm run auth:keys\` once.`);
+    }
   }
-  // The others are optional. The server checks them, and an empty one is an error.
+  // The server checks them. The other one is optional, but must not be empty.
   for (const key of keys) if (env[key] !== undefined) result[key] = env[key];
   result.DATABASE_PORT = env.DATABASE_PORT ?? env.POSTGRES_PORT ?? '5432';
   result.DATABASE_NAME = env.DATABASE_NAME ?? env.POSTGRES_DB ?? 'bullion';

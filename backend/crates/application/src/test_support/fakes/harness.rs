@@ -14,13 +14,13 @@ use crate::UnavailableReason;
 use crate::ports::{
     AccountPersistence, AccountProvider, CandleRequest, CredentialReader, ExecutionProvider,
     HistoricalDataProvider, IdGenerator as _, InstrumentProvider, LiveMarketDataProvider,
-    MarketEvent, ProviderErrorKind, RegistrationUnitOfWorkFactory, SessionReader, SessionStore,
-    UserReader,
+    MarketEvent, ProviderErrorKind, RegistrationUnitOfWorkFactory, ResetStore, SessionReader,
+    SessionStore, UserReader, VerificationStore,
 };
 use crate::test_support::contracts::{
-    AccountProviderHarness, ExecutionHarness, FailingExecutionHarness, HistoricalHarness,
-    InstrumentHarness, LiveHarness, PersistenceHarness, SessionHarness, StoredSession, StoredUser,
-    TradingHarness, UnavailableHarness, UserHarness,
+    AccountProviderHarness, CodeHarness, ExecutionHarness, FailingExecutionHarness,
+    HistoricalHarness, InstrumentHarness, LiveHarness, PersistenceHarness, SessionHarness,
+    StoredCodes, StoredSession, StoredUser, TradingHarness, UnavailableHarness, UserHarness,
 };
 use crate::test_support::samples::{at, catalogue, depth_update, minute_candles, quote_update};
 
@@ -126,6 +126,21 @@ impl SessionHarness for FakeHarness {
 
     async fn stored_session(&self, id: SessionId) -> Option<StoredSession> {
         self.store.session(id)
+    }
+}
+
+#[async_trait]
+impl CodeHarness for FakeHarness {
+    fn verification(&self) -> Arc<dyn VerificationStore> {
+        Arc::new(self.store.clone())
+    }
+
+    fn resets(&self) -> Arc<dyn ResetStore> {
+        Arc::new(self.store.clone())
+    }
+
+    async fn stored_codes(&self, id: UserId) -> Option<StoredCodes> {
+        self.store.codes(id)
     }
 }
 

@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use domain::AccountId;
+use domain::{AccountId, CodePurpose};
 use tokio::sync::OwnedMutexGuard;
 
 use super::store::{AccountData, RegisteredUser, Shared};
 use crate::SettlementAccess;
 use crate::ports::{
     AccountReader, AccountStore, AccountUnitOfWork, CommitError, HoldingRepository,
-    LedgerRepository, NewAccount, NewAccountStore, NewSession, NewUser, NewUserRecords,
+    LedgerRepository, NewAccount, NewAccountStore, NewCode, NewSession, NewUser, NewUserRecords,
     NewUserStore, NewWatchlist, OrderRepository, OrderUnitOfWork, PortfolioRepository,
     RegistrationRecord, RegistrationUnitOfWork, RepositoryError, SettlementStore, TradeReader,
     TradeRepository, UnitOfWorkError,
 };
-use crate::test_support::contracts::StoredSession;
+use crate::test_support::contracts::{StoredCode, StoredCodes, StoredSession};
 
 /// A transaction on one account. Callers see it only as one of the port traits.
 ///
@@ -161,7 +161,7 @@ impl InMemoryRegistration {
             let committed = self.shared.committed();
             let mut registered = committed.registered.iter().map(|r| &r.user);
             let has_address = |u: &NewUser| u.email.canonical() == user.email.canonical();
-            if committed.users.contains(&user.id) || registered.any(has_address) {
+            if committed.users.contains_key(&user.id) || registered.any(has_address) {
                 return Err(RepositoryError::Duplicate);
             }
         }
@@ -172,6 +172,7 @@ impl InMemoryRegistration {
                 watchlists: Vec::new(),
                 sessions: Vec::new(),
                 records: Vec::new(),
+                codes: Vec::new(),
             },
             failed: false,
         });
@@ -193,7 +194,7 @@ impl InMemoryRegistration {
         };
         {
             let committed = self.shared.committed();
-            if own.is_none() && !committed.users.contains(&account.user_id) {
+            if own.is_none() && !committed.users.contains_key(&account.user_id) {
                 return Err(RepositoryError::MissingReference);
             }
             let taken = |a: &AccountData| {
@@ -256,6 +257,10 @@ impl NewUserRecords for NewRecords {
         self.add(|user| user.sessions.push(session.clone()))
     }
 
+    async fn insert_code(&mut self, code: &NewCode) -> Result<(), RepositoryError> {
+        self.add(|user| user.codes.push(*code))
+    }
+
     async fn record_registration(
         &mut self,
         record: &RegistrationRecord,
@@ -297,7 +302,12 @@ impl RegistrationUnitOfWork for InMemoryRegistration {
         self.shared.faults.commit(|| {
             let mut committed = self.shared.committed();
             if let Some(NewRecords { data, .. }) = &self.user {
-                committed.users.insert(data.user.id);
+                let mut user = StoredCodes::new(data.user.password_hash.reveal());
+                let codes = data.codes.iter();
+                user.codes = codes
+                    .map(|code| StoredCode::new(CodePurpose::VerifyEmail, code))
+                    .collect();
+                committed.users.insert(data.user.id, user);
                 committed.registered.push(data.clone());
                 for session in &data.sessions {
                     let stored = StoredSession::new(data.user.id, session);

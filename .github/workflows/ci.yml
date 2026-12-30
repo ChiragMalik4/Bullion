@@ -208,6 +208,8 @@ jobs:
         run: npm run db:migrate && npm run db:migrate
       - name: Test with PostgreSQL
         run: npm run db:test
+      - name: Test the codes of emails with PostgreSQL
+        run: npm run db:test:email
       - name: Build
         working-directory: backend
         run: cargo build --workspace --release --locked
@@ -218,7 +220,8 @@ jobs:
         working-directory: backend
         run: |
           ACCESS_TOKEN_SIGNING_KEY="$(sed -n 's/^ACCESS_TOKEN_SIGNING_KEY=//p' ../.env)"
-          export ACCESS_TOKEN_SIGNING_KEY
+          EMAIL_CODE_HMAC_KEY="$(sed -n 's/^EMAIL_CODE_HMAC_KEY=//p' ../.env)"
+          export ACCESS_TOKEN_SIGNING_KEY EMAIL_CODE_HMAC_KEY
           # Without the time limit, a server that wrongly starts would run on.
           refused() {
             if output="$(env "$1" DATABASE_PASSWORD=not-the-password timeout 20 ./target/release/server 2>&1)"; then
@@ -229,15 +232,19 @@ jobs:
             grep -q "$2" <<< "${output}"
             if grep -q 'not-the-password' <<< "${output}"; then exit 1; fi
             if grep -qF "${ACCESS_TOKEN_SIGNING_KEY}" <<< "${output}"; then exit 1; fi
+            if grep -qF "${EMAIL_CODE_HMAC_KEY}" <<< "${output}"; then exit 1; fi
           }
           refused EXECUTION_PROVIDER=fake-execution 'EXECUTION_PROVIDER: unknown value'
           refused EXECUTION_PROVIDER=paper 'it refused the role or its password'
+          export -n EMAIL_CODE_HMAC_KEY
+          refused EXECUTION_PROVIDER=paper 'EMAIL_CODE_HMAC_KEY: not set'
       - name: The release server starts, loses its database, finds it again and stops
         working-directory: backend
         run: |
           DATABASE_PASSWORD="$(sed -n 's/^DATABASE_PASSWORD=//p' ../.env)"
           ACCESS_TOKEN_SIGNING_KEY="$(sed -n 's/^ACCESS_TOKEN_SIGNING_KEY=//p' ../.env)"
-          export DATABASE_PASSWORD ACCESS_TOKEN_SIGNING_KEY
+          EMAIL_CODE_HMAC_KEY="$(sed -n 's/^EMAIL_CODE_HMAC_KEY=//p' ../.env)"
+          export DATABASE_PASSWORD ACCESS_TOKEN_SIGNING_KEY EMAIL_CODE_HMAC_KEY
           postgres() { docker compose --env-file ../.env -f ../docker/compose.yml "$@" postgres; }
           LOG_FORMAT=json timeout --foreground 120 ./target/release/server > server.log &
           server=$!
@@ -245,6 +252,9 @@ jobs:
           get=(curl --silent --show-error --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused)
           "${get[@]}" --fail http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
           "${get[@]}" --fail http://127.0.0.1:8080/ready | grep -q '^{"status":"READY",'
+          # It has no way to send emails, and says so.
+          curl --silent --show-error --max-time 5 --json '{"email":"nobody@example.com"}' \
+            http://127.0.0.1:8080/api/v1/auth/password/forgot | grep -q '"code":"EMAIL_UNAVAILABLE"'
           # At most ten seconds after each change.
           becomes() {
             for _ in {1..10}; do
@@ -266,6 +276,7 @@ jobs:
           grep -q '"message":"stopped"' server.log
           if grep -qF "${DATABASE_PASSWORD}" server.log; then exit 1; fi
           if grep -qF "${ACCESS_TOKEN_SIGNING_KEY}" server.log; then exit 1; fi
+          if grep -qF "${EMAIL_CODE_HMAC_KEY}" server.log; then exit 1; fi
       - name: Stop
         if: ${{ always() }}
         run: npm run db:down

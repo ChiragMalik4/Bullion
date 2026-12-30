@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`, M5 the login limits and refresh tokens. The email codes follow in M6. |
-| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8); waiting logins on 2026-12-30 with the plan of M5 (M5-6, M5-11) |
+| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`, M5 the login limits and refresh tokens, M6 the email codes. |
+| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8); waiting logins on 2026-12-30 with the plan of M5 (M5-6, M5-11); [storage of codes](#storing-codes-and-attempts), the [limit of one network](#blocking-the-reset-of-another-user), [emails in the background](#emails-in-the-background) and the required code key on 2026-12-30 with the plan of M6 (M6-1 to M6-15) |
 | **Before a public release** | A review of [two known gaps](#two-gaps-to-review-before-a-public-release) is mandatory (OQ-105). |
 | **Related** | [ADR-0006](0006-authentication-and-sessions.md) · [ARCHITECTURE §9, §14](../ARCHITECTURE.md#9-authentication-boundaries) · [API_SPECIFICATION §3.7, §5.2](../API_SPECIFICATION.md#37-rate-limits) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) |
 
@@ -34,7 +34,7 @@ No data from another collection is in the repository, because no right to redist
 - At most **4** hashes run at once, away from the threads that serve requests. At most **16** wait, first come, first served, for up to **2 seconds**. Otherwise the answer is `Busy`: nothing was compared, so it never counts as a failed login. The API answers `503 SERVICE_UNAVAILABLE`.
 - A request cancelled while waiting frees its place. One cancelled while hashing keeps its slot until the hash is finished, so cancelling cannot raise the limit.
 - For an unknown email address, a dummy hash is checked with the same settings and the same queue. It is made at startup.
-- If the settings are raised later, older hashes stay valid, but their timing differs. **Nothing renews them yet:** the server has no right to change a hash. That can come with M6 at the earliest (M5-11).
+- If the settings are raised later, older hashes stay valid, but their timing differs. **A login does not renew them (Confirmed 2026-12-30, M6-3, settles M5-11).** The settings never changed, so there is nothing to renew. Since M6 the server may change a hash, but only a password reset does. A renewal belongs to the first change of the settings.
 
 ## Access tokens
 A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed, not encrypted:** anyone who holds a token can read it, so it contains only IDs and times.
@@ -69,7 +69,64 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 
 **How likely is a lucky guess?** 20 guesses among 1,000,000 values: at most 1 in 50,000 for each user and purpose in 24 hours. This assumes uniform and independent codes, no access to the emails or the database, and atomic counting. One account attacked every day for a year reaches about 0.7 %. For 1,000 accounts attacked on one day, the chance that at least one is guessed is about 2 %.
 
-> **For the plan of M6.** Anyone who knows an email address could use up these attempts and so **block the password reset** of that user, though not the login. The plan must deal with this. It must also store attempts and emails in PostgreSQL and change them atomically, because the rules of `domain` only decide.
+### Storing codes and attempts
+**As built in M6.** Codes, the times of emails and wrong attempts are in PostgreSQL, so a restart forgets none of them ([DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module)).
+- **One lock for all codes of a user.** Every check and every new code first locks the row of the user, then reads the codes in a statement of its own, and only then reads the clock. Of any number of parallel guesses, at most 5 are compared.
+- **A code is called wrong only after the attempt is stored.** If the commit fails, the answer is `503` for a right code and a wrong one alike. Otherwise somebody who can disturb the database would get guesses that never count.
+- An attempt that is refused without a comparison stores nothing.
+- Ending the old code and storing the new one is one transaction. If it is rolled back, the old code still works.
+- The server may neither change nor delete an attempt, nor delete a code, so it cannot lift a limit.
+- **Verifying again gives the same success, whatever the code is (M6-10).** It does not ask whether the session is still live. For up to 15 minutes, the access token of an ended session can therefore use up attempts for verification, and emails.
+- **A reset does not verify the address (M6-11).** The purposes stay separate.
+
+### Blocking the reset of another user
+**Confirmed 2026-12-30 (M6-1).** Whoever knows an address can ask for codes and enter wrong ones, and so use up what the user has. Nothing solves this completely within the rules above. One network therefore gets at most half of a day's allowance:
+
+| | For the user | For one network and one user |
+|---|---|---|
+| Emails | The limits above, both purposes together | **5 reset emails in 24 hours** |
+| Wrong codes | The limits above, for each purpose | **10 wrong reset codes in 24 hours** |
+| Stored in | PostgreSQL | Memory of the server |
+| Checked | Always | Always, unless its table is full |
+
+- **Silent.** Beyond the limit of the network, no email is sent and no code is compared, not even the right one. The answers stay the same, so nobody learns that the user exists. What this limit refuses is not counted for the user.
+- An event counts before the commit. It is taken back only if it is certain that nothing was stored.
+- Each of four tables holds **20,000 pairs** of user and network: emails and wrong codes, for IPv4 and IPv6. Only existing users are recorded.
+- **When a table is full, a new pair is neither recorded nor refused by this limit; the limits of the user still apply in full.** This is an exception to the shared allowance of the other tables: an attacker could otherwise stop the resets of everybody else.
+- One network alone cannot fill a table, because it has at most 14,400 requests in 24 hours. For emails it takes at least 2 networks, for wrong codes at least 3, with thousands of accounts. It gains nothing: two networks can use up the allowance of one user directly.
+
+> **What remains, to be reviewed before a public release (OQ-109).** One network can still block a reset for about 15 minutes twice a day with wrong codes, and for about an hour once a day with emails. Somebody with two networks, which is easy with IPv6, or with the user's own IP address can do more. The user can always sign in with the password if they know it.
+
+### Emails in the background
+**Confirmed 2026-12-30 (M6-6).** A slow email service must neither delay an answer nor reveal anything, and a client that leaves must not lose an email. The server therefore sends emails in tasks that do not end with their request.
+- **At most 100 places,** for reservations, waiting tasks and running ones together. A place is reserved **before** the transaction. Without one, "send another code" and `forgot` answer `503`, and a registration succeeds without a code.
+- **4 tasks at once** send an email or do the work of `forgot`. A commit never waits for one of them. Sending has **10 seconds**.
+- **An email is started only after a confirmed commit,** and never repeated. There is no queue in the database, because it would have to store readable codes.
+- **`forgot` answers before it looks the address up (M6-7).** What happens afterwards is only in the log.
+- **Without an adapter, `forgot` and "send another code" answer `EMAIL_UNAVAILABLE` (M6-8),** before anybody is looked up, so it is the same for everyone. A registration stores no code.
+- When the server stops, the tasks share the 8 seconds of the running requests. The rest is dropped.
+
+**Who owns what.** The request owns the place, the open transaction and the prepared email. When all statements have succeeded, it hands all three to one task in one step and only waits for the result. The task commits, reports the result, and starts the email only if the commit was confirmed. The place is free again when its owner drops it, exactly once, also after a panic. `forgot` hands over before its answer, and its task does everything from the lookup on.
+
+| Case | Stored | Email | Answer: another code, registration | Answer: `forgot` |
+|---|---|---|---|---|
+| 1. The client leaves before the handover | Nothing | Never | – | – |
+| 2. A statement fails, or PostgreSQL refuses the commit | Nothing | Never | `503 SERVICE_UNAVAILABLE` | `202` |
+| 3. Unknown outcome | The old code, or a new one that nobody knows | Never | `503 COMMIT_OUTCOME_UNKNOWN` | `202` |
+| 4. Confirmed, and the client has left | The new code | Once | – | – |
+| 5. Confirmed, the normal case | The new code | Once | `202`, or `201` | `202` |
+| 6a. The request panics before the handover | Nothing | Never | `500` | `500` |
+| 6b. The task panics before the commit | Nothing | Never | `503 COMMIT_OUTCOME_UNKNOWN` | `202` |
+| 6c. The task panics during the commit | As in case 3 | Never | `503 COMMIT_OUTCOME_UNKNOWN` | `202` |
+| 6d. The task panics after the commit, before its report | The new code | Never, it is lost | `503 COMMIT_OUTCOME_UNKNOWN` | `202` |
+| 6e. The task panics after its report, before sending | The new code | Never, it is lost | `202`, or `201` | `202` |
+| 6f. The task panics during sending | The new code | Perhaps, not repeated | `202`, or `201` | `202` |
+| 7. The request panics after the handover | Whatever the task achieves | As the task achieves | `500` | `500` |
+
+- For a registration, "nothing" means that no user exists.
+- **A client cannot tell 6a from 7,** so a `500` does not prove that nothing was stored or sent.
+- **A stored code can stay without its email:** if the delivery fails, the task panics or the server stops after the commit. Delivery is not guaranteed. The code before is void, the email counts, and the user can ask for another code within the limits.
+- Nothing catches a panic to try again. The log shows where it happened, without its message.
 
 ## Rate limits and failed logins
 
@@ -90,7 +147,7 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 - **Failed logins are not stored in the audit log (M5-10).** The request log shows that one failed, without email, password, device label or address.
 - The limit for placing orders stays Proposed and is decided in Phase 7.
 
-**When the memory is full, nothing that still counts is removed.** A table holds 50,000 IPs or emails, or 10,000 users. All further keys together share 10 times the limit of one, and an email address that does not fit gets the longest delay. The whole limiter may use at most **256 MiB**. The compiler checks this for all tables full; a separate measurement showed 114 MiB.
+**When the memory is full, nothing that still counts is removed.** A table holds 50,000 IPs or emails, or 10,000 users. All further keys together share 10 times the limit of one, and an email address that does not fit gets the longest delay. The tables for [resets](#blocking-the-reset-of-another-user) are an exception. The whole limiter may use at most **256 MiB**. The compiler checks this for all 12 tables full, with an upper bound of 208.1 MiB. Measured with all 12 full, they used 124 MiB.
 
 > **Accepted trade-off: security over availability.** An attacker with very many addresses can fill a table. Existing restrictions then still hold, but a genuine new visitor may be refused for up to one period.
 
@@ -125,7 +182,7 @@ Bullion claims no conformance with NIST SP 800-63B-4 for these two subjects. **T
 | `ACCESS_TOKEN_EXTRA_PUBLIC_KEYS` | Only during a rotation: `<public key>@<end>`, separated by commas. The end is an RFC 3339 time, at most 24 hours ahead. |
 | `EMAIL_CODE_HMAC_KEY` | 32 random bytes in base64url without padding, different from the signing key |
 
-- **Missing:** the server requires the signing key since M4. The code key may be missing until M6 uses it.
+- **Missing:** the server requires the signing key since M4 and the code key since M6, also with `EMAIL_SENDER=none` (Confirmed 2026-12-30, M6-13).
 - **Empty, malformed, published in a standard, or both the same:** the server refuses to start. No message contains the value.
 - `kid` is the fingerprint of the public key (RFC 7638), so nobody has to choose one.
 
@@ -160,6 +217,8 @@ The adapter `dev-file` writes each code to a new file in `dev-mail/`, which Git 
 5. The server accepts it only if it listens on this computer alone.
 6. A server without it refuses `EMAIL_SENDER=dev-file`.
 
+To use it: set `EMAIL_SENDER=dev-file` in `.env` and run `npm run backend -- --features dev-email`.
+
 CI tests the real release programs with `npm run check:release`: the forbidden builds must fail, a marker text of the adapter must be absent (and present in a debug build with the feature), and the setting must be refused without creating the folder.
 
 > **Deployment rule: deploy only release builds made by CI.** A debug build behind a proxy on the same machine could still pass safeguard 5.
@@ -188,12 +247,16 @@ Checked in this order. The first failure ends it, and nothing is corrected:
 - Passwords of 15 characters are inconvenient on a phone; password managers help.
 - 4 hashes at once limit how many logins one server can serve.
 - The debug build optimises `argon2` and `blake2`, because the tests would otherwise be very slow.
-- The two gaps above, one instance only, no hosting behind a proxy yet, and the risk marked for M6.
-- One IP can create 10 accounts a minute, and nothing removes unverified ones. This needs a decision before a public release.
+- The two gaps above, one instance only, no hosting behind a proxy yet, and what remains of [blocking a reset](#blocking-the-reset-of-another-user).
+- One IP can create 10 accounts a minute, and nothing removes unverified ones (OQ-108). Each of them can send one email to the address of a stranger, which matters once a real email service is chosen (OQ-085).
+- A clock that is set back lets a code live longer by the same time.
+- An email can be lost without anybody telling the user.
 
 ## Alternatives considered
 - **The SecLists data as blocklist:** stronger, but without a confirmed right to redistribute it. Not chosen by the owner.
 - **Locking an account after failed logins:** see the exception above.
 - **Removing the oldest entries of a full limiter:** an attacker could make it forget the restrictions. Not chosen.
 - **Counting wrong attempts for each code:** a new code would give five new guesses. Not chosen.
+- **A long reset code without a limit on attempts, or a separate code for each request:** nobody could use up the attempts of another user, but codes would be hard to type, or allow more guesses. Not chosen (M6-1).
+- **A queue of emails in the database:** no email would be lost, but readable codes would be stored. Not chosen.
 - **A setting that marks production, to refuse the development adapter:** a wrong value would defeat it. Not chosen (OQ-101).

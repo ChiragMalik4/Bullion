@@ -42,6 +42,8 @@ pub enum SessionEndReason {
     UserRevoked,
     /// A refresh token arrived that had been used before.
     TokenReuse,
+    /// The user replaced a forgotten password. This ends all their sessions.
+    PasswordReset,
 }
 
 /// A refresh token that was found, and its session, as they are while both are locked.

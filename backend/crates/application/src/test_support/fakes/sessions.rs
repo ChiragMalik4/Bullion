@@ -2,22 +2,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::{
-    EmailAddress, RefreshState, RefreshTokenHash, SessionEndReason, SessionId, SessionPosition,
-    UserId,
+    EmailAddress, PasswordHash, RefreshState, RefreshTokenHash, SessionEndReason, SessionId,
+    SessionPosition, UserId,
 };
 use time::OffsetDateTime;
 use tokio::sync::OwnedMutexGuard;
 
 use super::InMemoryStore;
-use super::store::{Shared, profile_of};
+use super::store::Shared;
+use crate::UserProfile;
 use crate::ports::{
     CommitError, CredentialReader, Credentials, LiveSession, NewSession, RefreshUnitOfWork,
     RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord,
-    SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
+    SessionStart, SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
 };
 use crate::test_support::contracts::{StoredSession, StoredToken};
 
 pub(super) const REVOKED: &str = "SESSION_REVOKED";
+pub(super) const PASSWORD_RESET: &str = "PASSWORD_RESET";
 pub(super) const REUSED: &str = "REFRESH_TOKEN_REUSE_DETECTED";
 
 impl StoredSession {
@@ -48,6 +50,7 @@ impl StoredSession {
         let action = match reason {
             SessionEndReason::TokenReuse => REUSED,
             SessionEndReason::Logout | SessionEndReason::UserRevoked => REVOKED,
+            SessionEndReason::PasswordReset => PASSWORD_RESET,
         };
         self.records.push((action.to_owned(), record.clone()));
     }
@@ -147,15 +150,22 @@ impl RefreshUnitOfWork for InMemoryRefresh {
 
 #[async_trait]
 impl SessionStore for InMemoryStore {
-    async fn start(&self, user_id: UserId, session: &NewSession) -> Result<(), SessionStoreError> {
+    async fn start(
+        &self,
+        user_id: UserId,
+        compared: &PasswordHash,
+        session: &NewSession,
+    ) -> Result<SessionStart, SessionStoreError> {
         if self.0.faults.begin() {
             return Err(RepositoryError::Unavailable.into());
         }
         self.0.faults.operation()?;
+        let _shared = self.0.share_user(user_id).await?;
         {
             let committed = self.0.committed();
-            if !committed.users.contains(&user_id) {
-                return Err(RepositoryError::MissingReference.into());
+            let user = committed.users.get(&user_id);
+            if user.is_none_or(|user| user.password_hash != compared.reveal()) {
+                return Ok(SessionStart::PasswordChanged);
             }
             let has_token = |s: &StoredSession| {
                 let mut hashes = s.tokens.iter().map(|token| token.hash);
@@ -167,11 +177,11 @@ impl SessionStore for InMemoryStore {
                 return Err(RepositoryError::Duplicate.into());
             }
         }
-        let stored = self.0.faults.commit(|| {
+        self.0.faults.commit(|| {
             let data = StoredSession::new(user_id, session);
             self.0.committed().sessions.insert(session.id, data);
-        });
-        Ok(stored?)
+        })?;
+        Ok(SessionStart::Started)
     }
 
     async fn end(
@@ -303,12 +313,15 @@ impl CredentialReader for InMemoryStore {
         email: &EmailAddress,
     ) -> Result<Option<Credentials>, RepositoryError> {
         self.0.faults.operation()?;
+        let is_wanted = |user: &UserProfile| user.email.canonical() == email.canonical();
+        let Some(user) = self.0.profile(is_wanted) else {
+            return Ok(None);
+        };
         let committed = self.0.committed();
-        let mut users = committed.registered.iter().map(|r| &r.user);
-        let user = users.find(|user| user.email.canonical() == email.canonical());
-        Ok(user.map(|user| Credentials {
-            user: profile_of(user),
-            password_hash: user.password_hash.clone(),
+        let stored = committed.users.get(&user.id);
+        Ok(stored.map(|stored| Credentials {
+            user,
+            password_hash: PasswordHash::from_stored(stored.password_hash.clone()),
         }))
     }
 }

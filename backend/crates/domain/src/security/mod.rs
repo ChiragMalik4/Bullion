@@ -11,7 +11,10 @@ mod secret;
 
 pub use access::AccessClaims;
 pub use codes::next_email_allowed_at;
-pub use codes::{ActiveCode, CodeHash, CodeHistory, CodePurpose, CodeSubject, EmailCode};
+pub use codes::{
+    ActiveCode, CodeDecision, CodeHash, CodeHistory, CodePurpose, CodeSubject, EMAILS_THAT_COUNT,
+    EmailCode,
+};
 pub use email::EmailAddress;
 pub use password::{Password, PasswordError};
 pub use secret::{AccessToken, PasswordHash, RefreshToken, RefreshTokenHash};

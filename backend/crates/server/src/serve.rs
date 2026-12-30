@@ -41,19 +41,22 @@ pub const LIMITS: Limits = Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
     Cleanly,
-    /// Requests were still running and got no response.
+    /// Requests were still running and got no response, or tasks in the background were not
+    /// finished.
     CutOff,
 }
 
 /// Serves until `signals` counts the first request to stop, then calls `not_ready`, accepts
-/// nothing new and lets the running requests finish. The time limit or a second request to
-/// stop ends whatever is left.
+/// nothing new and lets the running requests and the `background` finish. That is polled only
+/// then, so it can also refuse new tasks. The time limit or a second request to stop ends
+/// whatever is left.
 pub async fn serve(
     listener: TcpListener,
     app: Router,
     limits: Limits,
     mut signals: watch::Receiver<u32>,
     not_ready: impl FnOnce(),
+    background: impl Future<Output = ()>,
 ) -> Stopped {
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -93,8 +96,14 @@ pub async fn serve(
     not_ready();
     drop(listener);
     info!(running = running.count(), "stopping");
+    let mut is_background_done = false;
+    let background = async {
+        background.await;
+        is_background_done = true;
+    };
     tokio::select! {
-        () = graceful.shutdown() => {}
+        // The background first: a request that ends now must not leave a new task behind.
+        ((), ()) = async { tokio::join!(biased; background, graceful.shutdown()) } => {}
         () = sleep(limits.shutdown) => {}
         _ = signals.wait_for(|count| *count > 1) => {}
     }
@@ -103,6 +112,9 @@ pub async fn serve(
     connections.shutdown().await;
     if cut_off > 0 {
         warn!(cut_off, "stopped before every request was finished");
+        return Stopped::CutOff;
+    }
+    if !is_background_done {
         return Stopped::CutOff;
     }
     info!("stopped");
@@ -188,6 +200,15 @@ mod tests {
 
     impl Program {
         async fn start(headers: Duration, shutdown: Duration, app: Router) -> Self {
+            Self::start_with(headers, shutdown, app, async {}).await
+        }
+
+        async fn start_with(
+            headers: Duration,
+            shutdown: Duration,
+            app: Router,
+            background: impl Future<Output = ()> + Send + 'static,
+        ) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let (stop, signals) = watch::channel(0);
@@ -196,7 +217,7 @@ mod tests {
             let limits = Limits { headers, shutdown };
             let ended = tokio::spawn(async move {
                 let not_ready = move || flag.store(true, Ordering::Release);
-                serve(listener, app, limits, signals, not_ready).await
+                serve(listener, app, limits, signals, not_ready, background).await
             });
             Self {
                 address,
@@ -404,6 +425,32 @@ mod tests {
         assert!(server.is_working().await);
         server.stop();
         assert_eq!(server.end().await, Stopped::Cleanly);
+    }
+
+    /// It shares the time of the requests, and ends with a second request to stop.
+    #[tokio::test]
+    async fn the_background_finishes_before_the_server_ends() {
+        let finish = Arc::new(Notify::new());
+        let done = finish.clone();
+        let background = async move { done.notified().await };
+        let server = Program::start_with(LONG, LONG, quick(), background).await;
+        assert!(server.is_working().await);
+        server.stop();
+        sleep(SHORT / 5).await;
+        assert!(!server.ended.is_finished(), "it did not wait");
+        finish.notify_one();
+        assert_eq!(server.end().await, Stopped::Cleanly);
+
+        let forever = std::future::pending;
+        let server = Program::start_with(LONG, SHORT, quick(), forever()).await;
+        server.stop();
+        assert_eq!(server.end().await, Stopped::CutOff);
+
+        let server = Program::start_with(LONG, LONG, quick(), forever()).await;
+        server.stop();
+        sleep(SHORT / 5).await;
+        server.stop();
+        assert_eq!(server.end().await, Stopped::CutOff);
     }
 
     /// As the OpenAPI document says: no body, no content type and no request ID.

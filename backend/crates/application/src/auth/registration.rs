@@ -1,19 +1,21 @@
 use std::sync::Arc;
 
 use domain::{
-    AccountId, AuditEntryId, DeviceLabel, EmailAddress, FIRST_WATCHLIST_NAME, INITIAL_CAPITAL,
-    NOTICE_VERSION, Password, PasswordError, UserId, UserName, WatchlistId,
+    AccountId, AuditEntryId, CodePurpose, DeviceLabel, EmailAddress, FIRST_WATCHLIST_NAME,
+    INITIAL_CAPITAL, NOTICE_VERSION, Password, UserId, UserName, WatchlistId,
 };
 use tracing::error;
 
+use super::codes::CodePorts;
 use super::fields::Wrong;
 use super::issue::Issuer;
 use super::{FieldError, FieldProblem, RequestField, SessionTokens, UserProfile};
 use crate::ApprovedProviders;
 use crate::ports::{
     AccessTokens, AccountError, AccountManagement, Clock, CommitError, IdGenerator, NewAccount,
-    NewSession, NewUser, NewWatchlist, PasswordHasher, PasswordHasherError, RegistrationRecord,
-    RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, RepositoryError, SecretGenerator,
+    NewCode, NewSession, NewUser, NewWatchlist, PasswordHasher, PasswordHasherError,
+    RegistrationRecord, RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, RepositoryError,
+    SecretGenerator,
 };
 
 /// What a new user sent. Nothing of it has been checked, and a missing field is `None`.
@@ -57,10 +59,12 @@ pub struct RegistrationPorts {
     pub secrets: Arc<dyn SecretGenerator>,
     pub ids: Arc<dyn IdGenerator>,
     pub clock: Arc<dyn Clock>,
+    pub codes: CodePorts,
 }
 
 /// Creates a user with a virtual account, a watchlist and a first session, in one
-/// transaction (P3-D4).
+/// transaction (P3-D4). If this server can send emails, it also stores a code for the
+/// verification of the address and sends it afterwards (M6-5).
 #[derive(Clone)]
 pub struct RegistrationService(Arc<Inner>);
 
@@ -84,6 +88,7 @@ struct Records {
     watchlist: NewWatchlist,
     session: NewSession,
     record: RegistrationRecord,
+    code: Option<NewCode>,
 }
 
 impl RegistrationService {
@@ -140,7 +145,18 @@ impl RegistrationService {
             },
             tokens,
         };
+        // Kept from here on, so that whoever stores a code can also send it. Without a sender or
+        // a free place, there is no code, and the user asks for one later.
+        let reserved = ports.codes.reserve(request_id).ok();
+        let purpose = CodePurpose::VerifyEmail;
+        let prepared = reserved.map(|reserved| {
+            let prepared = ports.codes.prepare(user_id, email.clone(), purpose, now);
+            prepared.map(|prepared| (reserved, prepared))
+        });
+        let prepared = prepared.transpose();
+        let prepared = prepared.map_err(|e| failed("make a code", e))?;
         let records = Records {
+            code: prepared.as_ref().map(|(_, prepared)| prepared.code),
             user: NewUser {
                 id: user_id,
                 email,
@@ -176,7 +192,12 @@ impl RegistrationService {
             let _ = tx.rollback().await;
             return Err(error);
         }
-        match tx.commit().await {
+        let committed = match prepared {
+            // Even if this request ends now, everything is stored and sent, or nothing.
+            Some((reserved, prepared)) => reserved.deliver(tx.commit(), prepared).await,
+            None => tx.commit().await,
+        };
+        match committed {
             Ok(()) => Ok(registered),
             Err(CommitError::RolledBack) => Err(RegistrationError::Unavailable),
             Err(CommitError::OutcomeUnknown) => Err(RegistrationError::OutcomeUnknown),
@@ -197,6 +218,9 @@ impl RegistrationService {
         let stored = async {
             own.insert_watchlist(&records.watchlist).await?;
             own.insert_session(&records.session).await?;
+            if let Some(code) = &records.code {
+                own.insert_code(code).await?;
+            }
             own.record_registration(&records.record).await
         };
         stored
@@ -227,20 +251,13 @@ fn failed(step: &'static str, reason: impl std::error::Error) -> RegistrationErr
 
 /// Checks every field, also after the first wrong one.
 fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
-    use FieldProblem::{MustBeTrue, NotCurrent, Required, TooCommon, TooLong, TooShort};
+    use FieldProblem::{MustBeTrue, NotCurrent, Required};
     use RequestField::{AdultDeclaration, DisplayName, NoticeVersion};
 
     let mut wrong = Wrong::default();
     let email = wrong.email(request.email.as_deref());
-    let password = match request.password {
-        None => Err(Required),
-        Some(text) => Password::choose(&text, email.as_ref()).map_err(|error| match error {
-            PasswordError::TooShort => TooShort,
-            PasswordError::TooLong => TooLong,
-            PasswordError::TooCommon => TooCommon,
-        }),
-    };
-    let password = password.map_err(|problem| wrong.add(RequestField::Password, problem));
+    let password = request.password.as_deref();
+    let password = wrong.new_password(RequestField::Password, password, email.as_ref());
     let name = request.display_name.as_deref();
     let name = wrong.optional(DisplayName, name, UserName::parse);
     match request.adult_declaration {
@@ -255,7 +272,7 @@ fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
     }
     let device_label = wrong.device_label(request.device_label.as_deref());
     match (email, password) {
-        (Some(email), Ok(password)) if wrong.0.is_empty() => Ok(Valid {
+        (Some(email), Some(password)) if wrong.0.is_empty() => Ok(Valid {
             email,
             password,
             name,

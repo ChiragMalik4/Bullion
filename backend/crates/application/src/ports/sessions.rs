@@ -57,13 +57,29 @@ pub enum SessionEnding {
     CallerNotLive,
 }
 
+/// What came of starting a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "nothing is stored if the password has changed"]
+pub enum SessionStart {
+    Started,
+    /// The user has another password by now, or no longer exists. Nothing was stored.
+    PasswordChanged,
+}
+
 /// Stores sessions, each change in one transaction that is complete when the call returns.
 /// Nothing is ever repeated. Reaches no account, portfolio or ledger (ADR-0008).
 #[async_trait]
 pub trait SessionStore: Send + Sync {
-    /// Stores a session with its first refresh token. A user who does not exist is a
-    /// `MissingReference`.
-    async fn start(&self, user_id: UserId, session: &NewSession) -> Result<(), SessionStoreError>;
+    /// Stores a session with its first refresh token, if the password hash of the user is still
+    /// the one that was `compared`. Waits for a transaction that has locked the user and then
+    /// looks at what it stored, and keeps the hash from changing until the session is stored. So
+    /// no session from an old password outlives a reset (M6-2).
+    async fn start(
+        &self,
+        user_id: UserId,
+        compared: &PasswordHash,
+        session: &NewSession,
+    ) -> Result<SessionStart, SessionStoreError>;
 
     /// Ends a session of this user with one audit entry, or stores nothing. If two sessions
     /// are involved, they are locked in the order of their IDs, so that two devices can end

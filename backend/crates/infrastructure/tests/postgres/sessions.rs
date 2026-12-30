@@ -7,14 +7,17 @@ use std::time::{Duration, Instant};
 
 use application::ports::{
     CommitError, IdGenerator as _, NewSession, RepositoryError, Rotation, SecretGenerator as _,
-    SessionStore as _, SessionStoreError,
+    SessionStart, SessionStore as _, SessionStoreError,
 };
 use application::test_support::contracts::StoredSession;
 use application::test_support::fakes::{FakeAccessTokens, FixedClock};
-use application::test_support::samples::at;
+use application::test_support::samples::{PREPARED_HASH, at};
 use application::{Caller, SessionError, SessionPorts, SessionService, SessionTokens};
 use domain::policy::SESSION_LIFETIME;
-use domain::{RefreshToken, RefreshTokenId, SessionEndReason, SessionId, SessionPosition, UserId};
+use domain::{
+    PasswordHash, RefreshToken, RefreshTokenId, SessionEndReason, SessionId, SessionPosition,
+    UserId,
+};
 use infrastructure::{AccountLimits, Database, SystemSecrets, UuidV7Generator};
 use sqlx::PgPool;
 use tokio::task::JoinSet;
@@ -79,7 +82,8 @@ impl Setup {
     async fn sign_in(&self, user_id: UserId, second: i64) -> Device {
         let (session, token) = new_session(second);
         let store = self.database.sessions(self.limits);
-        store.start(user_id, &session).await.unwrap();
+        let started = store.start(user_id, &prepared(), &session).await;
+        assert_eq!(started, Ok(SessionStart::Started));
         Device {
             caller: Caller {
                 user_id,
@@ -135,11 +139,16 @@ impl Setup {
     }
 }
 
+/// The hash of the users of these tests.
+fn prepared() -> PasswordHash {
+    PasswordHash::from_stored(PREPARED_HASH.to_owned())
+}
+
 fn new_id() -> Uuid {
     UuidV7Generator.new_id()
 }
 
-fn new_session(second: i64) -> (NewSession, RefreshToken) {
+pub fn new_session(second: i64) -> (NewSession, RefreshToken) {
     let token = SystemSecrets.refresh_token().unwrap();
     let session = NewSession {
         id: SessionId::from_uuid(new_id()),
@@ -303,7 +312,8 @@ async fn every_other_unknown_outcome_is_reported_as_well(pool: PgPool) {
     for (line, is_stored) in [(Line::LosesCommit, false), (Line::LosesAnswer, true)] {
         let (session, _) = new_session(0);
         relay.set(line);
-        let started = s.database.sessions(LIMITS).start(user, &session).await;
+        let store = s.database.sessions(LIMITS);
+        let started = store.start(user, &prepared(), &session).await;
         assert_eq!(started, Err(SessionStoreError::OutcomeUnknown), "{line:?}");
         relay.set(Line::Works);
         let found = stored_session(&pool, session.id).await;
@@ -552,7 +562,8 @@ async fn after_the_clock_went_back_the_next_reading_is_complete(pool: PgPool) {
             let (mut session, _) = new_session(102);
             session.created_at += Duration::from_millis(500);
             let store = s.database.sessions(LIMITS);
-            store.start(user, &session).await.unwrap();
+            let started = store.start(user, &prepared(), &session).await;
+            assert_eq!(started, Ok(SessionStart::Started));
             late.push(session.id);
         })
         .await;

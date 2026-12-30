@@ -147,7 +147,11 @@ pub(crate) async fn register(
         notice_version: body.notice_version,
         device_label: body.device_label,
     };
-    let Registered { user, tokens } = state.registration.register(request, id.as_str()).await?;
+    let Registered { user, tokens } = state
+        .services
+        .registration
+        .register(request, id.as_str())
+        .await?;
     let registration = Registration {
         user: user_of(&user)?,
         tokens: tokens_of(&tokens)?,
@@ -188,7 +192,7 @@ pub(crate) async fn me(
     Authenticated(caller): Authenticated,
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, Refusal> {
-    let user = state.profiles.profile(caller.user_id).await?;
+    let user = state.services.profiles.profile(caller.user_id).await?;
     Ok((NO_STORE, Json(user_of(&user)?)))
 }
 
@@ -226,6 +230,8 @@ impl From<FieldError> for InvalidField {
             RequestField::AdultDeclaration => "adult_declaration",
             RequestField::NoticeVersion => "notice_version",
             RequestField::DeviceLabel => "device_label",
+            RequestField::Code => "code",
+            RequestField::NewPassword => "new_password",
         };
         let code = match error.problem {
             FieldProblem::Required => InvalidFieldCode::Required,

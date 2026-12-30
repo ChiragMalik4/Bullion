@@ -110,24 +110,29 @@ fn an_unusable_key_stops_the_start_without_showing_it() {
     assert_eq!(both.matches("\n  - ").count(), 2, "{both}");
 }
 
-/// Nobody can sign in without it, so the server does not start at all.
+/// Nobody can sign in without the first, and no code can be checked without the other, so the
+/// server does not start at all. Not even if it sends no emails, as here.
 #[test]
-fn a_missing_signing_key_stops_the_start() {
-    let message = refusal(&[(KEYS[0], common::NOT_SET)]);
-    let expected = "- ACCESS_TOKEN_SIGNING_KEY: not set. Accepted: 32 random bytes in base64url, \
-                    as `npm run auth:keys` makes them\n";
-    assert!(message.contains(expected), "{message}");
+fn a_missing_key_stops_the_start() {
+    for key in [KEYS[0], KEYS[2]] {
+        let message = refusal(&[(key, common::NOT_SET)]);
+        let expected = format!(
+            "- {key}: not set. Accepted: 32 random bytes in base64url, as `npm run auth:keys` \
+             makes them\n"
+        );
+        assert!(message.contains(&expected), "{message}");
+        assert_eq!(message.matches("\n  - ").count(), 1, "{message}");
+    }
 }
 
 /// Keys that can be used, so that the start goes on and fails at the database.
 #[test]
 fn usable_keys_are_accepted() {
     let ended = format!("{PUBLIC}@2026-12-01T00:00:00Z");
-    let other = "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     let message = refusal(&[
         (KEYS[0], KEY),
         (KEYS[1], &ended),
-        (KEYS[2], other),
+        (KEYS[2], common::CODE_KEY),
         ("DATABASE_PORT", "1"),
     ]);
     assert!(

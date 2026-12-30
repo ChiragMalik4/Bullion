@@ -141,7 +141,7 @@ pub(crate) async fn health() -> impl IntoResponse {
     )
 )]
 pub(crate) async fn ready(State(state): State<AppState>) -> Response {
-    let readiness = state.readiness.check();
+    let readiness = state.services.readiness.check();
     let (code, status) = if readiness.is_ready {
         (StatusCode::OK, ServerStatus::Ready)
     } else {

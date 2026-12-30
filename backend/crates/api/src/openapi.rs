@@ -84,7 +84,8 @@ fn share_request_id(document: &mut Value) -> Result<(), Failure> {
         "schema": schema,
     }, "RetryAfter": {
         "description": "How many seconds to wait before the next attempt. Missing with \
-                        `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically.",
+                        `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically, and \
+                        with `EMAIL_UNAVAILABLE`, which waiting does not change.",
         "required": false,
         "schema": { "type": "integer", "minimum": 1, "maximum": 86400 },
     }, "WwwAuthenticate": {

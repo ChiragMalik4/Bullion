@@ -5,7 +5,7 @@ use domain::{
 };
 use time::OffsetDateTime;
 
-use super::RepositoryError;
+use super::{NewCode, RepositoryError};
 use crate::UserProfile;
 
 /// A user to be created.
@@ -68,6 +68,10 @@ pub trait NewUserRecords: Send {
     async fn insert_watchlist(&mut self, watchlist: &NewWatchlist) -> Result<(), RepositoryError>;
 
     async fn insert_session(&mut self, session: &NewSession) -> Result<(), RepositoryError>;
+
+    /// The first code for the verification of the address. Without a way to send it, a
+    /// registration stores none.
+    async fn insert_code(&mut self, code: &NewCode) -> Result<(), RepositoryError>;
 
     async fn record_registration(
         &mut self,

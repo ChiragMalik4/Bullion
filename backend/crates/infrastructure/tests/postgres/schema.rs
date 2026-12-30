@@ -36,11 +36,13 @@ async fn migrating_twice_changes_nothing(pool: PgPool) {
         "audit_log",
         "auth_sessions",
         "cash_ledger_entries",
+        "email_codes",
         "market_data_mode",
         "portfolios",
         "refresh_tokens",
         "users",
         "watchlists",
+        "wrong_email_codes",
     ];
     assert_eq!(column(&pool, tables).await, expected);
 }
@@ -261,6 +263,14 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         "auth_sessions.user_id SELECT",
         "cash_ledger_entries INSERT bullion_app",
         "cash_ledger_entries SELECT bullion_app",
+        "email_codes INSERT bullion_app",
+        "email_codes.code_hash SELECT",
+        "email_codes.created_at SELECT",
+        "email_codes.ended_at SELECT",
+        "email_codes.ended_at UPDATE",
+        "email_codes.id SELECT",
+        "email_codes.purpose SELECT",
+        "email_codes.user_id SELECT",
         "market_data_mode INSERT bullion_app",
         "market_data_mode SELECT bullion_app",
         "portfolios INSERT bullion_app",
@@ -282,9 +292,15 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         "users.display_name SELECT",
         "users.email SELECT",
         "users.email_verified_at SELECT",
+        "users.email_verified_at UPDATE",
         "users.id SELECT",
         "users.password_hash SELECT",
+        "users.password_hash UPDATE",
         "watchlists INSERT bullion_app",
+        "wrong_email_codes INSERT bullion_app",
+        "wrong_email_codes.attempted_at SELECT",
+        "wrong_email_codes.purpose SELECT",
+        "wrong_email_codes.user_id SELECT",
     ];
     assert_eq!(column(&pool, rights).await, expected);
     let owners = "SELECT DISTINCT tableowner::text FROM pg_tables WHERE schemaname = 'public'";

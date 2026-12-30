@@ -53,6 +53,10 @@ typed_ids! {
     /// One stored refresh token. Not a secret, unlike the token.
     RefreshTokenId,
     WatchlistId,
+    /// One code that was sent by email. Not a secret, unlike the code.
+    EmailCodeId,
+    /// One wrong attempt to enter such a code.
+    WrongCodeId,
     /// One entry of the audit log.
     AuditEntryId,
     /// A user's virtual account.

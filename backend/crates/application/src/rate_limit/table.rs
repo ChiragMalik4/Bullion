@@ -107,6 +107,14 @@ impl Table {
         Some(first + self.period - now)
     }
 
+    /// The same for a table without a shared allowance: a key for which there is no room never
+    /// waits.
+    pub fn wait_alone(&mut self, key: &Key, now: Moment) -> Option<Moment> {
+        self.refresh(key, now);
+        self.entry(key)?;
+        self.wait(key, now)
+    }
+
     /// How many events of this key count, or `None` if there is no room to know.
     pub fn count(&mut self, key: &Key, now: Moment) -> Option<usize> {
         self.refresh(key, now);

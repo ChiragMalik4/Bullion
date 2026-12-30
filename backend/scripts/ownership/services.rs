@@ -6,7 +6,10 @@
 
 use std::sync::Arc;
 
-use domain::{AccountId, EmailAddress, Money, Order, OrderEvent, Portfolio, RefreshTokenHash, Trade};
+use domain::{
+    AccountId, EmailAddress, Money, Order, OrderEvent, PasswordHash, Portfolio, RefreshTokenHash,
+    Trade, UserId,
+};
 
 use crate::SettlementAccess;
 use crate::ports::*;
@@ -116,8 +119,9 @@ impl LoginStandIn {
         // PROBE LOGIN
         let found = self.credentials.find_credentials(email).await;
         if let Some(found) = found.map_err(Failure::Repository)? {
-            let started = self.sessions.start(found.user.id, session).await;
-            started.map_err(Failure::Session)?;
+            let compared = &found.password_hash;
+            let started = self.sessions.start(found.user.id, compared, session).await;
+            let _ = started.map_err(Failure::Session)?;
         }
         Ok(())
     }
@@ -155,6 +159,70 @@ impl SessionStandIn {
         // PROBE SESSIONS
         let live = self.reader.live_sessions(query).await;
         live.map(|_| ()).map_err(Failure::Repository)
+    }
+}
+
+pub struct VerificationStandIn {
+    store: Arc<dyn VerificationStore>,
+    background: Arc<dyn Background>,
+}
+
+impl VerificationStandIn {
+    pub async fn verify(&self, id: UserId, record: &CodeRecord) -> Result<(), Failure> {
+        // PROBE VERIFICATION_STORE
+        let tx = self.store.lock_for_verification(id).await;
+        let Some(mut tx) = tx.map_err(Failure::Repository)? else {
+            return Ok(());
+        };
+        // PROBE VERIFICATION
+        tx.confirm_address(record).await.map_err(Failure::Repository)?;
+        tx.commit().await.map_err(Failure::Commit)
+    }
+
+    pub async fn resend(
+        &self,
+        id: UserId,
+        code: &NewCode,
+        email: Work<Result<(), EmailSenderError>>,
+    ) -> Result<(), Failure> {
+        let Some(place) = self.background.reserve("req_1") else {
+            return Ok(());
+        };
+        let tx = self.store.lock_for_verification(id).await;
+        let Some(mut tx) = tx.map_err(Failure::Repository)? else {
+            return Ok(());
+        };
+        tx.replace_code(code).await.map_err(Failure::Repository)?;
+        let delivery = Delivery {
+            commit: tx.commit(),
+            email,
+        };
+        let committed = place.deliver(delivery).await;
+        // PROBE AFTER_HANDOVER
+        committed.map_err(Failure::Commit)
+    }
+}
+
+pub struct PasswordResetStandIn {
+    store: Arc<dyn ResetStore>,
+}
+
+impl PasswordResetStandIn {
+    pub async fn reset(
+        &self,
+        email: &EmailAddress,
+        hash: &PasswordHash,
+        record: &CodeRecord,
+    ) -> Result<(), Failure> {
+        // PROBE PASSWORD_RESET_STORE
+        let tx = self.store.lock_for_reset(email).await;
+        let Some(mut tx) = tx.map_err(Failure::Repository)? else {
+            return Ok(());
+        };
+        // PROBE PASSWORD_RESET
+        let replaced = tx.replace_password(hash, record).await;
+        replaced.map_err(Failure::Repository)?;
+        tx.commit().await.map_err(Failure::Commit)
     }
 }
 

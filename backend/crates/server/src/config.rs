@@ -83,7 +83,7 @@ pub enum AccountChoice {
     Virtual,
 }
 
-/// No service that sends emails has been chosen yet (OQ-042).
+/// No service that sends emails has been chosen yet (OQ-085).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmailChoice {
     Off,
@@ -140,14 +140,14 @@ pub struct Config {
     pub keys: KeySettings,
 }
 
-/// Only the first is required. The last one will be from M6 of Phase 3 on. If they are set,
-/// they must be usable.
+/// The first and the last are required, also without a sender of emails (M6-13). Each that is
+/// set must be usable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeySettings {
     pub signing: Secret,
     /// Public, but hidden too: somebody might enter the wrong half of a key.
     pub extra_public: Option<Secret>,
-    pub codes: Option<Secret>,
+    pub codes: Secret,
 }
 
 impl Config {
@@ -168,7 +168,7 @@ impl Config {
         let secret = |text: &str| Some(Secret::new(text));
         let signing = reader.required(ACCESS_TOKEN_SIGNING_KEY, KEY_FORM, secret);
         let extra_public = reader.optional_secret(ACCESS_TOKEN_EXTRA_PUBLIC_KEYS, EXTRA_KEYS_FORM);
-        let codes = reader.optional_secret(EMAIL_CODE_HMAC_KEY, KEY_FORM);
+        let codes = reader.required(EMAIL_CODE_HMAC_KEY, KEY_FORM, secret);
 
         // An error leaves its setting empty, so no replacement value can slip through.
         let config = || {
@@ -247,6 +247,7 @@ mod tests {
         let required = [
             (DATABASE_PASSWORD, "password"),
             (ACCESS_TOKEN_SIGNING_KEY, "key"),
+            (EMAIL_CODE_HMAC_KEY, "another key"),
         ];
         Config::load(|name| {
             let mut set = set.iter().chain(&required);
@@ -288,7 +289,7 @@ mod tests {
             keys: KeySettings {
                 signing: Secret::new("key"),
                 extra_public: None,
-                codes: None,
+                codes: Secret::new("another key"),
             },
         };
         assert_eq!(config, expected);
@@ -316,16 +317,17 @@ mod tests {
     }
 
     #[test]
-    fn the_signing_key_is_required_and_the_message_says_how_to_make_one() {
+    fn two_keys_are_required_and_the_message_says_how_to_make_them() {
         let password = |name: &str| (name == DATABASE_PASSWORD).then(|| "password".into());
         let errors = Config::load(password).unwrap_err();
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].problem, Problem::Missing);
-        assert_eq!(
-            errors[0].to_string(),
-            "ACCESS_TOKEN_SIGNING_KEY: not set. Accepted: 32 random bytes in base64url, as \
-             `npm run auth:keys` makes them"
-        );
+        let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
+        let expected = [ACCESS_TOKEN_SIGNING_KEY, EMAIL_CODE_HMAC_KEY].map(|key| {
+            format!(
+                "{key}: not set. Accepted: 32 random bytes in base64url, as `npm run auth:keys` \
+                 makes them"
+            )
+        });
+        assert_eq!(messages, expected);
     }
 
     #[test]
@@ -337,7 +339,7 @@ mod tests {
             let set = [
                 Some(&keys.signing),
                 keys.extra_public.as_ref(),
-                keys.codes.as_ref(),
+                Some(&keys.codes),
             ];
             let set = set.into_iter().flatten().map(Secret::reveal);
             assert_eq!(set.filter(|key| *key == "private").count(), 1);
@@ -470,7 +472,9 @@ mod tests {
         for setting in SETTINGS.into_iter().chain(KEYS) {
             let read = |name: &str| match name {
                 _ if name == setting => Some(raw.clone()),
-                DATABASE_PASSWORD | ACCESS_TOKEN_SIGNING_KEY => Some("secret".into()),
+                DATABASE_PASSWORD | ACCESS_TOKEN_SIGNING_KEY | EMAIL_CODE_HMAC_KEY => {
+                    Some("secret".into())
+                }
                 _ => None,
             };
             let errors = Config::load(read).unwrap_err();

@@ -58,7 +58,7 @@ pub(crate) async fn assign(
     next: Next,
 ) -> Response {
     let id = RequestId::from_client(request.headers()).unwrap_or_else(|| RequestId {
-        value: format!("req_{}", state.request_ids.new_id()).into(),
+        value: format!("req_{}", state.services.request_ids.new_id()).into(),
         is_from_client: false,
     });
     request.extensions_mut().insert(id.clone());

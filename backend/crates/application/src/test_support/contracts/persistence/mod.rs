@@ -15,6 +15,7 @@ use crate::settlement::contract::open;
 use crate::test_support::samples::{Purchase, Samples, Trader};
 
 pub mod accounts;
+pub mod codes;
 pub mod idempotency;
 pub mod locking;
 pub mod sessions;
@@ -33,7 +34,8 @@ pub trait PersistenceHarness: Send + Sync {
     /// the tests fast.
     fn lock_limit(&self) -> Duration;
 
-    /// Stores a user, whom an account refers to.
+    /// Stores a user, whom an account refers to, with the password hash
+    /// [`PREPARED_HASH`](crate::test_support::samples::PREPARED_HASH).
     async fn prepare_user(&self, id: UserId);
 }
 

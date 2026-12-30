@@ -35,7 +35,7 @@ impl FromRequestParts<AppState> for Admitted {
         let peer = parts.extensions.get::<PeerAddress>();
         let PeerAddress(address) = peer.ok_or(ProblemCode::Internal)?;
         let client = ClientNetwork::of(*address);
-        state.authentication.admit(client)?;
+        state.services.authentication.admit(client)?;
         Ok(Self(client))
     }
 }

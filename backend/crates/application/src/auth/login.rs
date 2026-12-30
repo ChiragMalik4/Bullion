@@ -3,15 +3,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use domain::policy::LOGINS_WAITING;
-use domain::{DeviceLabel, EmailAddress, Password};
+use domain::{DeviceLabel, EmailAddress, Password, PasswordHash};
 use tracing::error;
 
 use super::fields::Wrong;
 use super::issue::Issuer;
 use super::{FieldError, FieldProblem, RequestField, SessionTokens, UserProfile};
 use crate::ports::{
-    AccessTokens, Clock, CredentialReader, Credentials, IdGenerator, PasswordCheck, PasswordHasher,
-    PasswordHasherError, Pause, RepositoryError, SecretGenerator, SessionStore, SessionStoreError,
+    AccessTokens, Clock, CredentialReader, IdGenerator, PasswordCheck, PasswordHasher,
+    PasswordHasherError, Pause, RepositoryError, SecretGenerator, SessionStart, SessionStore,
+    SessionStoreError,
 };
 use crate::{ClientNetwork, RateLimiter, TooMany};
 
@@ -127,7 +128,7 @@ impl LoginService {
         let attempt = attempt.map_err(LoginError::TooMany)?;
         self.delay(attempt.delay).await;
         let compared = compare(ports, &email, password).await;
-        if compared != Err(LoginError::WrongCredentials) {
+        if !matches!(compared, Err(LoginError::WrongCredentials)) {
             limiter.forgive(attempt);
         }
         self.start(compared?, device_label).await
@@ -146,7 +147,7 @@ impl LoginService {
     /// Everything that can fail comes before the session is stored, which is never repeated.
     async fn start(
         &self,
-        user: UserProfile,
+        Compared { user, hash }: Compared,
         device_label: Option<DeviceLabel>,
     ) -> Result<SignedIn, LoginError> {
         let ports = &self.0.ports;
@@ -159,17 +160,23 @@ impl LoginService {
         };
         let started = issuer.start(user.id, device_label, refresh_token, ports.clock.now());
         let (session, tokens) = started.map_err(|e| failed("calculate a time", e))?;
-        match ports.sessions.start(user.id, &session).await {
-            Ok(()) => Ok(SignedIn { user, tokens }),
+        match ports.sessions.start(user.id, &hash, &session).await {
+            Ok(SessionStart::Started) => Ok(SignedIn { user, tokens }),
+            // The password was replaced or the user deleted since it was compared (M6-2).
+            Ok(SessionStart::PasswordChanged) => Err(LoginError::WrongCredentials),
             Err(SessionStoreError::OutcomeUnknown) => Err(LoginError::OutcomeUnknown),
             Err(SessionStoreError::Repository(error)) => Err(match error {
                 RepositoryError::Unavailable => LoginError::Unavailable,
-                // The user was deleted a moment ago.
-                RepositoryError::MissingReference => LoginError::WrongCredentials,
                 other => failed("store the session", other),
             }),
         }
     }
+}
+
+/// A user whose password was right, and the hash that it was compared with.
+struct Compared {
+    user: UserProfile,
+    hash: PasswordHash,
 }
 
 /// Finds the user and compares the password. For an unknown address, the hasher does the same
@@ -178,27 +185,24 @@ async fn compare(
     ports: &LoginPorts,
     email: &EmailAddress,
     password: Password,
-) -> Result<UserProfile, LoginError> {
+) -> Result<Compared, LoginError> {
     let found = ports.credentials.find_credentials(email).await;
     let found = found.map_err(|error| match error {
         RepositoryError::Unavailable => LoginError::Unavailable,
         other => failed("read the user", other),
     })?;
-    let (user, hash) = match found {
-        Some(Credentials {
-            user,
-            password_hash,
-        }) => (Some(user), Some(password_hash)),
-        None => (None, None),
-    };
+    let hash = found.as_ref().map(|found| found.password_hash.clone());
     let checked = ports.passwords.verify(password, hash).await;
     let checked = checked.map_err(|error| match error {
         PasswordHasherError::Busy => LoginError::Unavailable,
         PasswordHasherError::Failed => failed("compare the password", error),
     })?;
-    match (checked, user) {
-        // An outdated hash is renewed from M6 on (M5-11).
-        (PasswordCheck::Correct { .. }, Some(user)) => Ok(user),
+    match (checked, found) {
+        // An outdated hash stays as it is until the costs change for the first time (M6-3).
+        (PasswordCheck::Correct { .. }, Some(found)) => Ok(Compared {
+            user: found.user,
+            hash: found.password_hash,
+        }),
         _ => Err(LoginError::WrongCredentials),
     }
 }

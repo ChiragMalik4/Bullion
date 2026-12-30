@@ -32,6 +32,15 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+/// What must have changed exactly one row. The lock makes sure of it, and this notices if not.
+pub(super) fn one_row(rows: u64) -> Result<(), Failure> {
+    if rows == 1 {
+        Ok(())
+    } else {
+        Err(RepositoryError::NotWritable.into())
+    }
+}
+
 pub(super) fn code(error: &sqlx::Error) -> Option<String> {
     let error = error.as_database_error()?;
     Some(error.code()?.into_owned())

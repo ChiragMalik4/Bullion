@@ -23,6 +23,7 @@
 //! | `account_persistence_contract` | [`PersistenceHarness`] | Accounts, portfolios, ledger |
 //! | `user_registration_contract` | [`UserHarness`] | Users and what is created with them |
 //! | `session_persistence_contract` | [`SessionHarness`] | Sessions and their refresh tokens |
+//! | `code_persistence_contract` | [`CodeHarness`] | Codes sent by email |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
 //! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
 //! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
@@ -32,6 +33,7 @@
 //! | `execution_contract` | [`ExecutionHarness`] | |
 //! | `execution_failure_contract` | [`FailingExecutionHarness`] | A provider that can lose an answer |
 //! | `security_contract` | [`SecurityPorts`] | Passwords, tokens, secrets and codes |
+//! | `background_contract` | `Background` | Tasks that outlive their request |
 //! | `unavailable_contract` | [`UnavailableHarness`] | Providers that do not work, such as stubs |
 //!
 //! [`in_time`] makes a case fail that would otherwise wait forever for a broken adapter.
@@ -41,12 +43,15 @@
 
 use std::time::Duration;
 
+pub mod background;
 pub(crate) mod persistence;
 mod providers;
 pub mod security;
 
 pub use persistence::{
-    PersistenceHarness, TradingHarness, accounts, idempotency, locking,
+    PersistenceHarness, TradingHarness, accounts,
+    codes::{self, CodeHarness, StoredCode, StoredCodes},
+    idempotency, locking,
     sessions::{self, SessionHarness, StoredSession, StoredToken},
     trading,
     users::{self, StoredUser, UserHarness},
@@ -133,6 +138,40 @@ macro_rules! session_persistence_contract {
         $run!(sessions::waiting_too_long_for_a_session_changes_nothing);
         $run!(sessions::of_parallel_refreshes_one_succeeds_and_the_session_ends);
         $run!(sessions::of_two_sessions_ending_each_other_one_wins);
+    };
+}
+
+/// For a runtime whose time is paused.
+#[macro_export]
+macro_rules! background_contract {
+    ($run:ident) => {
+        $run!(background::an_email_follows_only_a_confirmed_commit);
+        $run!(background::work_without_a_result_follows_the_same_rule);
+        $run!(background::a_place_that_is_not_used_is_free_again);
+        $run!(background::a_task_goes_on_when_nobody_waits_for_it);
+        $run!(background::a_commit_never_waits_for_an_email);
+        $run!(background::preparing_and_sending_share_the_turns);
+        $run!(background::sending_has_a_limit_and_is_not_repeated);
+    };
+}
+
+#[macro_export]
+macro_rules! code_persistence_contract {
+    ($run:ident) => {
+        $run!(codes::the_first_code_is_stored_with_the_registration);
+        $run!(codes::another_code_ends_the_one_before_and_keeps_the_attempts);
+        $run!(codes::each_purpose_has_its_own_codes_and_attempts);
+        $run!(codes::a_right_code_verifies_the_address_once);
+        $run!(codes::a_reset_replaces_the_password_and_ends_every_session);
+        $run!(codes::without_an_active_code_nothing_changes);
+        $run!(codes::an_unfinished_change_of_a_user_stores_nothing);
+        $run!(codes::an_unknown_user_or_address_locks_nothing);
+        $run!(codes::only_the_latest_attempts_and_emails_are_read);
+        $run!(codes::a_waiting_transaction_sees_the_codes_it_waited_for);
+        $run!(codes::waiting_too_long_for_a_user_changes_nothing);
+        $run!(codes::parallel_guesses_never_exceed_the_limit);
+        $run!(codes::a_login_that_waited_for_a_reset_stores_nothing);
+        $run!(codes::a_login_that_waited_for_an_unfinished_reset_goes_on);
     };
 }
 
@@ -284,6 +323,8 @@ mod tests {
         }
         crate::account_persistence_contract!(list);
         crate::user_registration_contract!(list);
+        crate::session_persistence_contract!(list);
+        crate::code_persistence_contract!(list);
         crate::trading_persistence_contract!(list);
         crate::account_provider_contract!(list);
         crate::account_holdings_contract!(list);
@@ -294,10 +335,13 @@ mod tests {
         crate::execution_failure_contract!(list);
         crate::security_contract!(list);
         crate::unavailable_contract!(list);
+        crate::background_contract!(list);
 
         let sources = [
             ("accounts", include_str!("persistence/accounts.rs")),
             ("users", include_str!("persistence/users.rs")),
+            ("sessions", include_str!("persistence/sessions.rs")),
+            ("codes", include_str!("persistence/codes.rs")),
             ("locking", include_str!("persistence/locking.rs")),
             ("trading", include_str!("persistence/trading.rs")),
             ("idempotency", include_str!("persistence/idempotency.rs")),
@@ -309,6 +353,7 @@ mod tests {
             ("execution", include_str!("providers/execution.rs")),
             ("security", include_str!("security.rs")),
             ("unavailable", include_str!("providers/unavailable.rs")),
+            ("background", include_str!("background.rs")),
         ];
         let written: BTreeSet<_> = sources
             .into_iter()

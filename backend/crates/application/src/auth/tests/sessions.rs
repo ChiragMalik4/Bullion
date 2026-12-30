@@ -7,7 +7,8 @@ use time::Duration;
 use super::recorder::Recorder;
 use super::{Fixture, NoSecrets};
 use crate::ports::{
-    AccessTokens as _, IdGenerator as _, NewSession, SecretGenerator as _, SessionStore as _,
+    AccessTokens as _, IdGenerator as _, NewSession, SecretGenerator as _, SessionStart,
+    SessionStore as _,
 };
 use crate::test_support::contracts::StoredSession;
 use crate::test_support::fakes::{CommitFault, RecordingPause, SequentialSecrets};
@@ -71,7 +72,9 @@ impl Setup {
             refresh_token_id: RefreshTokenId::from_uuid(self.base.ids.new_id()),
             refresh_token_hash: self.base.secrets.refresh_token_hash(&token),
         };
-        self.base.store.start(user_id, &session).await.unwrap();
+        let hash = self.base.store.password_hash(user_id).unwrap();
+        let started = self.base.store.start(user_id, &hash, &session).await;
+        assert_eq!(started, Ok(SessionStart::Started));
         Caller {
             user_id,
             session_id: session.id,

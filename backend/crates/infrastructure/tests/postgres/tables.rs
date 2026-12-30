@@ -14,7 +14,7 @@ const FOREIGN_KEY: &str = "23503";
 const STORED: &str = "
     INSERT INTO users VALUES
         (uuid(1), 'Asha@example.com', NULL, '$argon2id$x', 'Asha', now(), 'draft-1', now(), now()),
-        (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-1', now(), now());
+        (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-2', now(), now());
     INSERT INTO auth_sessions VALUES
         (uuid(1), uuid(1), now(), now() + interval '1 day', 'Pixel 9', now(), NULL, NULL),
         (uuid(2), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), 'LOGOUT');
@@ -22,6 +22,10 @@ const STORED: &str = "
         (uuid(1), uuid(1), hash(1), now(), NULL), (uuid(4), uuid(1), hash(4), now(), now());
     INSERT INTO watchlists VALUES (uuid(1), uuid(1), 'Watchlist', 0, true, now());
     INSERT INTO audit_log VALUES (uuid(1), uuid(1), 'USER_REGISTERED', 'req_1', now());
+    INSERT INTO email_codes VALUES
+        (uuid(1), uuid(1), 'VERIFY_EMAIL', hash(1), now(), now()),
+        (uuid(2), uuid(1), 'VERIFY_EMAIL', hash(2), now(), NULL);
+    INSERT INTO wrong_email_codes VALUES (uuid(1), uuid(1), 'VERIFY_EMAIL', now());
     INSERT INTO accounts VALUES (uuid(1), uuid(1), 'PAPER', now());
     INSERT INTO portfolios VALUES
         (uuid(1), uuid(1), 'ACTIVE', 100, 100, 0, 0, 0, 1, now(), NULL),
@@ -255,6 +259,47 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
             "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), 'OTHER'",
             CHECK,
         ),
+        // A second active code for a purpose, a hash that is not an HMAC, an unknown purpose.
+        (
+            "email_codes",
+            "uuid(3), uuid(1), 'VERIFY_EMAIL', hash(3), now()",
+            UNIQUE,
+        ),
+        (
+            "email_codes",
+            "uuid(3), uuid(2), 'VERIFY_EMAIL', '\\x00', now()",
+            CHECK,
+        ),
+        (
+            "email_codes",
+            "uuid(3), uuid(2), 'OTHER', hash(3), now()",
+            CHECK,
+        ),
+        (
+            "email_codes",
+            "uuid(3), uuid(9), 'VERIFY_EMAIL', hash(3), now()",
+            FOREIGN_KEY,
+        ),
+        (
+            "email_codes",
+            "uuid(3), NULL, 'VERIFY_EMAIL', hash(3), now()",
+            NOT_NULL,
+        ),
+        (
+            "wrong_email_codes",
+            "uuid(3), uuid(1), 'OTHER', now()",
+            CHECK,
+        ),
+        (
+            "wrong_email_codes",
+            "uuid(3), uuid(9), 'VERIFY_EMAIL', now()",
+            FOREIGN_KEY,
+        ),
+        (
+            "wrong_email_codes",
+            "uuid(3), uuid(1), 'VERIFY_EMAIL', NULL",
+            NOT_NULL,
+        ),
         // A used hash, a second live token of a session, a hash that is not a SHA-256.
         ("refresh_tokens", "uuid(3), uuid(2), hash(1), now()", UNIQUE),
         ("refresh_tokens", "uuid(3), uuid(1), hash(2), now()", UNIQUE),
@@ -323,8 +368,33 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
             "{table}: {values}"
         );
     }
-    // Any number of used tokens, and every action that a session can have.
+    // Any number of used tokens and codes, an active code for each purpose, and every action.
     for (table, values) in [
+        (
+            "email_codes",
+            "uuid(3), uuid(1), 'VERIFY_EMAIL', hash(1), now(), now()",
+        ),
+        (
+            "email_codes",
+            "uuid(4), uuid(1), 'RESET_PASSWORD', hash(1), now()",
+        ),
+        (
+            "wrong_email_codes",
+            "uuid(3), uuid(1), 'RESET_PASSWORD', now()",
+        ),
+        (
+            "audit_log",
+            "uuid(5), uuid(1), 'EMAIL_VERIFIED', 'req_1', now()",
+        ),
+        (
+            "audit_log",
+            "uuid(6), uuid(1), 'PASSWORD_RESET', 'req_1', now()",
+        ),
+        (
+            "auth_sessions",
+            "uuid(3), uuid(1), now(), now() + interval '1 day', NULL, now(), now(),
+             'PASSWORD_RESET'",
+        ),
         ("refresh_tokens", "uuid(3), uuid(1), hash(3), now(), now()"),
         (
             "audit_log",
@@ -401,6 +471,39 @@ async fn the_sessions_of_the_registration_stay_as_they_are(pool: PgPool) {
     assert_eq!(column(&pool, added).await, expected);
 }
 
+/// The codes come to a database with users, sessions and tokens of M5. Nothing of it changes, and
+/// nobody has a code yet.
+#[sqlx::test(migrations = false)]
+#[ignore = "needs PostgreSQL"]
+async fn everything_stored_before_the_codes_stays_as_it_is(pool: PgPool) {
+    let mut before = sqlx::migrate!("../../migrations");
+    before.migrations.to_mut().truncate(5);
+    before.run(&pool).await.unwrap();
+    let with_codes = with_ids(STORED);
+    let (first, rest) = with_codes.split_once("INSERT INTO email_codes").unwrap();
+    let rest = rest.split_once("INSERT INTO accounts").unwrap().1;
+    let stored = format!("{first}INSERT INTO accounts{rest}");
+    run(&pool, &stored).await.unwrap();
+    let more = "INSERT INTO audit_log VALUES
+                    (uuid(2), uuid(1), 'SESSION_REVOKED', 'req_1', now(), uuid(2)),
+                    (uuid(3), uuid(1), 'REFRESH_TOKEN_REUSE_DETECTED', 'req_1', now(), uuid(2))";
+    run(&pool, &with_ids(more)).await.unwrap();
+    let everything = "
+        SELECT u::text FROM users u UNION ALL SELECT s::text FROM auth_sessions s
+        UNION ALL SELECT t::text FROM refresh_tokens t UNION ALL SELECT w::text FROM watchlists w
+        UNION ALL SELECT l::text FROM audit_log l UNION ALL SELECT a::text FROM accounts a
+        UNION ALL SELECT p::text FROM portfolios p
+        UNION ALL SELECT e::text FROM cash_ledger_entries e
+        ORDER BY 1";
+    let as_stored = column(&pool, everything).await;
+    assert_eq!(as_stored.len(), 14);
+    sqlx::migrate!("../../migrations").run(&pool).await.unwrap();
+    assert_eq!(column(&pool, everything).await, as_stored);
+    let codes = "SELECT (SELECT count(*) FROM email_codes)::text
+                 UNION ALL SELECT (SELECT count(*) FROM wrong_email_codes)::text";
+    assert_eq!(column(&pool, codes).await, ["0", "0"]);
+}
+
 /// A user without an account, for example because it was deleted on purpose before, leaves
 /// only an audit entry that names nobody.
 #[sqlx::test(migrations = "../../migrations")]
@@ -412,6 +515,8 @@ async fn what_belongs_only_to_a_user_goes_with_them(pool: PgPool) {
     run(&pool, "DELETE FROM users").await.unwrap();
     let left = "SELECT 'session' FROM auth_sessions UNION ALL SELECT 'token' FROM refresh_tokens
                 UNION ALL SELECT 'watchlist' FROM watchlists
+                UNION ALL SELECT 'code' FROM email_codes
+                UNION ALL SELECT 'attempt' FROM wrong_email_codes
                 UNION ALL SELECT 'entry ' || coalesce(actor_user_id::text, '-') FROM audit_log";
     assert_eq!(column(&pool, left).await, ["entry -"]);
 }
@@ -437,6 +542,8 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
         UNION ALL SELECT e::text FROM cash_ledger_entries e UNION ALL SELECT u::text FROM users u
         UNION ALL SELECT s::text FROM auth_sessions s UNION ALL SELECT t::text FROM refresh_tokens t
         UNION ALL SELECT w::text FROM watchlists w UNION ALL SELECT l::text FROM audit_log l
+        UNION ALL SELECT c::text FROM email_codes c
+        UNION ALL SELECT w::text FROM wrong_email_codes w
         ORDER BY 1";
     let before = column(&pool, everything).await;
     let server = Access::new(&pool).as_server(&pool).await;
@@ -446,11 +553,13 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
         "SELECT notice_version FROM users",
         "SELECT notice_accepted_at FROM users",
         "INSERT INTO users SELECT * FROM users RETURNING adult_declared_at",
-        "SELECT id FROM users FOR UPDATE",
         "UPDATE users SET id = id",
-        "UPDATE users SET email = 'x'",
-        "UPDATE users SET email_verified_at = now()",
-        "UPDATE users SET password_hash = '$argon2id$y'",
+        "UPDATE users SET email = 'x@example.com'",
+        "UPDATE users SET display_name = 'x'",
+        "UPDATE users SET adult_declared_at = now()",
+        "UPDATE users SET notice_version = 'x'",
+        "UPDATE users SET notice_accepted_at = now()",
+        "UPDATE users SET created_at = now()",
         "DELETE FROM users",
         "TRUNCATE users CASCADE",
         "SELECT * FROM auth_sessions",
@@ -468,6 +577,19 @@ async fn the_server_has_only_the_rights_it_needs(pool: PgPool) {
         "UPDATE refresh_tokens SET session_id = uuid(2)",
         "UPDATE refresh_tokens SET issued_at = now()",
         "DELETE FROM refresh_tokens",
+        "UPDATE email_codes SET id = uuid(9)",
+        "UPDATE email_codes SET user_id = uuid(2)",
+        "UPDATE email_codes SET purpose = 'RESET_PASSWORD'",
+        "UPDATE email_codes SET code_hash = hash(9)",
+        "UPDATE email_codes SET created_at = now()",
+        "DELETE FROM email_codes",
+        "TRUNCATE email_codes",
+        "SELECT id FROM wrong_email_codes",
+        "UPDATE wrong_email_codes SET attempted_at = now()",
+        "UPDATE wrong_email_codes SET user_id = uuid(2)",
+        "UPDATE wrong_email_codes SET purpose = 'RESET_PASSWORD'",
+        "DELETE FROM wrong_email_codes",
+        "TRUNCATE wrong_email_codes",
         "SELECT id FROM watchlists",
         "UPDATE watchlists SET name = 'x'",
         "DELETE FROM watchlists",

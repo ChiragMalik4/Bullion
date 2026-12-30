@@ -1,6 +1,9 @@
+mod codes;
 mod login;
 mod recorder;
+mod reset;
 mod sessions;
+mod verification;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -8,21 +11,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::policy::{ACCESS_TOKEN_LIFETIME, SESSION_LIFETIME};
+use domain::policy::{ACCESS_TOKEN_LIFETIME, BACKGROUND_PLACES, SESSION_LIFETIME};
 use domain::{
-    EmailCode, FIRST_WATCHLIST_NAME, INITIAL_CAPITAL, LedgerEntryKind, NOTICE_VERSION, Password,
-    PasswordHash, PortfolioStatus, RefreshToken, RefreshTokenHash, UserId,
+    CodePurpose, CodeSubject, EmailCode, FIRST_WATCHLIST_NAME, INITIAL_CAPITAL, LedgerEntryKind,
+    NOTICE_VERSION, Password, PasswordHash, PortfolioStatus, RefreshToken, RefreshTokenHash,
+    UserId,
 };
 
 use super::*;
 use crate::ports::{
-    AccessTokens, PasswordCheck, PasswordHasher, PasswordHasherError, RegistrationUnitOfWork,
-    RegistrationUnitOfWorkFactory, SecretError, SecretGenerator, UnitOfWorkError,
+    AccessTokens, Background as _, CodeHasher as _, EmailSender, PasswordCheck, PasswordHasher,
+    PasswordHasherError, RegistrationUnitOfWork, RegistrationUnitOfWorkFactory, SecretError,
+    SecretGenerator, UnitOfWorkError,
 };
 use crate::test_support::fakes::{
-    CommitFault, FakeAccessTokens, FakeAccountProvider, FakeExecutionProvider,
-    FakeHistoricalProvider, FakeInstrumentProvider, FakeLiveProvider, FakePasswordHasher,
-    FixedClock, InMemoryStore, ManualClock, Mode, SequentialIds, SequentialSecrets,
+    CommitFault, FakeAccessTokens, FakeAccountProvider, FakeBackground, FakeCodeHasher,
+    FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider, FakeLiveProvider,
+    FakePasswordHasher, FixedClock, InMemoryStore, ManualClock, Mode, Point, RecordingEmails,
+    SequentialIds, SequentialSecrets, SteeredBackground,
 };
 use crate::test_support::samples::{at, catalogue};
 use crate::{
@@ -30,8 +36,8 @@ use crate::{
 };
 
 const PASSWORD: &str = "a long enough secret";
-/// The user, three records of theirs, the account, its portfolio and the credit.
-const STEPS: usize = 7;
+/// The user, four records of theirs, the account, its portfolio and the credit.
+const STEPS: usize = 8;
 
 /// Counts the transactions, which a registration must never repeat.
 struct Counted {
@@ -56,6 +62,10 @@ struct Fixture {
     passwords: Arc<dyn PasswordHasher>,
     secrets: Arc<dyn SecretGenerator>,
     ids: Arc<SequentialIds>,
+    emails: Arc<RecordingEmails>,
+    background: FakeBackground,
+    steered: SteeredBackground,
+    codes: CodePorts,
     registration: RegistrationService,
 }
 
@@ -65,7 +75,20 @@ impl Fixture {
         Self::with(passwords, Arc::new(SequentialSecrets::default()))
     }
 
+    fn without_sender() -> Self {
+        let passwords = Arc::new(FakePasswordHasher::default());
+        Self::build(passwords, Arc::new(SequentialSecrets::default()), false)
+    }
+
     fn with(passwords: Arc<dyn PasswordHasher>, secrets: Arc<dyn SecretGenerator>) -> Self {
+        Self::build(passwords, secrets, true)
+    }
+
+    fn build(
+        passwords: Arc<dyn PasswordHasher>,
+        secrets: Arc<dyn SecretGenerator>,
+        has_sender: bool,
+    ) -> Self {
         let store = InMemoryStore::new(Duration::from_secs(2));
         let ids = Arc::new(SequentialIds::new(1));
         let clock = Arc::new(FixedClock::new(at(0)));
@@ -88,6 +111,16 @@ impl Fixture {
             begun: AtomicUsize::new(0),
         });
         let tokens = Arc::new(FakeAccessTokens::new(clock.clone()));
+        let emails = Arc::new(RecordingEmails::default());
+        let background = FakeBackground::default();
+        let steered = SteeredBackground::new(Arc::new(background.clone()));
+        let codes = CodePorts {
+            hasher: Arc::new(FakeCodeHasher),
+            secrets: secrets.clone(),
+            ids: ids.clone(),
+            sender: has_sender.then(|| emails.clone() as Arc<dyn EmailSender>),
+            background: Arc::new(steered.clone()),
+        };
         let ports = RegistrationPorts {
             transactions: transactions.clone(),
             passwords: passwords.clone(),
@@ -95,6 +128,7 @@ impl Fixture {
             secrets: secrets.clone(),
             ids: ids.clone(),
             clock: clock.clone(),
+            codes: codes.clone(),
         };
         Self {
             registration: RegistrationService::new(&approved.ok().unwrap(), ports),
@@ -106,6 +140,10 @@ impl Fixture {
             passwords,
             secrets,
             ids,
+            emails,
+            background,
+            steered,
+            codes,
         }
     }
 
@@ -185,6 +223,11 @@ async fn a_registration_creates_everything_a_user_needs() {
     assert_eq!(INITIAL_CAPITAL.paise(), 100_000_000);
 }
 
+/// Until every task in the background that can go on has ended.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
 fn problems(errors: &RegistrationError) -> Vec<(RequestField, FieldProblem)> {
     let RegistrationError::Invalid(errors) = errors else {
         panic!("{errors:?}");
@@ -243,6 +286,54 @@ async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
         let error = f.registration.register(request, "req_test").await;
         let found = problems(&error.unwrap_err());
         assert_eq!(found, [(RequestField::Password, problem)]);
+    }
+    assert_eq!(f.begun(), 0);
+}
+
+/// Must never be asked.
+struct NoHasher;
+
+#[async_trait]
+impl PasswordHasher for NoHasher {
+    async fn hash(&self, _: Password) -> Result<PasswordHash, PasswordHasherError> {
+        panic!("a password was hashed")
+    }
+
+    async fn verify(
+        &self,
+        _: Password,
+        _: Option<PasswordHash>,
+    ) -> Result<PasswordCheck, PasswordHasherError> {
+        panic!("a password was compared")
+    }
+}
+
+/// Exactly the current draft, before anything is hashed or the database is asked. So the answer
+/// is the same for an address that is registered already (M6-14).
+#[tokio::test(start_paused = true)]
+async fn only_the_current_notice_is_accepted() {
+    use FieldProblem::{NotCurrent, Required};
+
+    assert_eq!(NOTICE_VERSION, "draft-3");
+    let f = Fixture::with(Arc::new(NoHasher), Arc::new(SequentialSecrets::default()));
+    for (version, problem) in [
+        (Some("draft-2"), NotCurrent),
+        (Some("draft-1"), NotCurrent),
+        (Some("Draft-3"), NotCurrent),
+        (Some("draft-3 "), NotCurrent),
+        (Some("draft-4"), NotCurrent),
+        (Some(""), NotCurrent),
+        (None, Required),
+    ] {
+        let mut request = request("asha@example.com");
+        request.notice_version = version.map(str::to_owned);
+        let error = f.registration.register(request, "req_test").await;
+        let found = problems(&error.unwrap_err());
+        assert_eq!(
+            found,
+            [(RequestField::NoticeVersion, problem)],
+            "{version:?}"
+        );
     }
     assert_eq!(f.begun(), 0);
 }
@@ -311,6 +402,148 @@ async fn a_failure_at_any_step_stores_nothing_and_is_not_repeated() {
     let f = Fixture::new();
     f.store.fail_operation_after(STEPS);
     f.register("asha@example.com").await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_code_is_stored_with_the_user_and_then_sent() {
+    let f = Fixture::new();
+    let user = f.register("Asha@Example.com").await.unwrap().user;
+    let stored = f.store.codes(user.id).unwrap();
+    let [code] = &stored.codes[..] else {
+        panic!("not exactly one code");
+    };
+    assert_eq!(code.purpose, CodePurpose::VerifyEmail);
+    assert_eq!((code.created_at, code.ended_at), (at(0), None));
+    settle().await;
+    let [email] = &f.emails.sent()[..] else {
+        panic!("not exactly one email");
+    };
+    assert_eq!(email.to.original(), "Asha@Example.com");
+    assert_eq!(email.purpose, CodePurpose::VerifyEmail);
+    let subject = CodeSubject {
+        user_id: user.id,
+        purpose: CodePurpose::VerifyEmail,
+    };
+    let hash = FakeCodeHasher.hash(subject, &email.code);
+    assert_eq!(code.hash, *hash.as_bytes());
+    assert_eq!(f.background.free(), BACKGROUND_PLACES);
+}
+
+/// The user can ask for a code later.
+#[tokio::test(start_paused = true)]
+async fn without_a_sender_or_a_free_place_there_is_no_code() {
+    for has_sender in [false, true] {
+        let f = if has_sender {
+            Fixture::new()
+        } else {
+            Fixture::without_sender()
+        };
+        let mut taken = Vec::new();
+        if has_sender {
+            taken.extend((0..BACKGROUND_PLACES).map(|_| f.background.reserve("req_1").unwrap()));
+        }
+        let user = f.register("asha@example.com").await.unwrap().user;
+        assert!(f.store.codes(user.id).unwrap().codes.is_empty());
+        settle().await;
+        assert!(f.emails.sent().is_empty());
+    }
+}
+
+/// Before the commit and after one that is not certain.
+#[tokio::test(start_paused = true)]
+async fn no_code_is_sent_unless_the_user_is_stored_for_certain() {
+    let f = Fixture::new();
+    for failing in 0..STEPS {
+        f.store.fail_operation_after(failing);
+        f.register("asha@example.com").await.unwrap_err();
+        assert_eq!(f.background.free(), BACKGROUND_PLACES);
+    }
+    for fault in [
+        CommitFault::LostBeforeStoring,
+        CommitFault::LostAfterStoring,
+    ] {
+        f.store.lose_next_commit(fault);
+        f.register("asha@example.com").await.unwrap_err();
+    }
+    f.register("asha@example.com").await.unwrap_err();
+    settle().await;
+    assert!(f.emails.sent().is_empty());
+    assert_eq!(f.background.free(), BACKGROUND_PLACES);
+}
+
+/// Cases 6a to 6f and 7 of ADR-0010. A panic of the request reaches whoever calls the service,
+/// and the API turns it into a `500`.
+#[tokio::test(start_paused = true)]
+async fn a_panic_at_any_point_leaves_a_registration_whole() {
+    let unknown = Some(RegistrationError::OutcomeUnknown);
+    for (point, answer, is_stored, emails) in [
+        (Point::BeforeHandover, None, false, 0),
+        (Point::BeforeCommit, Some(unknown.clone()), false, 0),
+        (Point::DuringCommit, Some(unknown.clone()), true, 0),
+        (Point::AfterCommit, Some(unknown), true, 0),
+        (Point::BeforeSending, Some(None), true, 0),
+        (Point::Sending, Some(None), true, 1),
+        (Point::AfterHandover, None, true, 1),
+    ] {
+        let f = Arc::new(Fixture::new());
+        f.steered.panic_at(point);
+        let request = f.clone();
+        let request = tokio::spawn(async move { request.register("asha@example.com").await });
+        let result = request.await.ok().map(Result::err);
+        assert_eq!(result, answer, "{point:?}");
+        settle().await;
+        let stored = f.store.registered();
+        assert_eq!(stored.len(), usize::from(is_stored), "{point:?}");
+        for user in stored {
+            assert_eq!(f.store.codes(user.user.id).unwrap().codes.len(), 1);
+        }
+        assert_eq!(f.emails.sent().len(), emails, "{point:?}");
+        assert_eq!(f.background.free(), BACKGROUND_PLACES, "{point:?}");
+        assert_eq!(f.begun(), 1);
+    }
+}
+
+/// The request ends before the handover, during the commit, and after it.
+#[tokio::test(start_paused = true)]
+async fn a_client_that_leaves_loses_no_code() {
+    let f = Arc::new(Fixture::new());
+    let start = |email: &'static str| {
+        let f = f.clone();
+        tokio::spawn(async move { f.register(email).await })
+    };
+    // The second waits for the first, inside its transaction.
+    f.steered.hold_at(Point::BeforeCommit);
+    let first = start("first@example.com");
+    settle().await;
+    let second = start("second@example.com");
+    settle().await;
+    assert_eq!(f.background.free(), BACKGROUND_PLACES - 2);
+    second.abort();
+    settle().await;
+    assert_eq!(f.background.free(), BACKGROUND_PLACES - 1);
+
+    first.abort();
+    settle().await;
+    assert!(f.store.registered().is_empty() && f.emails.sent().is_empty());
+    f.steered.release(Point::BeforeCommit);
+    settle().await;
+    assert_eq!(f.store.registered().len(), 1);
+    assert_eq!(f.emails.take().len(), 1);
+
+    f.steered.hold_at(Point::AfterCommit);
+    let third = start("third@example.com");
+    settle().await;
+    assert_eq!(f.store.registered().len(), 2);
+    third.abort();
+    settle().await;
+    assert!(f.emails.sent().is_empty());
+    f.steered.release(Point::AfterCommit);
+    settle().await;
+    let [email] = &f.emails.take()[..] else {
+        panic!("not exactly one email");
+    };
+    assert_eq!(email.to.original(), "third@example.com");
+    assert_eq!(f.background.free(), BACKGROUND_PLACES);
 }
 
 #[tokio::test(start_paused = true)]

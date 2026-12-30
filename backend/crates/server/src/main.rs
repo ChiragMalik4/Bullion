@@ -19,7 +19,7 @@ use api::AppState;
 use tokio::net::TcpListener;
 use tokio::runtime;
 use tokio::time::timeout;
-use tracing::info;
+use tracing::{info, warn};
 
 use config::Config;
 use serve::{LIMITS, Stopped};
@@ -67,20 +67,22 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
     telemetry::start(config.log_level.value, config.log_format.value);
     summary.announce();
     info!(%address, "listening");
-    let app = api::router(AppState::new(
-        services.readiness.clone(),
-        services.request_ids,
-        services.authentication,
-        services.registration,
-        services.profiles,
-        services.logins,
-        services.sessions,
-    ));
+    let readiness = services.app.readiness.clone();
+    let app = api::router(AppState::new(services.app));
     let database = services.database;
-    let watch = database_monitor::watch(database.clone(), services.readiness.clone());
+    let watch = database_monitor::watch(database.clone(), readiness.clone());
     let monitor = tokio::spawn(watch);
-    let not_ready = || services.readiness.begin_shutdown();
-    let stopped = serve::serve(listener, app, LIMITS, signals, not_ready).await;
+    let not_ready = || readiness.begin_shutdown();
+    let background = services.background;
+    let finished = background.finish();
+    let stopped = serve::serve(listener, app, LIMITS, signals, not_ready, finished).await;
+    let lost_tasks = background.stop().await;
+    if lost_tasks > 0 {
+        warn!(
+            lost_tasks,
+            "stopped before every task in the background was finished"
+        );
+    }
     monitor.abort();
     // If the database is away, there is nothing to end properly.
     let _in_time = timeout(CLOSE_LIMIT, database.close()).await;

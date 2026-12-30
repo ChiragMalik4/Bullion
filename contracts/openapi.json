@@ -9,7 +9,7 @@
         }
       },
       "RetryAfter": {
-        "description": "How many seconds to wait before the next attempt. Missing with `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically.",
+        "description": "How many seconds to wait before the next attempt. Missing with `COMMIT_OUTCOME_UNKNOWN`, which must not be repeated automatically, and with `EMAIL_UNAVAILABLE`, which waiting does not change.",
         "required": false,
         "schema": {
           "maximum": 86400,
@@ -133,6 +133,20 @@
         ],
         "type": "string"
       },
+      "CodeRequested": {
+        "description": "Another code was made.",
+        "properties": {
+          "resend_available_at": {
+            "description": "Before this time, another request is refused.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resend_available_at"
+        ],
+        "type": "object"
+      },
       "FeatureName": {
         "description": "More features will be added.",
         "type": "string",
@@ -170,6 +184,20 @@
           "UNAVAILABLE"
         ],
         "type": "string"
+      },
+      "ForgotPasswordRequest": {
+        "description": "Somebody who forgot their password.",
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
       },
       "Health": {
         "description": "The process responds.",
@@ -326,11 +354,15 @@
           "METHOD_NOT_ALLOWED",
           "REQUEST_TIMEOUT",
           "EMAIL_ALREADY_REGISTERED",
+          "EMAIL_ALREADY_VERIFIED",
           "PAYLOAD_TOO_LARGE",
           "UNSUPPORTED_MEDIA_TYPE",
           "VALIDATION_FAILED",
+          "CODE_INVALID_OR_EXPIRED",
           "RATE_LIMITED",
+          "CODE_RESEND_TOO_SOON",
           "SERVICE_UNAVAILABLE",
+          "EMAIL_UNAVAILABLE",
           "COMMIT_OUTCOME_UNKNOWN",
           "INTERNAL_ERROR"
         ]
@@ -474,6 +506,34 @@
         "minLength": 1,
         "pattern": "^[A-Za-z0-9_-]{1,64}$",
         "type": "string"
+      },
+      "ResetPasswordRequest": {
+        "description": "A new password for a user who can read the emails to this address.",
+        "properties": {
+          "code": {
+            "description": "Six digits. Only the newest one works, once and for 10 minutes.",
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "new_password": {
+            "description": "Any characters. Must be neither a common password nor the email address.",
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 15,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code",
+          "new_password"
+        ],
+        "type": "object"
       },
       "ServerStatus": {
         "enum": [
@@ -634,6 +694,32 @@
           "email",
           "email_verified",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "VerifiedEmail": {
+        "description": "The user, whose address is verified.",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "type": "object"
+      },
+      "VerifyEmailRequest": {
+        "description": "The code of a verification email.",
+        "properties": {
+          "code": {
+            "description": "Six digits. Only the newest one works, once and for 10 minutes.",
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
         ],
         "type": "object"
       }
@@ -876,6 +962,220 @@
           }
         ],
         "summary": "Ends the session of the access token",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/password/forgot": {
+      "post": {
+        "description": "The answer never says whether a user has this address, nor whether an email is sent. Show: \"If this address is registered, we have sent a code.\" An email can be missing, so let the user ask again. A new code replaces the one before, and a `500` does not prove that no email was sent.",
+        "operationId": "forgot",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The request was accepted. Nothing else is known.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the address is missing or not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests from this network.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`EMAIL_UNAVAILABLE`: this server cannot send emails, whoever asks. `SERVICE_UNAVAILABLE`: the request was not accepted, try again later.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "summary": "Asks for a code to replace a forgotten password",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/password/reset": {
+      "post": {
+        "description": "Ends every session of the user and signs nobody in: let the user sign in with the new password. Access tokens of the ended sessions work for other requests until they expire, at most 15 minutes. Wrong codes are counted. After too many of them, no code works for a while, and requesting another one does not change that.\n\n**After `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer,** the password may have been replaced. Never repeat the request automatically. Let the user sign in with the new password first. If the same code is sent again, `CODE_INVALID_OR_EXPIRED` can mean that the first attempt worked.",
+        "operationId": "reset",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The new password is valid, and every session has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `errors` names every invalid field. No attempt was counted. `CODE_INVALID_OR_EXPIRED`: the code cannot be used. The answer never says why, nor whether a user has this address.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests from this network.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: the password may have been replaced.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "summary": "Replaces a forgotten password with a code",
         "tags": [
           "Authentication"
         ]
@@ -1397,6 +1697,261 @@
           }
         ],
         "summary": "Ends one of the user's sessions",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "description": "Can be repeated, also after `COMMIT_OUTCOME_UNKNOWN` or without an answer: once the address is verified, every code of six digits is answered with `200`. Wrong codes are counted. After too many of them, no code works for a while, and requesting another one does not change that.",
+        "operationId": "verify_email",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifiedEmail"
+                }
+              }
+            },
+            "description": "The address is verified.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the code is missing or not six digits. `CODE_INVALID_OR_EXPIRED`: the code cannot be used. The answer never says why.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests of this user.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: the address may be verified. Send the request again if the user wants it.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "Verifies the email address of the user with a code",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/verify-email/resend": {
+      "post": {
+        "description": "The code before no longer works, also if the new email gets lost. An email can be missing after any answer, so always let the user request another code. Never repeat this request automatically: after `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer, the old code may or may not work, and an email may have been sent. Codes for a new password count against the same limits.",
+        "operationId": "resend",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeRequested"
+                }
+              }
+            },
+            "description": "A new code is valid, and its email is being sent.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BareBadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: get a new access token. `UNAUTHENTICATED`: sign in again.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`EMAIL_ALREADY_VERIFIED`: no code is needed.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`CODE_RESEND_TOO_SOON`: another code can be requested after `Retry-After`. `RATE_LIMITED`: too many requests of this user.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`EMAIL_UNAVAILABLE`: this server cannot send emails, whoever asks. `SERVICE_UNAVAILABLE`: nothing was changed, try again later. `COMMIT_OUTCOME_UNKNOWN`: no email was sent, and the code before may no longer work.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "Sends the user another code for their email address",
         "tags": [
           "Authentication"
         ]

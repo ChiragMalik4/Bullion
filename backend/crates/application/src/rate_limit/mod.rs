@@ -2,8 +2,10 @@
 //!
 //! A restart forgets everything, and several servers would each count for themselves: Bullion
 //! must run as one instance (ADR-0010). The limits for codes and emails are in the database
-//! instead, with the rules of `domain`.
+//! instead, with the rules of `domain`. Only the share that one network can use up of those for
+//! resets is counted here as well.
 
+mod resets;
 mod table;
 
 use std::hash::{BuildHasher as _, Hash, RandomState};
@@ -12,14 +14,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use domain::policy::{
-    AUTH_REQUESTS, LIMITER_KEYS_PER_NETWORK_OR_EMAIL, LIMITER_KEYS_PER_USER, LIMITER_MAX_BYTES,
-    LOGIN_DELAY_PERIOD, LOGIN_DELAYS, LOGIN_FAILURES_PER_EMAIL_AND_NETWORK,
-    LOGIN_FAILURES_PER_NETWORK, Limit, USER_REQUESTS,
+    AUTH_REQUESTS, LIMITER_KEYS_PER_NETWORK_OR_EMAIL, LIMITER_KEYS_PER_RESET,
+    LIMITER_KEYS_PER_USER, LIMITER_MAX_BYTES, LOGIN_DELAY_PERIOD, LOGIN_DELAYS,
+    LOGIN_FAILURES_PER_EMAIL_AND_NETWORK, LOGIN_FAILURES_PER_NETWORK, Limit,
+    RESET_EMAILS_PER_NETWORK, USER_REQUESTS, WRONG_RESET_CODES_PER_NETWORK,
 };
 use domain::{EmailAddress, UserId};
 use tracing::warn;
 
 use crate::ports::MonotonicClock;
+pub use resets::{CountedReset, ResetEvent};
 use table::{Key, Moment, Place, Table, most_bytes, nanoseconds};
 
 /// Failures with one email address from anywhere: only as many as the longest delay needs.
@@ -33,9 +37,11 @@ const MOST_BYTES: usize = {
     let networks = AUTH_REQUESTS.count
         + LOGIN_FAILURES_PER_EMAIL_AND_NETWORK.count
         + LOGIN_FAILURES_PER_NETWORK.count;
-    // Three tables for each version of IP, and one each for emails and users.
+    // Three tables for each version of IP and two for its resets, and one each for emails and
+    // users.
     let per_version = most_bytes(networks, LIMITER_KEYS_PER_NETWORK_OR_EMAIL)
-        + 2 * most_bytes(0, LIMITER_KEYS_PER_NETWORK_OR_EMAIL);
+        + 2 * most_bytes(0, LIMITER_KEYS_PER_NETWORK_OR_EMAIL)
+        + resets::MOST_BYTES;
     let emails = most_bytes(
         LOGIN_FAILURES_PER_EMAIL.count,
         LIMITER_KEYS_PER_NETWORK_OR_EMAIL,
@@ -126,28 +132,37 @@ struct NetworkTables {
     requests: Table,
     pairs: Table,
     failures: Table,
+    /// Of one user from one network.
+    reset_emails: Table,
+    wrong_reset_codes: Table,
 }
 
 impl NetworkTables {
-    fn new(capacity: usize) -> Self {
+    fn new(capacity: usize, resets: usize) -> Self {
         Self {
             requests: Table::new(AUTH_REQUESTS, capacity),
             pairs: Table::new(LOGIN_FAILURES_PER_EMAIL_AND_NETWORK, capacity),
             failures: Table::new(LOGIN_FAILURES_PER_NETWORK, capacity),
+            reset_emails: Table::new(RESET_EMAILS_PER_NETWORK, resets),
+            wrong_reset_codes: Table::new(WRONG_RESET_CODES_PER_NETWORK, resets),
         }
     }
 }
 
 impl Tables {
-    fn all(&mut self) -> [&mut Table; 8] {
+    fn all(&mut self) -> [&mut Table; 12] {
         let Self { v4, v6, .. } = self;
         [
             &mut v4.requests,
             &mut v4.pairs,
             &mut v4.failures,
+            &mut v4.reset_emails,
+            &mut v4.wrong_reset_codes,
             &mut v6.requests,
             &mut v6.pairs,
             &mut v6.failures,
+            &mut v6.reset_emails,
+            &mut v6.wrong_reset_codes,
             &mut self.emails,
             &mut self.users,
         ]
@@ -167,17 +182,23 @@ impl RateLimiter {
             clock,
             LIMITER_KEYS_PER_NETWORK_OR_EMAIL,
             LIMITER_KEYS_PER_USER,
+            LIMITER_KEYS_PER_RESET,
         )
     }
 
-    fn with_capacity(clock: Arc<dyn MonotonicClock>, others: usize, users: usize) -> Self {
+    pub(crate) fn with_capacity(
+        clock: Arc<dyn MonotonicClock>,
+        others: usize,
+        users: usize,
+        resets: usize,
+    ) -> Self {
         Self {
             clock,
             hashers: [RandomState::new(), RandomState::new()],
             tables: Mutex::new(Tables {
                 now: 0,
-                v4: NetworkTables::new(others),
-                v6: NetworkTables::new(others),
+                v4: NetworkTables::new(others, resets),
+                v6: NetworkTables::new(others, resets),
                 emails: Table::new(LOGIN_FAILURES_PER_EMAIL, others),
                 users: Table::new(USER_REQUESTS, users),
                 warned: None,
@@ -273,7 +294,10 @@ impl RateLimiter {
         let quiet = nanoseconds(time::Duration::MINUTE);
         if is_full && tables.warned.is_none_or(|last| now - last >= quiet) {
             tables.warned = Some(now);
-            warn!("the rate limiter is full; new clients share a small allowance");
+            warn!(
+                "the rate limiter is full; new clients share a small allowance, or have only their own \
+                 limits for a reset"
+            );
         }
         tables
     }

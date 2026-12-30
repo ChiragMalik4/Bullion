@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M4 merged, and the plan of M5 approved on 2026-12-30; M5 implemented and awaiting review |
-| **Last updated** | 2026-12-29 |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M5 merged, and the plan of M6 approved on 2026-12-30; M6 implemented and awaiting review |
+| **Last updated** | 2026-12-30 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
 
@@ -60,6 +60,7 @@ This register is the single source of truth for decision status. Other documents
 | C-36 | The plan of M3 of Phase 3 with the decisions M3-1 to M3-11, listed in section G. | M3 plan review, 2026-12-28 |
 | C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-29 |
 | C-38 | The plan of M5 of Phase 3 with the decisions M5-1 to M5-14 and the details D1 to D3, listed in section G. | M5 plan review, 2026-12-30 |
+| C-39 | The plan of M6 of Phase 3 with the decisions M6-1 to M6-15, listed in section G. | M6 plan review, 2026-12-30 |
 
 ## B. Product scope
 
@@ -112,6 +113,9 @@ This register is the single source of truth for decision status. Other documents
 | OQ-105 | Are the two known gaps of the security policy acceptable for a public release? | Deferred | **The review is mandatory before any public release** (Confirmed by the owner 2026-12-28). **1.** Failed logins never disable an account, a deliberate exception to NIST SP 800-63B-4 §3.2.2. **2.** Known leaked passwords are not blocked: the own blocklist catches only a small part of them. An online check with Have I Been Pwned is the likely answer to the second and needs its own approval. Until then, no document claims conformance with the standard for them. | [ADR-0010](adr/0010-security-policy.md#two-gaps-to-review-before-a-public-release); login; registration | Before any public release (Phase 10) |
 | OQ-106 | Which proxy may tell the server the address of a client, and how? | Proposed | Until this is decided, the server trusts none and uses the address of the TCP connection (Confirmed, M4-3). Suggested: a setting with the exact addresses of the trusted proxies; the last address that such a proxy added counts, and everything before it is ignored. The rule depends on the hosting provider (OQ-083). Without it, all users behind a proxy share one limit. | [ADR-0010](adr/0010-security-policy.md#the-address-of-the-client); rate limits | Before the server is hosted |
 | OQ-107 | May registration reveal that an email address is registered? | Deferred | Today it does, with `409` (Confirmed for now, M4-1). **The review is mandatory before any public release.** Alternative: the same answer for every address, and the result by email. That needs a working email service (OQ-085) and changes how a new user gets the first session. | [ADR-0010](adr/0010-security-policy.md#registration-reveals-known-addresses); API §5.2 | Before any public release (Phase 10) |
+| OQ-108 | When are accounts removed whose email address was never verified? | Deferred | Today never. Anyone can register the address of somebody else. The address stays taken, although its owner can take the account over with a password reset. Such accounts also pile up: one IP can create 10 a minute. | [ADR-0010](adr/0010-security-policy.md); `users` | Before any public release (Phase 10) |
+| OQ-109 | Is the remaining way to block a password reset acceptable? | Deferred | One network can no longer use up the whole daily allowance of a user (Confirmed, M6-1), but somebody with several networks can still keep a user who forgot the password out. A long reset code without a limit on attempts would solve half of it. | [ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user) | Before any public release (Phase 10) |
+| OQ-110 | Does a user get an email when their password was changed? | Deferred | Today not. If somebody takes over a mailbox, the owner notices the reset only because their devices are signed out. It needs a second kind of email. | [ADR-0006](adr/0006-authentication-and-sessions.md#codes-and-password-reset-as-built-in-m6); `EmailSender` | Before any public release (Phase 10) |
 
 ## D. Data, licensing and compliance
 
@@ -270,7 +274,7 @@ This register is the single source of truth for decision status. Other documents
 
 ### Details settled with the plan of M5
 
-**Confirmed** by the owner on 2026-12-30 with the third revision of the plan. The plan was approved; the implementation awaits its review.
+**Confirmed** by the owner on 2026-12-30 with the third revision of the plan. The implementation is merged.
 
 | ID | Decision |
 |---|---|
@@ -284,15 +288,39 @@ This register is the single source of truth for decision status. Other documents
 | M5-8 | An optional `device_label` at registration and login. A description only, never used for a decision. |
 | M5-9 | The session list is read page by page, newest login first by `(created_at, id)`, 50 by default and 200 at most, with `is_current` for each session. It has no snapshot ([API_SPECIFICATION §3.4](API_SPECIFICATION.md#34-pagination)). |
 | M5-10 | Failed logins are not stored in `audit_log`. The request log shows them without personal data. |
-| M5-11 | Password hashes are not renewed before M6, and the server gets no right to change them. |
-| M5-12 | The draft notice becomes `draft-2` and names the new session data. It stays not reviewed and not approved. |
+| M5-11 | Password hashes are not renewed before M6, and the server gets no right to change them. Settled by M6-3: they are not renewed at a login. |
+| M5-12 | The draft notice becomes `draft-2` and names the new session data. It stays not reviewed and not approved. Replaced by `draft-3` (M6-14). |
 | M5-13 | The amendments of ADR-0006, ADR-0008, ADR-0009 and ADR-0010. |
 | M5-14 | The new error code `INVALID_CREDENTIALS`. M5 ignores expired and ended sessions and used tokens; M7 deletes them. |
 | D1 | For a client, no answer to a refresh, or an unexpected `5xx`, is an unknown outcome like that of M5-2. |
 | D2 | An invalid `limit` or `cursor` gives `422` and is never corrected. |
 | D3 | The `api` crate gets the existing package `base64`, for the cursors. |
 
-**Condition for the plan of M6:** a login with an old password must not create a session after a simultaneous password reset has ended the sessions.
+**Condition for the plan of M6:** a login with an old password must not create a session after a simultaneous password reset has ended the sessions. Met by M6-2.
+
+### Details settled with the plan of M6
+
+**Confirmed** by the owner on 2026-12-30 with the eighth revision of the plan. The plan was approved; the implementation awaits its review.
+
+| ID | Decision |
+|---|---|
+| M6-1 | One network gets at most 5 reset emails and 10 wrong reset codes for one user in 24 hours, silently and in memory, with 20,000 pairs in each table. When one is full, new pairs have only the limits of the user, which is an exception to M3-4 ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)). |
+| M6-2 | A login stores its session only if the password hash is still the one that it compared ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)). |
+| M6-3 | A login does not renew password hashes. |
+| M6-4 | Migration `0006_email_codes.sql` and exactly its rights ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#roles)). |
+| M6-5 | A registration stores the first verification code in its transaction, in addition to the records of P3-D4. |
+| M6-6 | Emails are sent in the background: 100 places, 4 at once, 10 seconds, never repeated. A place is reserved before the transaction and becomes free by itself, also after a panic ([ADR-0010](adr/0010-security-policy.md#emails-in-the-background)). |
+| M6-7 | `password/forgot` answers before it looks up the address. A later failure is only in the log. |
+| M6-8 | Without an email adapter, `password/forgot` and "send another code" answer `503 EMAIL_UNAVAILABLE` to everyone, before any lookup. |
+| M6-9 | A reset hashes the password first and then needs one transaction. A wrong code is reported only after it was counted. |
+| M6-10 | Verifying again gives `200`. Verifying does not require that the session is still live. |
+| M6-11 | A reset does not verify the address. |
+| M6-12 | The audit actions `EMAIL_VERIFIED` and `PASSWORD_RESET`; no entry for requests and failures. |
+| M6-13 | `EMAIL_CODE_HMAC_KEY` is required, also with `EMAIL_SENDER=none`. |
+| M6-14 | The draft notice becomes `draft-3`. It stays not reviewed and not approved; OQ-042 stays outstanding. |
+| M6-15 | The new error codes `EMAIL_UNAVAILABLE` and `EMAIL_ALREADY_VERIFIED`; the amendments of ADR-0006, ADR-0008, ADR-0009 and ADR-0010. |
+
+New questions: OQ-108, OQ-109 and OQ-110.
 
 ## Change log
 
@@ -324,3 +352,4 @@ This register is the single source of truth for decision status. Other documents
 | 2026-12-28 | M2 of Phase 3 merged. M3 plan approved by the owner in its fourth revision. Confirmed: OQ-100, OQ-101 and M3-1 to M3-11 (section G, C-36). Added OQ-105 (Deferred): the review of two gaps, mandatory before a public release. M3 is implemented and awaits the owner's review; M4 is not authorised. |
 | 2026-12-29 | M3 of Phase 3 merged. M4 plan approved by the owner in its third revision. Confirmed: M4-0 to M4-10 (section G, C-37); M4-5 replaces M2-2. Added OQ-106 (Proposed) and OQ-107 (Deferred). No other status changed. M4 is implemented and awaits the owner's review; M5 is not authorised. |
 | 2026-12-30 | M4 of Phase 3 merged. M5 plan approved by the owner in its third revision. Confirmed: M5-1 to M5-14 and D1 to D3 (section G, C-38). "Refresh races" in ARCHITECTURE §9 changed from Proposed to Confirmed (M5-1, M5-2). No status of an open question changed. M5 is implemented and awaits the owner's review; M6 is not authorised. |
+| 2026-12-30 | M5 of Phase 3 merged. M6 plan approved by the owner in its eighth revision. Confirmed: M6-1 to M6-15 (section G, C-39). The error codes `CODE_INVALID_OR_EXPIRED` and `CODE_RESEND_TOO_SOON` changed from Proposed to Confirmed. Added OQ-108, OQ-109 and OQ-110 (Deferred), each needed before a public release. No status of an earlier question changed; OQ-042 stays outstanding. M6 is implemented and awaits the owner's review; M7 is not authorised. |

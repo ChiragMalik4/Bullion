@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::{
-    DeviceLabel, RefreshDecision, RefreshTokenHash, RefreshTokenId, SessionEndReason, SessionId,
-    SessionPosition, UserId,
+    DeviceLabel, PasswordHash, RefreshDecision, RefreshTokenHash, RefreshTokenId, SessionEndReason,
+    SessionId, SessionPosition, UserId,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -14,10 +14,10 @@ use tokio::time::{Instant, sleep};
 use super::users::UserHarness;
 use crate::ports::{
     CommitError, CredentialReader, LiveSession, NewSession, RefreshUnitOfWork, RepositoryError,
-    Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStore,
-    SessionStoreError, SessionToEnd,
+    Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStart,
+    SessionStore, SessionStoreError, SessionToEnd,
 };
-use crate::test_support::samples::{Samples, at};
+use crate::test_support::samples::{PREPARED_HASH, Samples, at};
 
 /// Everything stored about one session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +54,16 @@ pub trait SessionHarness: UserHarness {
     async fn stored_session(&self, id: SessionId) -> Option<StoredSession>;
 }
 
+/// The password hash of a user that the harness has prepared.
+pub(super) fn prepared() -> PasswordHash {
+    PasswordHash::from_stored(PREPARED_HASH.to_owned())
+}
+
+async fn start(h: &impl SessionHarness, user_id: UserId, session: &NewSession) {
+    let started = h.sessions().start(user_id, &prepared(), session).await;
+    assert_eq!(started, Ok(SessionStart::Started));
+}
+
 /// One user with this many sessions, which start at second 0 and expire at 60.
 async fn user_with<const N: usize>(
     h: &impl SessionHarness,
@@ -63,7 +73,7 @@ async fn user_with<const N: usize>(
     h.prepare_user(user_id).await;
     let sessions = std::array::from_fn(|_| samples.session());
     for session in &sessions {
-        h.sessions().start(user_id, session).await.unwrap();
+        start(h, user_id, session).await;
     }
     (user_id, sessions)
 }
@@ -119,21 +129,20 @@ pub async fn a_login_stores_a_session_with_its_token(h: &impl SessionHarness) {
         device_label: None,
         ..samples.session()
     };
-    h.sessions().start(user_id, &without_label).await.unwrap();
+    start(h, user_id, &without_label).await;
     for session in [&first, &without_label] {
         assert_eq!(stored(h, session).await, untouched(user_id, session));
     }
 
     let stranger = samples.session();
     let unknown = samples.id(UserId::from_uuid);
-    let started = h.sessions().start(unknown, &stranger).await;
-    let missing = SessionStoreError::Repository(RepositoryError::MissingReference);
-    assert_eq!(started, Err(missing));
+    let started = h.sessions().start(unknown, &prepared(), &stranger).await;
+    assert_eq!(started, Ok(SessionStart::PasswordChanged));
     let same_token = NewSession {
         refresh_token_hash: first.refresh_token_hash,
         ..samples.session()
     };
-    let started = h.sessions().start(user_id, &same_token).await;
+    let started = h.sessions().start(user_id, &prepared(), &same_token).await;
     let duplicate = SessionStoreError::Repository(RepositoryError::Duplicate);
     assert_eq!(started, Err(duplicate));
     for refused in [stranger, same_token] {
@@ -378,7 +387,7 @@ pub async fn the_list_has_the_live_sessions_newest_first(h: &impl SessionHarness
             expires_at: at(second + 60),
             ..samples.session()
         };
-        h.sessions().start(user_id, &session).await.unwrap();
+        start(h, user_id, &session).await;
         sessions.push(session);
     }
     let _: (_, [_; 1]) = user_with(h, &samples).await;
@@ -388,7 +397,7 @@ pub async fn the_list_has_the_live_sessions_newest_first(h: &impl SessionHarness
         expires_at: at(64),
         ..samples.session()
     };
-    h.sessions().start(user_id, &without_label).await.unwrap();
+    start(h, user_id, &without_label).await;
     sessions.push(without_label);
     sessions.sort_by_key(|session| std::cmp::Reverse(position(session)));
     let listed = async |query: SessionQuery| {

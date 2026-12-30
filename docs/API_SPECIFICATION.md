@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**, unless marked otherwise. For endpoints that exist, the generated [`contracts/openapi.json`](../contracts/openapi.json) is the source of truth; this document also describes those that are planned. |
-| **Last updated** | 2026-12-27 |
+| **Last updated** | 2026-12-30 |
 | **Related** | [ARCHITECTURE](ARCHITECTURE.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 ---
@@ -90,7 +90,8 @@ GET /api/v1/orders?limit=50&cursor=<opaque>
 RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The individual codes below are Proposed, except those that the server uses:
 - since M6 of Phase 2 (Confirmed 2026-12-26): `MALFORMED_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR`;
 - since M4 of Phase 3 (Confirmed 2026-12-29, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`;
-- since M5 of Phase 3 (Confirmed 2026-12-30, M5-14): `INVALID_CREDENTIALS`.
+- since M5 of Phase 3 (Confirmed 2026-12-30, M5-14): `INVALID_CREDENTIALS`;
+- since M6 of Phase 3 (Confirmed 2026-12-30, M6-15): `EMAIL_ALREADY_VERIFIED`, `CODE_INVALID_OR_EXPIRED`, `CODE_RESEND_TOO_SOON` and `EMAIL_UNAVAILABLE`.
 
 ```json
 {
@@ -113,12 +114,12 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | 404 | `NOT_FOUND` (also returned for resources owned by another user) |
 | 405 | `METHOD_NOT_ALLOWED` |
 | 408 | `REQUEST_TIMEOUT` |
-| 409 | `CONFLICT`, `EMAIL_ALREADY_REGISTERED`, `PORTFOLIO_NOT_ACTIVE` |
+| 409 | `CONFLICT`, `EMAIL_ALREADY_REGISTERED`, `EMAIL_ALREADY_VERIFIED`, `PORTFOLIO_NOT_ACTIVE` |
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 422 | `VALIDATION_FAILED`, `CODE_INVALID_OR_EXPIRED`, `IDEMPOTENCY_KEY_REUSED`, `INTERVAL_NOT_SUPPORTED`, `DEPTH_NOT_AVAILABLE`, `RANGE_TOO_LARGE`, `WATCHLIST_LIMIT_REACHED` |
 | 429 | `RATE_LIMITED`, `CODE_RESEND_TOO_SOON` (both with `Retry-After`) |
-| 503 | `SERVICE_UNAVAILABLE` (with `Retry-After`), `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (orders: for the last two, retry with the same `Idempotency-Key`) |
+| 503 | `SERVICE_UNAVAILABLE` (with `Retry-After`), `EMAIL_UNAVAILABLE`, `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (orders: for the last two, retry with the same `Idempotency-Key`) |
 | 504 | `PROVIDER_TIMEOUT` |
 | 500 | `INTERNAL_ERROR` (no details) |
 
@@ -133,7 +134,9 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | `PROVIDER_TIMEOUT` | 504 | **An external provider was too slow:** the backend received the request in full, but a provider it called did not answer in time. The provider is not named. Reserved: no external provider exists yet. | Retry later |
 
 - **`SERVICE_UNAVAILABLE` means that nothing was stored:** the server is busy, or its database is away. Trying again later is safe.
-- **`COMMIT_OUTCOME_UNKNOWN` means that everything or nothing was stored,** and the server does not know which. It has no `Retry-After`. An order is repeated with the same `Idempotency-Key`. A registration has no such key and must never be repeated automatically (§5.2). **After a refresh, the client must never send the old token again** (§5.2). Logout and ending a session may be repeated.
+- **`COMMIT_OUTCOME_UNKNOWN` means that everything or nothing was stored,** and the server does not know which. It has no `Retry-After`. An order is repeated with the same `Idempotency-Key`. A registration has no such key and must never be repeated automatically (§5.2). **After a refresh, the client must never send the old token again** (§5.2). Logout, ending a session and verifying an address may be repeated. After a password reset, the user first tries to sign in with the new password (§5.2).
+- **`EMAIL_UNAVAILABLE` means that this server is set up without a way to send emails.** It has no `Retry-After`, because waiting does not help. It is the same for everyone. If a configured service fails, no answer shows it.
+- **`INTERNAL_ERROR` does not prove that nothing was stored or sent.**
 - `INVALID_CREDENTIALS` is only for a login. `UNAUTHENTICATED` is for a token of either kind that cannot be used.
 - A `401` always has the header `WWW-Authenticate: Bearer`.
 - The fields in `errors[]` have the codes `REQUIRED`, `INVALID`, `TOO_SHORT`, `TOO_LONG`, `TOO_COMMON`, `MUST_BE_TRUE` and `NOT_CURRENT`. More follow with later endpoints, so a client must accept unknown ones.
@@ -150,13 +153,15 @@ Order business rejections are **not** HTTP errors: they return `201` with `statu
 Validated at the interface layer before reaching services: UUID formats, enum membership, positive integer quantities, string lengths, time ranges (`from < to`, maximum span per interval), `limit` bounds. All violations are reported together in `errors[]`.
 
 ### 3.7 Rate limits
-Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins). Registration and `/me` apply them since M4 of Phase 3, login and sessions since M5. The address is that of the TCP connection; forwarding headers are ignored.
+Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins). Registration and `/me` apply them since M4 of Phase 3, login and sessions since M5, codes since M6. The address is that of the TCP connection; forwarding headers are ignored.
 
 | What | Limit |
 |---|---|
 | Auth endpoints | 10 requests/min per IP (IPv6: per /64 network) |
 | Failed logins | 5 per email and IP, and 30 per IP, in 15 min. Many failures with one email from anywhere delay the answer by up to 4 s, but never refuse it. |
-| Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each address |
+| Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each address, both kinds together |
+| Wrong codes | 5 in 15 min and 20 in 24 h for each user and purpose |
+| Resets caused by one network for one user | 5 emails and 10 wrong codes in 24 h (Confirmed, M6-1). Beyond that nothing is sent or compared, and the answers stay the same. |
 | Order placement | 30/min per user (**Proposed**, decided in Phase 7) |
 | Everything else | 300/min per user |
 
@@ -257,22 +262,22 @@ Candle arrays use short keys because series can be large; this is the only excep
 ### 5.2 Authentication
 | Method | Path | Auth | Body → Response |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | — | `{email, password, display_name?, device_label?, adult_declaration, notice_version}` → `201 {user, tokens}`. Sends a verification email from M6 on. |
+| POST | `/api/v1/auth/register` | — | `{email, password, display_name?, device_label?, adult_declaration, notice_version}` → `201 {user, tokens}`. Sends a verification email if the server can. |
 | POST | `/api/v1/auth/verify-email` | Bearer | `{code: "042917"}` → `200 {user}` |
-| POST | `/api/v1/auth/verify-email/resend` | Bearer | → `202 {resend_available_at}`, or `429 CODE_RESEND_TOO_SOON` |
+| POST | `/api/v1/auth/verify-email/resend` | Bearer | → `202 {resend_available_at}` |
 | POST | `/api/v1/auth/login` | — | `{email, password, device_label?}` → `200 {user, tokens}`; creates a session |
 | POST | `/api/v1/auth/refresh` | — | `{refresh_token}` → `200 {tokens}`; the old refresh token stops working |
 | POST | `/api/v1/auth/logout` | Bearer | → `204`; revokes the current session |
 | GET | `/api/v1/auth/sessions?limit=&cursor=` | Bearer | → `{data: [{id, device_label?, created_at, last_used_at, expires_at, is_current}], page}` (§3.4) |
 | DELETE | `/api/v1/auth/sessions/{id}` | Bearer | → `204`; signs that device out |
-| POST | `/api/v1/auth/password/forgot` | — | `{email}` → always `202`, whether or not the email is registered |
+| POST | `/api/v1/auth/password/forgot` | — | `{email}` → `202`, whether or not the email is registered |
 | POST | `/api/v1/auth/password/reset` | — | `{email, code, new_password}` → `204`; revokes every session |
 | GET | `/api/v1/me` | Bearer | → `{id, email, email_verified, display_name?, created_at}` |
 | DELETE | `/api/v1/me` | Bearer | `{password}` (re-authentication) → `204`. Permanently deletes the user and all their data ([DATABASE_DESIGN.md §4.8](DATABASE_DESIGN.md#48-portfolio-reset-and-account-deletion)). |
 
 `tokens = { "access_token": "…", "access_expires_at": "…", "refresh_token": "…", "refresh_expires_at": "…", "token_type": "Bearer" }`. Access tokens last 15 minutes. `refresh_expires_at` is 30 days ahead and moves forward with every successful refresh.
 
-**Built so far:** `register` and `GET /me` in M4 of Phase 3; `login`, `refresh`, `logout` and `sessions` in M5. The others follow in M6 and M7. `contracts/openapi.json` always describes exactly what exists.
+**Built so far:** `register` and `GET /me` in M4 of Phase 3; `login`, `refresh`, `logout` and `sessions` in M5; `verify-email`, `password/forgot` and `password/reset` in M6. `DELETE /me` follows in M7. `contracts/openapi.json` always describes exactly what exists.
 
 **Fields of a registration (Confirmed 2026-12-29, M4-6)**
 
@@ -283,17 +288,39 @@ Candle arrays use short keys because series can be large; this is the only excep
 | `display_name` | Optional. 1–50 characters after NFC; no spaces at the ends, no control characters and none that turn the direction of the text. |
 | `device_label` | Optional, also at a login. Same rules as `display_name` (M5-8). |
 | `adult_declaration` | Must be `true`: the user declares to be 18 or older (OQ-044) |
-| `notice_version` | Must be the current version of the notice (P3-D10), now the [draft](PRIVACY_NOTICE_DRAFT.md) `draft-2` |
+| `notice_version` | Must be the current version of the notice (P3-D10), now the [draft](PRIVACY_NOTICE_DRAFT.md) `draft-3`. Anything else is `NOT_CURRENT`; the app must then show the new text and ask again, never just send the new version (M6-14). |
 
 - **Order of the checks:** the limit of the IP before the body is read; the JSON; all fields together; the password hash; then one transaction that stores everything or nothing.
 - **Never repeat a registration automatically (Confirmed, M4-10).** After `COMMIT_OUTCOME_UNKNOWN`, or without any answer, the user may or may not exist. The user decides to try again. `409` then usually means that the first attempt worked, but it proves nothing: somebody else may have registered the address. If it was the user, they can sign in.
 - **`401` of `/me`:** `TOKEN_EXPIRED` for a genuine token that is too old; `UNAUTHENTICATED` for everything else, including a missing or repeated header and an unknown user.
 - **Unverified email:** everything works except placing orders, which returns `403 EMAIL_NOT_VERIFIED`.
 - **Codes** are six digits, sent as a string so that leading zeros survive (Confirmed, OQ-086). They expire after 10 minutes and work once. A user has 5 wrong attempts in 15 minutes and 20 in 24 hours for each purpose, and a new code does not reset them (Confirmed, OQ-100). All failures return the same `CODE_INVALID_OR_EXPIRED`. The full rules are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes).
-- **`password/forgot` always returns `202`,** even during the cooldown or for an unknown address, so it reveals nothing. No email is sent in those cases.
 - **Registration reveals** whether an email is already registered (`409`). This is accepted for clarity and limited by rate limiting (M4-1), but must be reviewed before a public release (OQ-107). Login and password reset do not reveal it.
 
 **Login (Confirmed 2026-12-30).** A wrong password and an unknown address give the same `401 INVALID_CREDENTIALS`, with the same limits, delay and hash work. Equal timing is not claimed. Too many failures give `429`. A login ends no other session.
+
+**Email codes and password reset (Confirmed 2026-12-30, M6-7 to M6-11, M6-15)**
+- **`verify-email`:** `200` with the user. If the address is verified already, it is `200` whatever the code is, so the request may always be repeated.
+- **Another code:** `409 EMAIL_ALREADY_VERIFIED` for a verified address; `429 CODE_RESEND_TOO_SOON` during the cooldown or beyond the limits of an address. `resend_available_at` is the earliest time for the next one.
+- **`password/forgot` answers before it looks the address up,** so neither the content nor the time of the answer depends on it. It is `202` also during the cooldown and for an unknown address, where nothing is sent. The app says: "If this address is registered, we have sent a code."
+- **`password/reset`** replaces the password and ends every session, or changes nothing. It signs nobody in and does not verify the address. Access tokens that exist already work for up to 15 more minutes.
+- **`422 CODE_INVALID_OR_EXPIRED` is always the same:** wrong, expired, used, replaced or for the other purpose, too many attempts, or an unknown address. A field that is malformed or a password against the policy is `VALIDATION_FAILED` and no attempt.
+- **What a reset can reveal:** the answers are the same for known and unknown addresses while the database works. If it fails in the middle of a reset, `503` can appear where an unknown address gets `422`. Equal timing is not claimed.
+- Verifying and resetting work without an email service, for codes that were sent before.
+
+The first check that applies decides. The database is asked only in the last row.
+
+| | Another code | `password/forgot` | `password/reset` |
+|---|---|---|---|
+| 1 | `401` for the token, `429` for the user | `429` for the IP, then `422` for the body | `429` for the IP, then `422` for the body |
+| 2 | `503 EMAIL_UNAVAILABLE` | `503 EMAIL_UNAVAILABLE` | `503`, passwords are busy |
+| 3 | `503`, too many emails at once | `503`, too many emails at once; otherwise **`202`** | – |
+| 4 | `503`, `401` for an unknown user, `409`, `429 CODE_RESEND_TOO_SOON` or `202` | Not visible | `503`, `422 CODE_INVALID_OR_EXPIRED` or `204` |
+
+Rules for every client:
+1. **An email can be missing after any answer.** Always offer to request another code.
+2. **After `EMAIL_UNAVAILABLE`,** `GET /me` shows whether a code is needed at all.
+3. **After a reset with an unknown outcome** (`503 COMMIT_OUTCOME_UNKNOWN`, another `5xx` except the two other `503`, or no answer), sign in with the new password first. Only if that fails, ask for another code. `CODE_INVALID_OR_EXPIRED` after a repeated reset can mean that the first attempt worked.
 
 **Refresh (Confirmed 2026-12-30, M5-1, M5-2, D1).** Two rules for every client; the reasons are in [ADR-0006](adr/0006-authentication-and-sessions.md#rules-for-clients):
 1. **One refresh at a time** for each session. A used token that arrives again ends the session, also if one app sent two requests at once.

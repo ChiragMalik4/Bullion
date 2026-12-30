@@ -1,15 +1,16 @@
 use application::SettlementAccess;
 use application::ports::{
     AccountError, AccountReader, AccountStore, AccountUnitOfWork, CommitError, HoldingRepository,
-    LedgerRepository, NewAccount, NewAccountStore, NewSession, NewUser, NewUserRecords,
+    LedgerRepository, NewAccount, NewAccountStore, NewCode, NewSession, NewUser, NewUserRecords,
     NewUserStore, NewWatchlist, OrderRepository, OrderUnitOfWork, PortfolioRepository,
     RegistrationRecord, RegistrationUnitOfWork, RepositoryError, SettlementStore, TradeReader,
     TradeRepository, UnitOfWorkError,
 };
 use async_trait::async_trait;
-use domain::{AccountId, UserId};
+use domain::{AccountId, CodePurpose, UserId};
 use sqlx::PgConnection;
 
+use super::codes::insert_code;
 use super::error::{Failure, LOCK_TIMEOUT, code};
 use super::repositories::insert_account;
 use super::session::Session;
@@ -212,6 +213,12 @@ impl NewUserRecords for RegistrationTransaction {
     async fn insert_session(&mut self, session: &NewSession) -> Result<(), RepositoryError> {
         let insert = async |c: &mut _, user| insert_session(c, user, session).await;
         self.for_user("insert a session", insert).await
+    }
+
+    async fn insert_code(&mut self, code: &NewCode) -> Result<(), RepositoryError> {
+        let purpose = CodePurpose::VerifyEmail;
+        let insert = async |c: &mut _, user| insert_code(c, user, purpose, code).await;
+        self.for_user("insert a code", insert).await
     }
 
     async fn record_registration(

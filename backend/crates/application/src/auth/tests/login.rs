@@ -286,6 +286,25 @@ async fn after_any_failure_nothing_is_stored_or_repeated() {
     }
 }
 
+/// The answer is that of a wrong password, but the attempt was right when it was compared, so it
+/// does not count as a failure.
+#[tokio::test(start_paused = true)]
+async fn a_password_that_changes_after_the_comparison_starts_no_session() {
+    let s = Setup::new().await;
+    let id = s.first.user.id;
+    let hash = s.base.store.password_hash(id).unwrap();
+    for _ in 0..6 {
+        *s.ports.resets_password.lock().unwrap() = Some("another-hash".to_owned());
+        s.ports.take();
+        let error = s.login(1, ASHA, PASSWORD).await.unwrap_err();
+        assert_eq!(error, LoginError::WrongCredentials);
+        assert_eq!(s.ports.take(), ["read the user", "compare", "start"]);
+        assert_eq!(s.sessions(), 1);
+        s.base.store.set_password_hash(id, hash.reveal());
+    }
+    s.login(1, ASHA, PASSWORD).await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_user_who_is_deleted_meanwhile_is_nobody() {
     let s = Setup::new().await;

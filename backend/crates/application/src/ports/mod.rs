@@ -10,7 +10,9 @@
 
 mod account;
 mod account_persistence;
+mod background;
 mod clock;
+mod codes;
 mod email;
 mod error;
 mod execution;
@@ -30,7 +32,12 @@ pub use account::{
     ResetRequest,
 };
 pub use account_persistence::AccountPersistence;
+pub use background::{Background, BackgroundPlace, Delivery, Work};
 pub use clock::{Clock, MonotonicClock, Pause};
+pub use codes::{
+    CodeRecord, CodeState, NewCode, ResetStore, ResetUnitOfWork, VerificationStore,
+    VerificationUnitOfWork, WrongCode,
+};
 pub use email::{CodeEmail, EmailSender, EmailSenderError};
 pub use error::{
     AccountError, CommitError, ExecutionError, ProviderError, ProviderErrorKind, RepositoryError,
@@ -56,7 +63,7 @@ pub use security::{
 };
 pub use sessions::{
     CredentialReader, Credentials, LiveSession, RefreshUnitOfWork, Rotation, SessionEnding,
-    SessionQuery, SessionReader, SessionRecord, SessionStore, SessionToEnd,
+    SessionQuery, SessionReader, SessionRecord, SessionStart, SessionStore, SessionToEnd,
 };
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,

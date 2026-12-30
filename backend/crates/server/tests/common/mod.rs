@@ -41,6 +41,9 @@ const DATABASE: [&str; 6] = [
 /// 32 bytes that everybody can see here. For tests only.
 pub const SIGNING_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
+/// Another one, for the hashes of codes.
+pub const CODE_KEY: &str = "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
 /// As a value: the setting is not there at all.
 pub const NOT_SET: &str = "(not set)";
 
@@ -97,6 +100,7 @@ impl Running {
         // Enough to be valid. Tests with a database pass the real ones.
         server.env("DATABASE_PASSWORD", "test-value");
         server.env("ACCESS_TOKEN_SIGNING_KEY", SIGNING_KEY);
+        server.env("EMAIL_CODE_HMAC_KEY", CODE_KEY);
         for (name, value) in settings {
             match *value {
                 NOT_SET => server.env_remove(name),
