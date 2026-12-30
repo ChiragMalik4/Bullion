@@ -20,6 +20,7 @@
     "db:migrate": "node --env-file=.env backend/scripts/dev.mjs migrate",
     "db:prepare": "node --env-file=.env backend/scripts/dev.mjs prepare",
     "db:test": "node --env-file=.env backend/scripts/dev.mjs test",
+    "db:test:email": "node --env-file=.env backend/scripts/dev.mjs test-email",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "npm run lint --workspaces --if-present",

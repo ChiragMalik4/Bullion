@@ -1,7 +1,7 @@
 // Runs a backend program with the settings of .env, but only those that it needs. The
 // server therefore never receives the password of the migration role (ADR-0009).
 //
-//   node --env-file=.env backend/scripts/dev.mjs server | migrate | test | prepare [arguments]
+//   node --env-file=.env backend/scripts/dev.mjs server | migrate | test | test-email | prepare [arguments]
 //
 // Passwords are passed on in the environment, never as arguments.
 import { spawn, spawnSync } from 'node:child_process';
@@ -12,6 +12,8 @@ import { KEYS } from './auth-keys.mjs';
 const BACKEND = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const TESTS = ['--package', 'infrastructure', '--package', 'server', '--test', 'postgres'];
+
+const EMAIL = ['--features', 'dev-email'];
 
 /** What each command runs, and which passwords and keys it gets. */
 export const COMMANDS = {
@@ -26,6 +28,12 @@ export const COMMANDS = {
   },
   test: {
     cargo: ['test', '--locked', ...TESTS, '--', '--ignored'],
+    passwords: ['DATABASE_PASSWORD', 'MIGRATION_DATABASE_PASSWORD'],
+    url: 'bullion_test',
+  },
+  // What only a program with the development email adapter can do.
+  'test-email': {
+    cargo: ['test', '--locked', ...TESTS.slice(2), ...EMAIL, '--', '--ignored', 'codes::'],
     passwords: ['DATABASE_PASSWORD', 'MIGRATION_DATABASE_PASSWORD'],
     url: 'bullion_test',
   },

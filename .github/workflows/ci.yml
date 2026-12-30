@@ -208,6 +208,8 @@ jobs:
         run: npm run db:migrate && npm run db:migrate
       - name: Test with PostgreSQL
         run: npm run db:test
+      - name: Test the codes of emails with PostgreSQL
+        run: npm run db:test:email
       - name: Build
         working-directory: backend
         run: cargo build --workspace --release --locked
@@ -250,6 +252,9 @@ jobs:
           get=(curl --silent --show-error --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused)
           "${get[@]}" --fail http://127.0.0.1:8080/health | grep -qx '{"status":"ok"}'
           "${get[@]}" --fail http://127.0.0.1:8080/ready | grep -q '^{"status":"READY",'
+          # It has no way to send emails, and says so.
+          curl --silent --show-error --max-time 5 --json '{"email":"nobody@example.com"}' \
+            http://127.0.0.1:8080/api/v1/auth/password/forgot | grep -q '"code":"EMAIL_UNAVAILABLE"'
           # At most ten seconds after each change.
           becomes() {
             for _ in {1..10}; do

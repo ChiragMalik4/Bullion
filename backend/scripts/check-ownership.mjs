@@ -174,6 +174,41 @@ export const PROBES = [
     'let _: Arc<dyn AccountManagement> = self.sessions.clone();',
     WRONG_TYPE,
   ],
+
+  // Codes: each service can do the one thing its code is for, and nothing of an account.
+  ['A verification replaces a password', 'VERIFICATION', 'tx.replace_password();', NO_METHOD],
+  ['A verification ends a session', 'VERIFICATION', 'tx.end();', NO_METHOD],
+  ['A verification reaches an account', 'VERIFICATION', 'tx.store();', NO_METHOD],
+  [
+    'A verification converts its store to ResetStore',
+    'VERIFICATION_STORE',
+    'let _: Arc<dyn ResetStore> = self.store.clone();',
+    WRONG_TYPE,
+  ],
+  [
+    'A verification reads a password hash',
+    'VERIFICATION_STORE',
+    'self.store.find_credentials();',
+    NO_METHOD,
+  ],
+  ['A password reset verifies an address', 'PASSWORD_RESET', 'tx.confirm_address();', NO_METHOD],
+  ['A password reset starts a session', 'PASSWORD_RESET', 'tx.start();', NO_METHOD],
+  ['A password reset opens an account', 'PASSWORD_RESET', 'tx.new_account();', NO_METHOD],
+  [
+    'A password reset converts its store to SessionStore',
+    'PASSWORD_RESET_STORE',
+    'let _: Arc<dyn SessionStore> = self.store.clone();',
+    WRONG_TYPE,
+  ],
+  // The task owns the transaction, the email and the place (M6-6).
+  ['A request commits what it handed over', 'AFTER_HANDOVER', 'let _ = tx.commit().await;', MOVED],
+  [
+    'A request sends the email that it handed over',
+    'AFTER_HANDOVER',
+    'let _ = email.await;',
+    MOVED,
+  ],
+  ['A request uses its place twice', 'AFTER_HANDOVER', 'drop(place);', MOVED],
 ].map(([rule, place, code, error]) => ({ rule, place, code, error }));
 
 /**

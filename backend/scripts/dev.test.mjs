@@ -40,12 +40,14 @@ test('each command gets exactly what it needs', () => {
     PGOPTIONS: '-c x=y',
     MIGRATION_DATABASE_PASSWORD: 'migra:tion@',
   });
-  assert.deepEqual(environment('test', ENV), {
-    ...COMMON,
-    DATABASE_PASSWORD: 'application',
-    MIGRATION_DATABASE_PASSWORD: 'migra:tion@',
-    DATABASE_URL: url('bullion_test'),
-  });
+  for (const name of ['test', 'test-email']) {
+    assert.deepEqual(environment(name, ENV), {
+      ...COMMON,
+      DATABASE_PASSWORD: 'application',
+      MIGRATION_DATABASE_PASSWORD: 'migra:tion@',
+      DATABASE_URL: url('bullion_test'),
+    });
+  }
   assert.deepEqual(environment('prepare', ENV), {
     ...COMMON,
     DATABASE_URL: url('bullion_prepare'),
@@ -73,9 +75,16 @@ test('only the server needs the two keys, and the message says how to make them'
       assert.throws(() => environment('server', env), {
         message: `${key} is not set. Run \`npm run auth:keys\` once.`,
       });
-      for (const name of ['migrate', 'test', 'prepare']) environment(name, env);
+      for (const name of ['migrate', 'test', 'test-email', 'prepare']) environment(name, env);
     }
   }
+});
+
+test('only one command builds the development email adapter', () => {
+  const withEmail = Object.keys(COMMANDS).filter((name) =>
+    COMMANDS[name].cargo.includes('dev-email'),
+  );
+  assert.deepEqual(withEmail, ['test-email']);
 });
 
 test('no password is an argument', () => {
