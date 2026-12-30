@@ -142,6 +142,34 @@ async fn a_user_registers_and_is_still_signed_in_after_a_restart(pool: PgPool) {
     db.unused().await;
 }
 
+/// Nobody is asked again, and the record of what they accepted stays (M6-14).
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn a_user_of_an_earlier_notice_still_signs_in(pool: PgPool) {
+    let db = Db::new(pool);
+    let server = db.start(&[]);
+    let mut request = registration("asha@example.com");
+    request["notice_version"] = json!("draft-2");
+    let reply = post(server.address(), "/api/v1/auth/register", &request);
+    assert_code(&reply, 422, "VALIDATION_FAILED");
+    let expected = json!([{ "field": "notice_version", "code": "NOT_CURRENT" }]);
+    assert_eq!(body(&reply)["errors"], expected);
+    assert!(db.column(USERS).await.is_empty());
+
+    registered(&server, "asha@example.com");
+    db.run("UPDATE users SET notice_version = 'draft-2', notice_accepted_at = '2026-12-30 10:00Z'")
+        .await;
+    let record = "SELECT concat_ws(' ', notice_version, notice_accepted_at) FROM users";
+    let before = db.column(record).await;
+    assert!(before[0].starts_with("draft-2 2026-12-30"), "{before:?}");
+    let login = json!({ "email": "asha@example.com", "password": PASSWORD });
+    let reply = post(server.address(), "/api/v1/auth/login", &login);
+    assert_eq!(status(&reply), 200, "{reply}");
+    assert_eq!(db.column(record).await, before);
+    server.kill();
+    db.unused().await;
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "needs PostgreSQL"]
 async fn of_eight_registrations_at_once_one_succeeds(pool: PgPool) {

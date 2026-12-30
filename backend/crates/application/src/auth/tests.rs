@@ -290,6 +290,54 @@ async fn every_wrong_field_is_reported_at_once_and_nothing_is_done() {
     assert_eq!(f.begun(), 0);
 }
 
+/// Must never be asked.
+struct NoHasher;
+
+#[async_trait]
+impl PasswordHasher for NoHasher {
+    async fn hash(&self, _: Password) -> Result<PasswordHash, PasswordHasherError> {
+        panic!("a password was hashed")
+    }
+
+    async fn verify(
+        &self,
+        _: Password,
+        _: Option<PasswordHash>,
+    ) -> Result<PasswordCheck, PasswordHasherError> {
+        panic!("a password was compared")
+    }
+}
+
+/// Exactly the current draft, before anything is hashed or the database is asked. So the answer
+/// is the same for an address that is registered already (M6-14).
+#[tokio::test(start_paused = true)]
+async fn only_the_current_notice_is_accepted() {
+    use FieldProblem::{NotCurrent, Required};
+
+    assert_eq!(NOTICE_VERSION, "draft-3");
+    let f = Fixture::with(Arc::new(NoHasher), Arc::new(SequentialSecrets::default()));
+    for (version, problem) in [
+        (Some("draft-2"), NotCurrent),
+        (Some("draft-1"), NotCurrent),
+        (Some("Draft-3"), NotCurrent),
+        (Some("draft-3 "), NotCurrent),
+        (Some("draft-4"), NotCurrent),
+        (Some(""), NotCurrent),
+        (None, Required),
+    ] {
+        let mut request = request("asha@example.com");
+        request.notice_version = version.map(str::to_owned);
+        let error = f.registration.register(request, "req_test").await;
+        let found = problems(&error.unwrap_err());
+        assert_eq!(
+            found,
+            [(RequestField::NoticeVersion, problem)],
+            "{version:?}"
+        );
+    }
+    assert_eq!(f.begun(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn name_and_device_label_are_optional() {
     let f = Fixture::new();

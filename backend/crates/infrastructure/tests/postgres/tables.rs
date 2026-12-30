@@ -14,7 +14,7 @@ const FOREIGN_KEY: &str = "23503";
 const STORED: &str = "
     INSERT INTO users VALUES
         (uuid(1), 'Asha@example.com', NULL, '$argon2id$x', 'Asha', now(), 'draft-1', now(), now()),
-        (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-1', now(), now());
+        (uuid(2), 'ravi@example.com', NULL, '$argon2id$x', NULL, now(), 'draft-2', now(), now());
     INSERT INTO auth_sessions VALUES
         (uuid(1), uuid(1), now(), now() + interval '1 day', 'Pixel 9', now(), NULL, NULL),
         (uuid(2), uuid(1), now(), now() + interval '1 day', NULL, now(), now(), 'LOGOUT');
