@@ -64,6 +64,18 @@ pub const EMAILS: [Limit; 3] = [
     limit(10, Duration::hours(24)),
 ];
 
+/// Emails for a reset of one user that one network can cause, and wrong codes that it can enter:
+/// half of what the user has in a day, so that one network cannot use up all of it (M6-1).
+pub const RESET_EMAILS_PER_NETWORK: Limit = limit(5, Duration::hours(24));
+pub const WRONG_RESET_CODES_PER_NETWORK: Limit = limit(10, Duration::hours(24));
+
+/// Tasks in the background, whether they wait, run or have only been announced.
+pub const BACKGROUND_PLACES: usize = 100;
+/// How many of them work at the same time. A commit does not wait for this.
+pub const BACKGROUND_AT_ONCE: usize = 4;
+/// How long sending one email may take.
+pub const EMAIL_SENDING_LIMIT: Duration = Duration::seconds(10);
+
 /// Requests to the authentication endpoints from one network.
 pub const AUTH_REQUESTS: Limit = limit(10, Duration::minutes(1));
 /// All other requests of one user.
@@ -87,6 +99,8 @@ pub const LOGINS_WAITING: usize = 100;
 /// The most keys that one table of the rate limiter remembers.
 pub const LIMITER_KEYS_PER_NETWORK_OR_EMAIL: usize = 50_000;
 pub const LIMITER_KEYS_PER_USER: usize = 10_000;
+/// Pairs of a user and a network, in each table for resets.
+pub const LIMITER_KEYS_PER_RESET: usize = 20_000;
 /// While a table is full, all new keys together get this many times the limit of one.
 pub const LIMITER_SHARED_FACTOR: usize = 10;
 /// The memory of the whole rate limiter, with every table full.
@@ -115,6 +129,10 @@ mod tests {
         let seconds = |limit: Limit| (limit.count, limit.period.whole_seconds());
         assert_eq!(WRONG_CODES.map(seconds), [(5, 900), (20, 86_400)]);
         assert_eq!(EMAILS.map(seconds), [(1, 60), (3, 3_600), (10, 86_400)]);
+        assert_eq!(seconds(RESET_EMAILS_PER_NETWORK), (5, 86_400));
+        assert_eq!(seconds(WRONG_RESET_CODES_PER_NETWORK), (10, 86_400));
+        assert_eq!((BACKGROUND_PLACES, BACKGROUND_AT_ONCE), (100, 4));
+        assert_eq!(EMAIL_SENDING_LIMIT.whole_seconds(), 10);
         assert_eq!(seconds(AUTH_REQUESTS), (10, 60));
         assert_eq!(seconds(USER_REQUESTS), (300, 60));
         assert_eq!(seconds(LOGIN_FAILURES_PER_EMAIL_AND_NETWORK), (5, 900));
@@ -125,6 +143,7 @@ mod tests {
         assert_eq!(LOGINS_WAITING, 100);
         assert_eq!(LIMITER_KEYS_PER_NETWORK_OR_EMAIL, 50_000);
         assert_eq!(LIMITER_KEYS_PER_USER, 10_000);
+        assert_eq!(LIMITER_KEYS_PER_RESET, 20_000);
         assert_eq!(LIMITER_SHARED_FACTOR, 10);
         assert_eq!(LIMITER_MAX_BYTES, 268_435_456);
     }

@@ -26,9 +26,9 @@ pub use accounts::{
 pub use error::DomainError;
 pub use identity::{FIRST_WATCHLIST_NAME, NOTICE_VERSION, UserName};
 pub use ids::{
-    AccountId, AuditEntryId, ClientOrderId, CompanyId, InstrumentId, LedgerEntryId, OrderEventId,
-    OrderId, PortfolioId, RefreshTokenId, SecurityId, SessionId, TokenId, TradeId, UserId,
-    WatchlistId,
+    AccountId, AuditEntryId, ClientOrderId, CompanyId, EmailCodeId, InstrumentId, LedgerEntryId,
+    OrderEventId, OrderId, PortfolioId, RefreshTokenId, SecurityId, SessionId, TokenId, TradeId,
+    UserId, WatchlistId, WrongCodeId,
 };
 pub use market::{
     Candle, CandleSeries, Candles, Depth, DepthBook, DepthLevel, DepthUpdate, Freshness,
@@ -48,9 +48,9 @@ pub use reference::{
 };
 pub use rounding::RoundingMode;
 pub use security::{
-    AccessClaims, AccessToken, ActiveCode, CodeHash, CodeHistory, CodePurpose, CodeSubject,
-    EmailAddress, EmailCode, Password, PasswordError, PasswordHash, RefreshToken, RefreshTokenHash,
-    next_email_allowed_at, policy,
+    AccessClaims, AccessToken, ActiveCode, CodeDecision, CodeHash, CodeHistory, CodePurpose,
+    CodeSubject, EMAILS_THAT_COUNT, EmailAddress, EmailCode, Password, PasswordError, PasswordHash,
+    RefreshToken, RefreshTokenHash, next_email_allowed_at, policy,
 };
 pub use sessions::{DeviceLabel, RefreshDecision, RefreshState, SessionEndReason, SessionPosition};
 pub use text::{ChargeScheduleVersion, CompanyKey, DisplayName, ProviderKey, Symbol};

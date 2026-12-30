@@ -79,6 +79,17 @@ pub struct ActiveCode {
     pub issued_at: OffsetDateTime,
 }
 
+/// What happens to a code that somebody entered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeDecision {
+    /// It was right and is used up.
+    Accept,
+    /// It was compared and is wrong. The attempt must be stored before anybody is told.
+    CountAsWrong,
+    /// No code can be right now, so nothing was compared and nothing is stored.
+    Refuse,
+}
+
 /// The codes of one user for one purpose.
 ///
 /// The wrong attempts belong to the user and the purpose, not to a code, so a replacement
@@ -90,6 +101,9 @@ pub struct CodeHistory {
 }
 
 impl CodeHistory {
+    /// How many of the latest wrong attempts decide everything. Older ones need not be read.
+    pub const WRONG_THAT_COUNT: usize = most(&WRONG_CODES);
+
     pub const fn from_stored(active: Option<ActiveCode>, wrong: Vec<OffsetDateTime>) -> Self {
         Self { active, wrong }
     }
@@ -121,23 +135,37 @@ impl CodeHistory {
     }
 
     /// Records an attempt. `matches` is the answer of the `CodeHasher` for the
-    /// [`candidate`](Self::candidate) of the same moment. True means that the code was right
-    /// and is now used up. False never says why.
-    pub fn attempt(&mut self, matches: bool, now: OffsetDateTime) -> bool {
+    /// [`candidate`](Self::candidate) of the same moment.
+    pub fn attempt(&mut self, matches: bool, now: OffsetDateTime) -> CodeDecision {
         // Without a candidate nothing can be guessed, so nothing is counted either.
         if self.candidate(now).is_none() {
-            return false;
+            return CodeDecision::Refuse;
         }
         if matches {
             self.active = None;
-            return true;
+            return CodeDecision::Accept;
         }
         let longest = WRONG_CODES.map(|limit| limit.period).into_iter().max();
         let still_counts = |at: &OffsetDateTime| longest.is_some_and(|period| now < *at + period);
         self.wrong.retain(still_counts);
         self.wrong.push(now);
-        false
+        CodeDecision::CountAsWrong
     }
+}
+
+/// How many of the latest emails to an address decide whether another one may be sent.
+pub const EMAILS_THAT_COUNT: usize = most(&EMAILS);
+
+/// The largest number that one of the limits allows.
+const fn most(limits: &[Limit]) -> usize {
+    let (mut most, mut index) = (0, 0);
+    while index < limits.len() {
+        if limits[index].count > most {
+            most = limits[index].count;
+        }
+        index += 1;
+    }
+    most
 }
 
 /// When the next email may go to an address that got emails at these times, or `None` if one
@@ -171,6 +199,7 @@ fn next_allowed_at(
 mod tests {
     use time::Duration;
 
+    use super::CodeDecision::{Accept, CountAsWrong, Refuse};
     use super::*;
 
     const START: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
@@ -219,10 +248,11 @@ mod tests {
         let mut history = with_code(START);
         let last = START + Duration::minutes(10) - MICRO;
         assert!(history.candidate(START + Duration::minutes(10)).is_none());
-        assert!(!history.clone().attempt(true, START + Duration::minutes(10)));
-        assert!(history.attempt(true, last));
+        let late = START + Duration::minutes(10);
+        assert_eq!(history.clone().attempt(true, late), Refuse);
+        assert_eq!(history.attempt(true, last), Accept);
         assert!(history.active().is_none());
-        assert!(!history.attempt(true, last));
+        assert_eq!(history.attempt(true, last), Refuse);
     }
 
     #[test]
@@ -237,19 +267,21 @@ mod tests {
     fn a_replacement_does_not_reset_the_wrong_attempts() {
         let mut history = with_code(START);
         for _ in 0..4 {
-            assert!(!history.attempt(false, START));
+            assert_eq!(history.attempt(false, START), CountAsWrong);
         }
         history.issue(hash(2), START);
         assert!(history.candidate(START).is_some());
-        assert!(!history.attempt(false, START));
+        assert_eq!(history.attempt(false, START), CountAsWrong);
         // Now even the right code is refused, and so is that of another replacement.
-        assert!(!history.attempt(true, START));
+        assert_eq!(history.attempt(true, START), Refuse);
         let last = START + Duration::minutes(15) - MICRO;
         history.issue(hash(3), last);
-        assert!(!history.attempt(true, last));
+        assert_eq!(history.attempt(true, last), Refuse);
+        assert_eq!(history.attempt(false, last), Refuse);
         // What is refused anyway does not count.
         assert_eq!(history.wrong_attempts().len(), 5);
-        assert!(history.attempt(true, START + Duration::minutes(15)));
+        let again = START + Duration::minutes(15);
+        assert_eq!(history.attempt(true, again), Accept);
     }
 
     #[test]
@@ -281,10 +313,34 @@ mod tests {
     fn an_attempt_without_an_active_code_does_not_count() {
         let mut history = CodeHistory::default();
         for _ in 0..100 {
-            assert!(!history.attempt(true, START));
-            assert!(!history.attempt(false, START));
+            assert_eq!(history.attempt(true, START), Refuse);
+            assert_eq!(history.attempt(false, START), Refuse);
         }
         assert!(history.wrong_attempts().is_empty());
+    }
+
+    #[test]
+    fn older_events_than_those_that_count_change_nothing() {
+        assert_eq!((CodeHistory::WRONG_THAT_COUNT, EMAILS_THAT_COUNT), (20, 10));
+        // One event in 40 minutes for two days, asked about at every minute after them.
+        let events: Vec<_> = (0..72).map(|n| START + Duration::minutes(40 * n)).collect();
+        let last = events[events.len() - 1];
+        let latest = |count: usize| events[events.len() - count..].to_vec();
+        for minute in 0..1_500 {
+            let now = last + Duration::minutes(minute);
+            let can_guess = |wrong| {
+                let mut history = CodeHistory::from_stored(None, wrong);
+                history.issue(hash(1), now);
+                history.candidate(now).is_some()
+            };
+            let wrong = latest(CodeHistory::WRONG_THAT_COUNT);
+            assert_eq!(can_guess(events.clone()), can_guess(wrong));
+            let emails = latest(EMAILS_THAT_COUNT);
+            assert_eq!(
+                next_email_allowed_at(&events, now),
+                next_email_allowed_at(&emails, now)
+            );
+        }
     }
 
     #[test]

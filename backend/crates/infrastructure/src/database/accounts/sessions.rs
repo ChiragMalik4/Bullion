@@ -43,6 +43,7 @@ const fn reason_name(reason: SessionEndReason) -> &'static str {
         SessionEndReason::Logout => "LOGOUT",
         SessionEndReason::UserRevoked => "USER_REVOKED",
         SessionEndReason::TokenReuse => "TOKEN_REUSE",
+        SessionEndReason::PasswordReset => "PASSWORD_RESET",
     }
 }
 
@@ -50,6 +51,7 @@ const fn action(reason: SessionEndReason) -> &'static str {
     match reason {
         SessionEndReason::Logout | SessionEndReason::UserRevoked => "SESSION_REVOKED",
         SessionEndReason::TokenReuse => "REFRESH_TOKEN_REUSE_DETECTED",
+        SessionEndReason::PasswordReset => "PASSWORD_RESET",
     }
 }
 

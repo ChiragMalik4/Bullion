@@ -18,6 +18,7 @@ use crate::ports::{
 use crate::test_support::contracts::{StoredSession, StoredToken};
 
 pub(super) const REVOKED: &str = "SESSION_REVOKED";
+pub(super) const PASSWORD_RESET: &str = "PASSWORD_RESET";
 pub(super) const REUSED: &str = "REFRESH_TOKEN_REUSE_DETECTED";
 
 impl StoredSession {
@@ -48,6 +49,7 @@ impl StoredSession {
         let action = match reason {
             SessionEndReason::TokenReuse => REUSED,
             SessionEndReason::Logout | SessionEndReason::UserRevoked => REVOKED,
+            SessionEndReason::PasswordReset => PASSWORD_RESET,
         };
         self.records.push((action.to_owned(), record.clone()));
     }
