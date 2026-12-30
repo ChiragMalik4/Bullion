@@ -17,11 +17,12 @@ mod settlement;
 pub mod test_support;
 
 pub use auth::{
-    AuthenticationService, Caller, CodePorts, FieldError, FieldProblem, LoginError, LoginPorts,
-    LoginRequest, LoginService, ProfileError, ProfileService, Registered, RegistrationError,
-    RegistrationPorts, RegistrationRequest, RegistrationService, RequestField, SessionError,
+    AuthenticationService, Caller, CodePorts, EmailVerificationService, FieldError, FieldProblem,
+    LoginError, LoginPorts, LoginRequest, LoginService, PasswordResetService, ProfileError,
+    ProfileService, Registered, RegistrationError, RegistrationPorts, RegistrationRequest,
+    RegistrationService, RequestField, ResetError, ResetPorts, ResetRequest, SessionError,
     SessionPage, SessionPorts, SessionService, SessionSummary, SessionTokens, SignedIn,
-    Unauthenticated, UserProfile,
+    Unauthenticated, UserProfile, VerificationError, VerificationPorts,
 };
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,
@@ -33,7 +34,7 @@ pub use capabilities::{
 pub use data_mode::{DataModeViolation, DataSources, Feed, MarketDataMode, check_data_mode};
 pub use features::{Feature, FeatureReport, FeatureStatus, ProviderCapabilities, feature_report};
 pub use providers::{ApprovalError, ApprovedProviders, Providers};
-pub use rate_limit::{ClientNetwork, LoginAttempt, RateLimiter, TooMany};
+pub use rate_limit::{ClientNetwork, CountedReset, LoginAttempt, RateLimiter, ResetEvent, TooMany};
 pub use readiness::{Readiness, ReadinessService};
 pub use request_ids::RequestIdService;
 pub use settlement::SettlementAccess;

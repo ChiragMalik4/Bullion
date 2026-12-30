@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use application::ports::{
-    PasswordCheck, PasswordHasher, PasswordHasherError, RepositoryError, UserReader as _,
+    Background, PasswordCheck, PasswordHasher, PasswordHasherError, RepositoryError,
+    UserReader as _,
 };
 use application::test_support::fakes::{
     FakeAccessTokens, FakeCodeHasher, FakeExecutionProvider, FakeHistoricalProvider,
@@ -44,7 +45,7 @@ const NOBODY: &str = "0 0 0 0 0 0 0 0 0";
 const ONE_USER: &str = "1 1 1 1 1 1 1 1 1";
 
 /// The real one is tested without a database, and with the real server.
-struct Constant;
+pub struct Constant;
 
 #[async_trait]
 impl PasswordHasher for Constant {
@@ -62,13 +63,15 @@ impl PasswordHasher for Constant {
 }
 
 fn service(database: &Database, limits: AccountLimits) -> RegistrationService {
-    service_with(database, limits, Arc::new(RecordingEmails::default()))
+    let background = Arc::new(TokioBackground::default());
+    service_with(database, limits, Arc::default(), background)
 }
 
-fn service_with(
+pub fn service_with(
     database: &Database,
     limits: AccountLimits,
     emails: Arc<RecordingEmails>,
+    background: Arc<dyn Background>,
 ) -> RegistrationService {
     let (clock, ids) = (Arc::new(SystemClock), Arc::new(UuidV7Generator));
     let accounts = Arc::new(database.accounts(limits));
@@ -86,7 +89,7 @@ fn service_with(
         secrets: Arc::new(SystemSecrets),
         ids: ids.clone(),
         sender: Some(emails),
-        background: Arc::new(TokioBackground::default()),
+        background,
     };
     let ports = RegistrationPorts {
         transactions: accounts,
@@ -100,7 +103,7 @@ fn service_with(
     RegistrationService::new(&approved.ok().unwrap(), ports)
 }
 
-async fn register(
+pub async fn register(
     service: &RegistrationService,
     email: &str,
 ) -> Result<Registered, RegistrationError> {
@@ -262,7 +265,9 @@ async fn a_line_lost_during_the_commit_is_never_a_success_or_a_repetition(pool: 
     let access = Access::new(&pool);
     let relay = Relay::to(&access.port.to_string());
     let database = access.connect_at(relay.port.parse().unwrap()).await;
-    let service = service(&database, LIMITS);
+    let emails = Arc::new(RecordingEmails::default());
+    let background = Arc::new(TokioBackground::default());
+    let service = service_with(&database, LIMITS, emails.clone(), background);
     for (line, rows) in [(Line::LosesCommit, NOBODY), (Line::LosesAnswer, ONE_USER)] {
         relay.set(line);
         let error = register(&service, ADDRESS).await.unwrap_err();
@@ -271,6 +276,7 @@ async fn a_line_lost_during_the_commit_is_never_a_success_or_a_repetition(pool: 
         // Longer than a repetition would take.
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(column(&pool, ROWS).await, [rows], "{line:?}");
+        assert!(emails.sent().is_empty(), "{line:?}");
         relay.set(Line::Works);
     }
     let again = register(&service, ADDRESS).await.unwrap_err();

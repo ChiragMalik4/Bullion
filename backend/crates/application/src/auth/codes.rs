@@ -2,12 +2,15 @@
 
 use std::sync::Arc;
 
-use domain::{CodePurpose, CodeSubject, EmailAddress, EmailCodeId, UserId};
+use domain::{
+    AuditEntryId, CodeDecision, CodeHistory, CodePurpose, CodeSubject, EmailAddress, EmailCode,
+    EmailCodeId, UserId, WrongCodeId,
+};
 use time::OffsetDateTime;
 
 use crate::ports::{
-    Background, BackgroundPlace, CodeEmail, CodeHasher, CommitError, Delivery, EmailSender,
-    IdGenerator, NewCode, SecretError, SecretGenerator, Work,
+    Background, BackgroundPlace, CodeEmail, CodeHasher, CodeRecord, CommitError, Delivery,
+    EmailSender, IdGenerator, NewCode, SecretError, SecretGenerator, Work, WrongCode,
 };
 
 /// Makes codes and sends them in the background.
@@ -43,6 +46,34 @@ impl CodePorts {
         let place = self.background.reserve(request_id);
         let place = place.ok_or(CannotSend::Busy)?;
         Ok(Reserved { place, sender })
+    }
+
+    /// Compares a code with what is stored. Without a usable code, this does the same work for
+    /// nothing. Whoever calls it has locked the user and stores what follows from it.
+    pub(super) fn decide(
+        &self,
+        subject: CodeSubject,
+        code: &EmailCode,
+        history: &CodeHistory,
+        now: OffsetDateTime,
+    ) -> CodeDecision {
+        let is_right = self.hasher.matches(subject, code, history.candidate(now));
+        history.clone().attempt(is_right, now)
+    }
+
+    pub(super) fn wrong(&self, now: OffsetDateTime) -> WrongCode {
+        WrongCode {
+            id: WrongCodeId::from_uuid(self.ids.new_id()),
+            attempted_at: now,
+        }
+    }
+
+    pub(super) fn record(&self, request_id: &str, now: OffsetDateTime) -> CodeRecord {
+        CodeRecord {
+            id: AuditEntryId::from_uuid(self.ids.new_id()),
+            request_id: request_id.to_owned(),
+            created_at: now,
+        }
     }
 
     pub(super) fn prepare(

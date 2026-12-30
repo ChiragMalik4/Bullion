@@ -23,6 +23,10 @@ pub enum Line {
     LosesAnswer,
     /// The COMMIT is on its way to PostgreSQL.
     AwaitsAnswer,
+    /// PostgreSQL gets the first COMMIT, but its answer waits until the state changes.
+    HoldsAnswer,
+    /// The COMMIT has been passed on, and the answer waits.
+    Held,
 }
 
 /// How SQLx sends it: as a simple query.
@@ -151,6 +155,10 @@ fn pass_on(
             while *state.lock().unwrap() == Line::Silent {
                 thread::sleep(Duration::from_millis(50));
             }
+            let has_answer = !is_from_client && matches!(read, Ok(count) if count > 0);
+            while has_answer && *state.lock().unwrap() == Line::Held {
+                thread::sleep(Duration::from_millis(10));
+            }
             // The connection may have been lost, too, and even closed because of that.
             if lost.contains(number) && !matches!(read, Ok(0)) {
                 continue;
@@ -182,6 +190,7 @@ fn arrives(bytes: &[u8], line: &mut Line) -> bool {
     match *line {
         Line::LosesCommit if commit => *line = Line::Closed,
         Line::LosesAnswer if commit => *line = Line::AwaitsAnswer,
+        Line::HoldsAnswer if commit => *line = Line::Held,
         // Only the answer can follow.
         Line::AwaitsAnswer if !bytes.is_empty() => *line = Line::Closed,
         _ => {}

@@ -7,9 +7,11 @@ mod issue;
 mod login;
 mod profile;
 mod registration;
+mod reset;
 mod sessions;
 #[cfg(test)]
 mod tests;
+mod verification;
 
 pub use access::{AuthenticationService, Caller, Unauthenticated};
 pub use codes::CodePorts;
@@ -20,4 +22,6 @@ pub use profile::{ProfileError, ProfileService, UserProfile};
 pub use registration::{
     Registered, RegistrationError, RegistrationPorts, RegistrationRequest, RegistrationService,
 };
+pub use reset::{PasswordResetService, ResetError, ResetPorts, ResetRequest};
 pub use sessions::{SessionError, SessionPage, SessionPorts, SessionService, SessionSummary};
+pub use verification::{EmailVerificationService, VerificationError, VerificationPorts};

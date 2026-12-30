@@ -226,6 +226,8 @@ impl From<FieldError> for InvalidField {
             RequestField::AdultDeclaration => "adult_declaration",
             RequestField::NoticeVersion => "notice_version",
             RequestField::DeviceLabel => "device_label",
+            RequestField::Code => "code",
+            RequestField::NewPassword => "new_password",
         };
         let code = match error.problem {
             FieldProblem::Required => InvalidFieldCode::Required,

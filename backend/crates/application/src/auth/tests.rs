@@ -1,6 +1,9 @@
+mod codes;
 mod login;
 mod recorder;
+mod reset;
 mod sessions;
+mod verification;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -62,7 +65,6 @@ struct Fixture {
     emails: Arc<RecordingEmails>,
     background: FakeBackground,
     steered: SteeredBackground,
-    #[expect(dead_code, reason = "verification and reset use them")]
     codes: CodePorts,
     registration: RegistrationService,
 }

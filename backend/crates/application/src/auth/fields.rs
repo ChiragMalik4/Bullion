@@ -1,6 +1,6 @@
 //! The fields of a request, checked together so that every wrong one is reported at once.
 
-use domain::{DeviceLabel, DomainError, EmailAddress};
+use domain::{DeviceLabel, DomainError, EmailAddress, EmailCode, Password, PasswordError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestField {
@@ -10,6 +10,8 @@ pub enum RequestField {
     AdultDeclaration,
     NoticeVersion,
     DeviceLabel,
+    Code,
+    NewPassword,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,32 @@ impl Wrong {
             .and_then(|text| EmailAddress::parse(text).map_err(|_| FieldProblem::Invalid));
         email
             .map_err(|problem| self.add(RequestField::Email, problem))
+            .ok()
+    }
+
+    /// A password that somebody chooses, with the whole policy. `email` must not be part of it.
+    pub fn new_password(
+        &mut self,
+        field: RequestField,
+        text: Option<&str>,
+        email: Option<&EmailAddress>,
+    ) -> Option<Password> {
+        let password = match text {
+            None => Err(FieldProblem::Required),
+            Some(text) => Password::choose(text, email).map_err(|error| match error {
+                PasswordError::TooShort => FieldProblem::TooShort,
+                PasswordError::TooLong => FieldProblem::TooLong,
+                PasswordError::TooCommon => FieldProblem::TooCommon,
+            }),
+        };
+        password.map_err(|problem| self.add(field, problem)).ok()
+    }
+
+    pub fn code(&mut self, text: Option<&str>) -> Option<EmailCode> {
+        let code = text
+            .ok_or(FieldProblem::Required)
+            .and_then(|text| EmailCode::parse(text).map_err(|_| FieldProblem::Invalid));
+        code.map_err(|problem| self.add(RequestField::Code, problem))
             .ok()
     }
 

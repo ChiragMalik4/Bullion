@@ -1,7 +1,7 @@
 //! Fast and predictable stand-ins. They protect nothing.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -199,10 +199,15 @@ impl CodeHasher for FakeCodeHasher {
 #[derive(Debug, Default)]
 pub struct RecordingEmails {
     sent: Mutex<Vec<CodeEmail>>,
-    pub is_broken: bool,
+    is_broken: AtomicBool,
 }
 
 impl RecordingEmails {
+    /// Whether it refuses from now on.
+    pub fn set_broken(&self, is_broken: bool) {
+        self.is_broken.store(is_broken, Ordering::Relaxed);
+    }
+
     /// Everything since the last call.
     pub fn take(&self) -> Vec<CodeEmail> {
         std::mem::take(&mut *lock(&self.sent))
@@ -216,7 +221,7 @@ impl RecordingEmails {
 #[async_trait]
 impl EmailSender for RecordingEmails {
     async fn send_code(&self, email: &CodeEmail) -> Result<(), EmailSenderError> {
-        if self.is_broken {
+        if self.is_broken.load(Ordering::Relaxed) {
             return Err(EmailSenderError);
         }
         lock(&self.sent).push(email.clone());
@@ -268,7 +273,7 @@ mod tests {
         let shown = format!("{emails:?}");
         assert!(!shown.contains("4711") && !shown.contains("asha"));
         let broken = RecordingEmails {
-            is_broken: true,
+            is_broken: true.into(),
             ..Default::default()
         };
         assert_eq!(broken.send_code(&email).await, Err(EmailSenderError));

@@ -148,7 +148,7 @@ fn new_id() -> Uuid {
     UuidV7Generator.new_id()
 }
 
-fn new_session(second: i64) -> (NewSession, RefreshToken) {
+pub fn new_session(second: i64) -> (NewSession, RefreshToken) {
     let token = SystemSecrets.refresh_token().unwrap();
     let session = NewSession {
         id: SessionId::from_uuid(new_id()),

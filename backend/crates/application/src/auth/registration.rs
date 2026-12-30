@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use domain::{
     AccountId, AuditEntryId, CodePurpose, DeviceLabel, EmailAddress, FIRST_WATCHLIST_NAME,
-    INITIAL_CAPITAL, NOTICE_VERSION, Password, PasswordError, UserId, UserName, WatchlistId,
+    INITIAL_CAPITAL, NOTICE_VERSION, Password, UserId, UserName, WatchlistId,
 };
 use tracing::error;
 
@@ -251,20 +251,13 @@ fn failed(step: &'static str, reason: impl std::error::Error) -> RegistrationErr
 
 /// Checks every field, also after the first wrong one.
 fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
-    use FieldProblem::{MustBeTrue, NotCurrent, Required, TooCommon, TooLong, TooShort};
+    use FieldProblem::{MustBeTrue, NotCurrent, Required};
     use RequestField::{AdultDeclaration, DisplayName, NoticeVersion};
 
     let mut wrong = Wrong::default();
     let email = wrong.email(request.email.as_deref());
-    let password = match request.password {
-        None => Err(Required),
-        Some(text) => Password::choose(&text, email.as_ref()).map_err(|error| match error {
-            PasswordError::TooShort => TooShort,
-            PasswordError::TooLong => TooLong,
-            PasswordError::TooCommon => TooCommon,
-        }),
-    };
-    let password = password.map_err(|problem| wrong.add(RequestField::Password, problem));
+    let password = request.password.as_deref();
+    let password = wrong.new_password(RequestField::Password, password, email.as_ref());
     let name = request.display_name.as_deref();
     let name = wrong.optional(DisplayName, name, UserName::parse);
     match request.adult_declaration {
@@ -279,7 +272,7 @@ fn check(request: RegistrationRequest) -> Result<Valid, Vec<FieldError>> {
     }
     let device_label = wrong.device_label(request.device_label.as_deref());
     match (email, password) {
-        (Some(email), Ok(password)) if wrong.0.is_empty() => Ok(Valid {
+        (Some(email), Some(password)) if wrong.0.is_empty() => Ok(Valid {
             email,
             password,
             name,
