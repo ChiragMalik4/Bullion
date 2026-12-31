@@ -24,7 +24,7 @@ use self::reading::Reads;
 
 pub use accounts::{
     AccountLimits, PostgresAccounts, PostgresCodes, PostgresCredentials, PostgresDeletion,
-    PostgresSessions, PostgresUsers,
+    PostgresOwnCredentials, PostgresSessions, PostgresUsers,
 };
 pub use error::DatabaseError;
 pub use schema::{MigrationError, SchemaProblem, migrate};

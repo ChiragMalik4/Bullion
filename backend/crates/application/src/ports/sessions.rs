@@ -8,14 +8,14 @@ use time::OffsetDateTime;
 use super::{CommitError, NewSession, RepositoryError, SessionStoreError, UnitOfWorkError};
 use crate::UserProfile;
 
-/// A user together with what a login has to compare.
+/// A user together with the hash that a password has to be compared with.
 #[derive(Debug, Clone)]
 pub struct Credentials {
     pub user: UserProfile,
     pub password_hash: PasswordHash,
 }
 
-/// The only port that returns a password hash. Only `LoginService` may receive it.
+/// Finds a password hash for a login. Only `LoginService` may receive it.
 #[async_trait]
 pub trait CredentialReader: Send + Sync {
     /// Finds the user of an address, in whatever case it is written.
@@ -23,6 +23,13 @@ pub trait CredentialReader: Send + Sync {
         &self,
         email: &EmailAddress,
     ) -> Result<Option<Credentials>, RepositoryError>;
+}
+
+/// Finds the password hash of the user who sends the request, and of nobody by their address.
+/// Only `UserDeletionService` may receive it, and gives it only the ID of a verified token.
+#[async_trait]
+pub trait OwnCredentialReader: Send + Sync {
+    async fn find_own(&self, user_id: UserId) -> Result<Option<Credentials>, RepositoryError>;
 }
 
 /// The audit entry of a session that ends before it expires.

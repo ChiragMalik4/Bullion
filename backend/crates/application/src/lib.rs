@@ -17,12 +17,13 @@ mod settlement;
 pub mod test_support;
 
 pub use auth::{
-    AuthenticationService, Caller, CodePorts, EmailVerificationService, FieldError, FieldProblem,
-    LoginError, LoginPorts, LoginRequest, LoginService, PasswordResetService, ProfileError,
-    ProfileService, Registered, RegistrationError, RegistrationPorts, RegistrationRequest,
-    RegistrationService, RequestField, ResetError, ResetPorts, ResetRequest, SessionError,
-    SessionPage, SessionPorts, SessionService, SessionSummary, SessionTokens, SignedIn,
-    Unauthenticated, UserProfile, VerificationError, VerificationPorts,
+    AuthenticationService, Caller, CodePorts, DeletionError, DeletionPorts,
+    EmailVerificationService, FieldError, FieldProblem, LoginError, LoginPorts, LoginRequest,
+    LoginService, PasswordResetService, ProfileError, ProfileService, Registered,
+    RegistrationError, RegistrationPorts, RegistrationRequest, RegistrationService, RequestField,
+    ResetError, ResetPorts, ResetRequest, SessionError, SessionPage, SessionPorts, SessionService,
+    SessionSummary, SessionTokens, SignedIn, Unauthenticated, UserDeletionService, UserProfile,
+    VerificationError, VerificationPorts,
 };
 pub use capabilities::{
     AccountCapabilities, AccountFeatures, AccountKind, Capability, Currency, DataKind,

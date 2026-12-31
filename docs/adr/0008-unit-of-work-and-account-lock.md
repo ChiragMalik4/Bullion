@@ -161,7 +161,7 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 - It exists only with the session already locked, and its operations name no session, so they cannot reach another one.
 - `SessionStore::start` (login) and `end` (logout, ending a session) are one complete transaction each. `end` locks the caller's session and the chosen one in the order of their IDs, so two devices can end each other without a deadlock.
 - `SessionStoreError` keeps "nothing was stored" and "the outcome is unknown" apart. The failure rules below apply, and nothing is ever repeated.
-- **Only `LoginService` can read a password hash,** through `CredentialReader`. `UserReader` never returns one.
+- **Only `LoginService` and, since M7, `UserDeletionService` can read a password hash.** The login finds it by address, through `CredentialReader`; the deletion only by the ID of its own user, through `OwnCredentialReader`. `UserReader` never returns one.
 - Every statement about a chosen session also names its user.
 
 `check:ownership` proves that these transactions offer nothing else.
@@ -351,6 +351,7 @@ SettlementService ──> SettlementStore (through SettlementAccess), domain rul
 Reset use case ──> AccountManagement, AccountQueries, QuoteSource
 RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement, Background
 LoginService ──> CredentialReader, SessionStore
+UserDeletionService ──> LoginService (its password check), OwnCredentialReader, UserDeletion
 EmailVerificationService ──> VerificationStore, Background
 PasswordResetService ──> ResetStore, Background
 SessionService ──> SessionStore, SessionReader

@@ -70,7 +70,7 @@ The composition root connects to the database. Provider adapters still perform n
 
 - **Why `accounts` has an `UPDATE` right (M2-6).** `SELECT … FOR UPDATE` needs one. `account_kind` permits a single value, so the server can lock an account but change nothing in it.
 - **Why some tables have only `INSERT` (M4-5).** Registration creates these records, and nothing reads or changes them yet.
-- **Sessions, column by column (M5-7).** The server can compare a password hash, and since M6 replace it, which only a password reset does. It can extend and end a session, but not delete it or give it to another user. It can mark a refresh token as used, but not replace it. Only `CredentialReader` returns the hash ([ADR-0008](0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)).
+- **Sessions, column by column (M5-7).** The server can compare a password hash, and since M6 replace it, which only a password reset does. It can extend and end a session, but not delete it or give it to another user. It can mark a refresh token as used, but not replace it. Only `CredentialReader` and, since M7, `OwnCredentialReader` return the hash ([ADR-0008](0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)).
 - **Codes (M6-4).** The server can neither change nor delete an attempt, nor delete a code or change when it was sent. A mistake in the application therefore cannot lift a limit. The right to change `users` also serves to lock a user.
 - Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
 - Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.

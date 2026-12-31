@@ -3,6 +3,7 @@ use std::sync::Arc;
 use application::{
     AuthenticationService, EmailVerificationService, LoginService, PasswordResetService,
     ProfileService, ReadinessService, RegistrationService, RequestIdService, SessionService,
+    UserDeletionService,
 };
 
 use crate::client::ProxyNotice;
@@ -19,6 +20,7 @@ pub struct AppServices {
     pub sessions: SessionService,
     pub verification: EmailVerificationService,
     pub resets: PasswordResetService,
+    pub deletions: UserDeletionService,
 }
 
 #[derive(Clone)]

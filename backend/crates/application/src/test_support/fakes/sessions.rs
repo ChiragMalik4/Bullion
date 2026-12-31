@@ -12,9 +12,9 @@ use super::InMemoryStore;
 use super::store::Shared;
 use crate::UserProfile;
 use crate::ports::{
-    CommitError, CredentialReader, Credentials, LiveSession, NewSession, RefreshUnitOfWork,
-    RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord,
-    SessionStart, SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
+    CommitError, CredentialReader, Credentials, LiveSession, NewSession, OwnCredentialReader,
+    RefreshUnitOfWork, RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader,
+    SessionRecord, SessionStart, SessionStore, SessionStoreError, SessionToEnd, UnitOfWorkError,
 };
 use crate::test_support::contracts::{StoredSession, StoredToken};
 
@@ -313,15 +313,26 @@ impl CredentialReader for InMemoryStore {
         email: &EmailAddress,
     ) -> Result<Option<Credentials>, RepositoryError> {
         self.0.faults.operation()?;
-        let is_wanted = |user: &UserProfile| user.email.canonical() == email.canonical();
-        let Some(user) = self.0.profile(is_wanted) else {
-            return Ok(None);
-        };
-        let committed = self.0.committed();
-        let stored = committed.users.get(&user.id);
-        Ok(stored.map(|stored| Credentials {
-            user,
-            password_hash: PasswordHash::from_stored(stored.password_hash.clone()),
+        Ok(credentials(&self.0, |user| {
+            user.email.canonical() == email.canonical()
         }))
     }
+}
+
+#[async_trait]
+impl OwnCredentialReader for InMemoryStore {
+    async fn find_own(&self, user_id: UserId) -> Result<Option<Credentials>, RepositoryError> {
+        self.0.faults.operation()?;
+        Ok(credentials(&self.0, |user| user.id == user_id))
+    }
+}
+
+fn credentials(shared: &Shared, is_wanted: impl Fn(&UserProfile) -> bool) -> Option<Credentials> {
+    let user = shared.profile(is_wanted)?;
+    let committed = shared.committed();
+    let stored = committed.users.get(&user.id)?;
+    Some(Credentials {
+        password_hash: PasswordHash::from_stored(stored.password_hash.clone()),
+        user,
+    })
 }

@@ -1,4 +1,5 @@
 mod codes;
+mod deletion;
 mod login;
 mod recorder;
 mod reset;

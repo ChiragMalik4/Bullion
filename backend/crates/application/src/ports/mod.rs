@@ -64,8 +64,9 @@ pub use security::{
     SecretError, SecretGenerator,
 };
 pub use sessions::{
-    CredentialReader, Credentials, LiveSession, RefreshUnitOfWork, Rotation, SessionEnding,
-    SessionQuery, SessionReader, SessionRecord, SessionStart, SessionStore, SessionToEnd,
+    CredentialReader, Credentials, LiveSession, OwnCredentialReader, RefreshUnitOfWork, Rotation,
+    SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStart, SessionStore,
+    SessionToEnd,
 };
 pub use unit_of_work::{
     AccountStore, AccountUnitOfWork, NewAccount, NewAccountStore, OrderUnitOfWork,

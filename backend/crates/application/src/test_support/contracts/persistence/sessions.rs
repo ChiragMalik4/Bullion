@@ -13,9 +13,9 @@ use tokio::time::{Instant, sleep};
 
 use super::users::UserHarness;
 use crate::ports::{
-    CommitError, CredentialReader, LiveSession, NewSession, RefreshUnitOfWork, RepositoryError,
-    Rotation, SessionEnding, SessionQuery, SessionReader, SessionRecord, SessionStart,
-    SessionStore, SessionStoreError, SessionToEnd,
+    CommitError, CredentialReader, LiveSession, NewSession, NewUser, OwnCredentialReader,
+    RefreshUnitOfWork, RepositoryError, Rotation, SessionEnding, SessionQuery, SessionReader,
+    SessionRecord, SessionStart, SessionStore, SessionStoreError, SessionToEnd,
 };
 use crate::test_support::samples::{PREPARED_HASH, Samples, at};
 
@@ -49,6 +49,8 @@ pub trait SessionHarness: UserHarness {
     fn session_reader(&self) -> Arc<dyn SessionReader>;
 
     fn credentials(&self) -> Arc<dyn CredentialReader>;
+
+    fn own_credentials(&self) -> Arc<dyn OwnCredentialReader>;
 
     /// The committed state. No port reads all of it.
     async fn stored_session(&self, id: SessionId) -> Option<StoredSession>;
@@ -175,6 +177,32 @@ pub async fn a_user_is_found_by_their_address_in_whatever_case(h: &impl SessionH
     assert_eq!(stored(h, &session).await, untouched(user.id, &session));
     let tx = lock(h, &session.refresh_token_hash).await;
     assert_eq!((tx.user_id(), tx.session_id()), (user.id, session.id));
+}
+
+pub async fn a_user_is_found_by_their_own_id(h: &impl SessionHarness) {
+    let samples = Samples::default();
+    let find = async |id| h.own_credentials().find_own(id).await.unwrap();
+    let users = [
+        ("Asha.Rao@Example.com", "$argon2id$first"),
+        ("ravi@example.com", "$argon2id$second"),
+    ];
+    let users = users.map(|(email, hash)| NewUser {
+        password_hash: PasswordHash::from_stored(hash.to_owned()),
+        ..samples.new_user(email)
+    });
+    for user in &users {
+        assert!(find(user.id).await.is_none());
+        let mut tx = h.registration().begin().await.unwrap();
+        tx.new_user().insert_user(user).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    for user in &users {
+        let found = find(user.id).await.unwrap();
+        assert_eq!(found.password_hash.reveal(), user.password_hash.reveal());
+        let profile = h.users().find_profile(user.id).await.unwrap();
+        assert_eq!(Some(found.user), profile);
+    }
+    assert!(find(samples.id(UserId::from_uuid)).await.is_none());
 }
 
 pub async fn a_refresh_exchanges_the_token(h: &impl SessionHarness) {

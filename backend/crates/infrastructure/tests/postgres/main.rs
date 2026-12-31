@@ -9,6 +9,7 @@ mod codes;
 mod connections;
 mod contracts;
 mod deletion;
+mod deletion_service;
 mod failures;
 #[path = "../postponed/mod.rs"]
 mod postponed;

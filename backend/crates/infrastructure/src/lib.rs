@@ -17,8 +17,8 @@ pub use background::TokioBackground;
 pub use clock::{SystemClock, SystemMonotonicClock, TokioPause};
 pub use database::{
     AccountLimits, Database, DatabaseAccess, DatabaseError, MigrationError, PostgresAccounts,
-    PostgresCodes, PostgresCredentials, PostgresDeletion, PostgresSessions, PostgresUsers,
-    SchemaProblem, migrate,
+    PostgresCodes, PostgresCredentials, PostgresDeletion, PostgresOwnCredentials, PostgresSessions,
+    PostgresUsers, SchemaProblem, migrate,
 };
 pub use ids::UuidV7Generator;
 pub use providers::{

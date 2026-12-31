@@ -12,9 +12,10 @@ use application::ports::{
 };
 use application::{
     ApprovalError, ApprovedProviders, AuthenticationService, CodePorts, DataModeViolation,
-    EmailVerificationService, LoginPorts, LoginService, PasswordResetService, ProfileService,
-    Providers, RateLimiter, ReadinessService, RegistrationPorts, RegistrationService,
-    RequestIdService, ResetPorts, SessionPorts, SessionService, VerificationPorts,
+    DeletionPorts, EmailVerificationService, LoginPorts, LoginService, PasswordResetService,
+    ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
+    RegistrationService, RequestIdService, ResetPorts, SessionPorts, SessionService,
+    UserDeletionService, VerificationPorts,
 };
 use domain::DomainError;
 use infrastructure::{
@@ -135,6 +136,12 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         ids: ids.clone(),
         clock: clock.clone(),
     };
+    let deletion = DeletionPorts {
+        credentials: Arc::new(database.own_credentials()),
+        deletion: Arc::new(database.user_deletion(AccountLimits::default())),
+        ids: ids.clone(),
+        clock: clock.clone(),
+    };
     let stored_codes = Arc::new(database.codes(AccountLimits::default()));
     let verification = VerificationPorts {
         store: stored_codes.clone(),
@@ -149,11 +156,13 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     };
     // One for all: every login and reset also counts as a request.
     let limiter = Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start())));
+    let logins = LoginService::new(limiter.clone(), logins);
     let app = AppServices {
         registration: RegistrationService::new(&approved, registration),
         profiles: ProfileService::new(Arc::new(database.users())),
         authentication: AuthenticationService::new(keys.tokens, limiter.clone()),
-        logins: LoginService::new(limiter.clone(), logins),
+        deletions: UserDeletionService::new(&logins, deletion),
+        logins,
         sessions: SessionService::new(sessions),
         verification: EmailVerificationService::new(verification),
         resets: PasswordResetService::new(limiter, resets),

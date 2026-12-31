@@ -14,8 +14,8 @@ use crate::UnavailableReason;
 use crate::ports::{
     AccountPersistence, AccountProvider, CandleRequest, CredentialReader, ExecutionProvider,
     HistoricalDataProvider, IdGenerator as _, InstrumentProvider, LiveMarketDataProvider,
-    MarketEvent, ProviderErrorKind, RegistrationUnitOfWorkFactory, ResetStore, SessionReader,
-    SessionStore, UserDeletion, UserReader, VerificationStore,
+    MarketEvent, OwnCredentialReader, ProviderErrorKind, RegistrationUnitOfWorkFactory, ResetStore,
+    SessionReader, SessionStore, UserDeletion, UserReader, VerificationStore,
 };
 use crate::test_support::contracts::{
     AccountProviderHarness, CodeHarness, DeletionHarness, ExecutionHarness,
@@ -122,6 +122,10 @@ impl SessionHarness for FakeHarness {
     }
 
     fn credentials(&self) -> Arc<dyn CredentialReader> {
+        Arc::new(self.store.clone())
+    }
+
+    fn own_credentials(&self) -> Arc<dyn OwnCredentialReader> {
         Arc::new(self.store.clone())
     }
 

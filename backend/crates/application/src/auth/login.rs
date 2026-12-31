@@ -1,16 +1,14 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
-use domain::policy::LOGINS_WAITING;
-use domain::{DeviceLabel, EmailAddress, Password, PasswordHash};
+use domain::{DeviceLabel, EmailAddress, Password};
 use tracing::error;
 
 use super::fields::Wrong;
 use super::issue::Issuer;
+use super::password_check::{NotPassed, PasswordAttempts};
 use super::{FieldError, FieldProblem, RequestField, SessionTokens, UserProfile};
 use crate::ports::{
-    AccessTokens, Clock, CredentialReader, IdGenerator, PasswordCheck, PasswordHasher,
+    AccessTokens, Clock, CredentialReader, Credentials, IdGenerator, PasswordHasher,
     PasswordHasherError, Pause, RepositoryError, SecretGenerator, SessionStart, SessionStore,
     SessionStoreError,
 };
@@ -64,33 +62,14 @@ pub struct LoginPorts {
 pub struct LoginService(Arc<Inner>);
 
 struct Inner {
-    /// The same limiter as for all other requests.
-    limiter: Arc<RateLimiter>,
-    waiting: Waiting,
-    ports: LoginPorts,
-}
-
-/// How many logins wait for their delay.
-#[derive(Default)]
-struct Waiting(AtomicUsize);
-
-/// The place of one waiting login, free again however its request ends.
-struct Place<'a>(&'a AtomicUsize);
-
-impl Waiting {
-    fn enter(&self) -> Option<Place<'_>> {
-        let next = |waiting| (waiting < LOGINS_WAITING).then_some(waiting + 1);
-        let entered = self
-            .0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, next);
-        entered.ok().map(|_| Place(&self.0))
-    }
-}
-
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
-    }
+    /// The only way to compare a password here, so none is compared without being counted.
+    attempts: Arc<PasswordAttempts>,
+    credentials: Arc<dyn CredentialReader>,
+    sessions: Arc<dyn SessionStore>,
+    tokens: Arc<dyn AccessTokens>,
+    secrets: Arc<dyn SecretGenerator>,
+    ids: Arc<dyn IdGenerator>,
+    clock: Arc<dyn Clock>,
 }
 
 /// A request whose fields are all right.
@@ -102,17 +81,24 @@ struct Valid {
 
 impl LoginService {
     pub fn new(limiter: Arc<RateLimiter>, ports: LoginPorts) -> Self {
+        let attempts = PasswordAttempts::new(limiter, ports.passwords, ports.pause);
         Self(Arc::new(Inner {
-            limiter,
-            waiting: Waiting::default(),
-            ports,
+            attempts: Arc::new(attempts),
+            credentials: ports.credentials,
+            sessions: ports.sessions,
+            tokens: ports.tokens,
+            secrets: ports.secrets,
+            ids: ports.ids,
+            clock: ports.clock,
         }))
     }
 
+    /// For the deletion, which counts together with this login.
+    pub(super) fn attempts(&self) -> Arc<PasswordAttempts> {
+        self.0.attempts.clone()
+    }
+
     /// An unknown address goes through every step that a known one does.
-    ///
-    /// The attempt counts as failed from its start, also if the request is cancelled, and is
-    /// forgiven unless a password was compared and is wrong.
     pub async fn login(
         &self,
         request: LoginRequest,
@@ -123,34 +109,22 @@ impl LoginService {
             password,
             device_label,
         } = check(request).map_err(LoginError::Invalid)?;
-        let Inner { limiter, ports, .. } = &*self.0;
-        let attempt = limiter.begin_login(client, &email);
-        let attempt = attempt.map_err(LoginError::TooMany)?;
-        self.delay(attempt.delay).await;
-        let compared = compare(ports, &email, password).await;
-        if !matches!(compared, Err(LoginError::WrongCredentials)) {
-            limiter.forgive(attempt);
-        }
-        self.start(compared?, device_label).await
-    }
-
-    /// Holds nothing but a place meanwhile. Without a free place, only the delay is skipped.
-    async fn delay(&self, delay: Duration) {
-        if delay.is_zero() {
-            return;
-        }
-        if let Some(_place) = self.0.waiting.enter() {
-            self.0.ports.pause.wait(delay).await;
-        }
+        let find = self.0.credentials.find_credentials(&email);
+        let compared = self.0.attempts.check(client, &email, password, find);
+        let compared = compared.await.map_err(not_passed)?;
+        self.start(compared, device_label).await
     }
 
     /// Everything that can fail comes before the session is stored, which is never repeated.
     async fn start(
         &self,
-        Compared { user, hash }: Compared,
+        Credentials {
+            user,
+            password_hash,
+        }: Credentials,
         device_label: Option<DeviceLabel>,
     ) -> Result<SignedIn, LoginError> {
-        let ports = &self.0.ports;
+        let ports = &*self.0;
         let refresh_token = ports.secrets.refresh_token();
         let refresh_token = refresh_token.map_err(|e| failed("make a refresh token", e))?;
         let issuer = Issuer {
@@ -160,7 +134,11 @@ impl LoginService {
         };
         let started = issuer.start(user.id, device_label, refresh_token, ports.clock.now());
         let (session, tokens) = started.map_err(|e| failed("calculate a time", e))?;
-        match ports.sessions.start(user.id, &hash, &session).await {
+        match ports
+            .sessions
+            .start(user.id, &password_hash, &session)
+            .await
+        {
             Ok(SessionStart::Started) => Ok(SignedIn { user, tokens }),
             // The password was replaced or the user deleted since it was compared (M6-2).
             Ok(SessionStart::PasswordChanged) => Err(LoginError::WrongCredentials),
@@ -173,37 +151,14 @@ impl LoginService {
     }
 }
 
-/// A user whose password was right, and the hash that it was compared with.
-struct Compared {
-    user: UserProfile,
-    hash: PasswordHash,
-}
-
-/// Finds the user and compares the password. For an unknown address, the hasher does the same
-/// work.
-async fn compare(
-    ports: &LoginPorts,
-    email: &EmailAddress,
-    password: Password,
-) -> Result<Compared, LoginError> {
-    let found = ports.credentials.find_credentials(email).await;
-    let found = found.map_err(|error| match error {
-        RepositoryError::Unavailable => LoginError::Unavailable,
-        other => failed("read the user", other),
-    })?;
-    let hash = found.as_ref().map(|found| found.password_hash.clone());
-    let checked = ports.passwords.verify(password, hash).await;
-    let checked = checked.map_err(|error| match error {
-        PasswordHasherError::Busy => LoginError::Unavailable,
-        PasswordHasherError::Failed => failed("compare the password", error),
-    })?;
-    match (checked, found) {
-        // An outdated hash stays as it is until the costs change for the first time (M6-3).
-        (PasswordCheck::Correct { .. }, Some(found)) => Ok(Compared {
-            user: found.user,
-            hash: found.password_hash,
-        }),
-        _ => Err(LoginError::WrongCredentials),
+fn not_passed(reason: NotPassed) -> LoginError {
+    match reason {
+        NotPassed::TooMany(too_many) => LoginError::TooMany(too_many),
+        NotPassed::Wrong => LoginError::WrongCredentials,
+        NotPassed::Read(RepositoryError::Unavailable) => LoginError::Unavailable,
+        NotPassed::Read(error) => failed("read the user", error),
+        NotPassed::Compare(PasswordHasherError::Busy) => LoginError::Unavailable,
+        NotPassed::Compare(error) => failed("compare the password", error),
     }
 }
 
