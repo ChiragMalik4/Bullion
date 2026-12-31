@@ -96,6 +96,16 @@ pub const LOGIN_DELAYS: [(usize, Duration); 3] = [
 /// else: it still counts for every limit, and its password waits its turn to be hashed.
 pub const LOGINS_WAITING: usize = 100;
 
+/// How long old records stay before the periodic clean-up removes them. PostgreSQL decides with
+/// its own clock and repeats these periods in migration 0007; a test compares both.
+pub const USED_TOKENS_KEPT: Duration = Duration::days(30);
+/// After they expired.
+pub const EXPIRED_SESSIONS_KEPT: Duration = Duration::days(7);
+pub const EXPIRED_CODES_KEPT: Duration = Duration::days(7);
+pub const WRONG_CODES_KEPT: Duration = Duration::days(7);
+/// The most records that one transaction of the clean-up removes.
+pub const CLEAN_UP_BATCH: usize = 500;
+
 /// The most keys that one table of the rate limiter remembers.
 pub const LIMITER_KEYS_PER_NETWORK_OR_EMAIL: usize = 50_000;
 pub const LIMITER_KEYS_PER_USER: usize = 10_000;
@@ -141,6 +151,11 @@ mod tests {
         let delays = LOGIN_DELAYS.map(|(count, delay)| (count, delay.whole_seconds()));
         assert_eq!(delays, [(40, 4), (20, 2), (10, 1)]);
         assert_eq!(LOGINS_WAITING, 100);
+        assert_eq!(USED_TOKENS_KEPT.whole_days(), 30);
+        assert_eq!(EXPIRED_SESSIONS_KEPT.whole_days(), 7);
+        assert_eq!(EXPIRED_CODES_KEPT.whole_days(), 7);
+        assert_eq!(WRONG_CODES_KEPT.whole_days(), 7);
+        assert_eq!(CLEAN_UP_BATCH, 500);
         assert_eq!(LIMITER_KEYS_PER_NETWORK_OR_EMAIL, 50_000);
         assert_eq!(LIMITER_KEYS_PER_USER, 10_000);
         assert_eq!(LIMITER_KEYS_PER_RESET, 20_000);

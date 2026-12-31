@@ -15,12 +15,13 @@ use crate::ports::{
     AccountPersistence, AccountProvider, CandleRequest, CredentialReader, ExecutionProvider,
     HistoricalDataProvider, IdGenerator as _, InstrumentProvider, LiveMarketDataProvider,
     MarketEvent, ProviderErrorKind, RegistrationUnitOfWorkFactory, ResetStore, SessionReader,
-    SessionStore, UserReader, VerificationStore,
+    SessionStore, UserDeletion, UserReader, VerificationStore,
 };
 use crate::test_support::contracts::{
-    AccountProviderHarness, CodeHarness, ExecutionHarness, FailingExecutionHarness,
-    HistoricalHarness, InstrumentHarness, LiveHarness, PersistenceHarness, SessionHarness,
-    StoredCodes, StoredSession, StoredUser, TradingHarness, UnavailableHarness, UserHarness,
+    AccountProviderHarness, CodeHarness, DeletionHarness, ExecutionHarness,
+    FailingExecutionHarness, HistoricalHarness, InstrumentHarness, LiveHarness, PersistenceHarness,
+    SessionHarness, StoredCodes, StoredEntry, StoredSession, StoredUser, TradingHarness,
+    UnavailableHarness, UserHarness,
 };
 use crate::test_support::samples::{at, catalogue, depth_update, minute_candles, quote_update};
 
@@ -141,6 +142,17 @@ impl CodeHarness for FakeHarness {
 
     async fn stored_codes(&self, id: UserId) -> Option<StoredCodes> {
         self.store.codes(id)
+    }
+}
+
+#[async_trait]
+impl DeletionHarness for FakeHarness {
+    fn deletion(&self) -> Arc<dyn UserDeletion> {
+        Arc::new(self.store.clone())
+    }
+
+    async fn stored_entries(&self) -> Vec<StoredEntry> {
+        self.store.entries()
     }
 }
 

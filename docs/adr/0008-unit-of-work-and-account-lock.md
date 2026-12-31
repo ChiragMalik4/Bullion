@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5, the [transactions for codes](#the-transactions-for-email-codes) in M6. Orders, trades, holdings and their services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13); the transactions for codes, and the hash that a login compared, 2026-12-30 (M6-2, M6-5, M6-15) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5, the [transactions for codes](#the-transactions-for-email-codes) in M6, the port of the [deletion](#deleting-an-account) in M7. Orders, trades, holdings and their services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13); the transactions for codes, and the hash that a login compared, 2026-12-30 (M6-2, M6-5, M6-15); the deletion of an account and its locks 2027-01-01 (OQ-102) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -187,11 +187,39 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 | Verifying, another code, `forgot` | User (`FOR NO KEY UPDATE`) |
 | Reset | User (`FOR NO KEY UPDATE`), then sessions by ID |
 | Refresh, logout, ending a session | Sessions by ID. Their audit entry refers to the user, which `FOR NO KEY UPDATE` allows. |
+| [Deletion](#deleting-an-account) | Account, then user (`FOR NO KEY UPDATE`), then every session by ID |
 
-**For the plan of M7:** the order in which a deletion locks the user and the sessions. Deleting a user needs the stronger lock, which the audit entry of a logout would wait for. A reset that took it met exactly this deadlock in a test.
+A deletion takes the stronger lock on the user only when it removes the row, after it has every session. Taken first, that lock would stop the audit entry of a logout, which holds a session that the deletion waits for. A reset that took it met exactly this deadlock in a test.
 
 ### Deleting an account
-**Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data. The interface is OQ-102 and will amend this record before it is built.
+**Confirmed 2026-12-27 (P3-D5):** deletion is a dedicated, narrowly scoped operation. None of the transaction types can do it, and none is widened for it. It must hold the account lock, and no service may obtain through it a way to read or change other data.
+
+**Interface, confirmed 2027-01-01 (OQ-102).** The port `UserDeletion` has one operation, `delete`. It is one complete transaction, like those of `SessionStore`, and is never repeated. It takes the user, the session of the caller, the hash that the password was compared with, an ID for the audit entry and the time. It returns only what came of it. Only the service of the deletion may receive it.
+
+**The one exception to the account lock.** Everywhere else, a service gets the locked account from `AccountProvider`. Here, the database function `delete_user` finds the account by its user and locks it itself. No service receives the lock, the account or its ID.
+
+**The checks and the locks each have their own order.** The checks decide the answer: the first one that fails is reported, whatever else is wrong. The locks avoid deadlocks. They alternate:
+
+| Step | Kind | What | If it fails |
+|---|---|---|---|
+| 1 | Lock | The account of the user | `Unavailable` |
+| 2 | Lock | The user | `Unavailable` |
+| 3 | Check | The user exists | `UnknownUser` |
+| 4 | Check | The user has an account | `Inconsistent` |
+| 5 | Check | The hash is still the compared one | `PasswordChanged` |
+| 6 | Lock | Every session of the user, by ID | `Unavailable` |
+| 7 | Check | The session of the caller is one of them and live | `SessionNotLive` |
+| 8 | Check | The ID of the audit entry is free | `Inconsistent` |
+
+So a locked session delays only the answers of steps 7 and 8, and a wrong hash is reported meanwhile. A locked account or user delays every answer about that user. PostgreSQL and the in-memory fake must agree on this, also for several mistakes at once; the contract tests try every combination.
+
+**Three errors**, because each needs another reaction:
+
+| Error | Meaning | Stored |
+|---|---|---|
+| `Unavailable` | Not possible at the moment: a lock or limit, a lost connection, a deadlock, a missing right | Nothing |
+| `Inconsistent` | A defect: the stored data does not fit the function, as with a user without an account or a table that the function does not know. In PostgreSQL: `P0001`, the classes 22 and 23, and an answer that the adapter does not know. Always logged, without values. | Nothing |
+| `OutcomeUnknown` | The commit was not confirmed | Everything or nothing |
 
 ### Failure rules
 1. **A repository error makes the transaction uncommittable.** After any repository operation fails, `commit` must return `RolledBack` and store nothing, even if the caller ignored the error. This is needed because PostgreSQL answers `COMMIT` on a failed transaction by rolling back without reporting an error.

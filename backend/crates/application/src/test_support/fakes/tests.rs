@@ -4,14 +4,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Freshness, InstrumentId, RejectionCode, SecurityId, Side};
+use domain::{AuditEntryId, Freshness, InstrumentId, RejectionCode, SecurityId, Side};
 
 use super::*;
 use crate::ports::{
-    AccountError, AccountPersistence as _, CommitError, ExecutionContext, ExecutionError,
-    ExecutionOutcome, ExecutionProvider as _, HistoricalDataProvider as _, IdGenerator as _,
-    InstrumentProvider as _, MarketEvent, MarketSnapshot, OrderIntent, ProviderErrorKind,
-    QuoteSource as _, RepositoryError, UnitOfWorkError,
+    AccountError, AccountPersistence as _, CommitError, Deletion, DeletionOrder, ExecutionContext,
+    ExecutionError, ExecutionOutcome, ExecutionProvider as _, HistoricalDataProvider as _,
+    IdGenerator as _, InstrumentProvider as _, MarketEvent, MarketSnapshot, OrderIntent,
+    ProviderErrorKind, QuoteSource as _, RepositoryError, SessionStart, SessionStore as _,
+    UnitOfWorkError, UserDeletion as _, UserDeletionError,
 };
 use crate::test_support::contracts::persistence::{
     PURCHASE_STEPS, assert_stored, begin_order, purchase_step, register, trader, write_purchase,
@@ -42,6 +43,7 @@ mod persistence_contract {
     crate::user_registration_contract!(run);
     crate::session_persistence_contract!(run);
     crate::code_persistence_contract!(run);
+    crate::user_deletion_contract!(run);
 }
 
 mod account_contract {
@@ -198,6 +200,64 @@ async fn an_unknown_registration_or_reset_is_resolved_by_reading_again() {
         let mut tx = store.begin_for_management(account.id).await.unwrap();
         let active = tx.store().active_portfolio().await;
         assert_eq!(active, Ok(Some(if stored { after } else { before })));
+    }
+}
+
+/// A deletion can fail before it has a result, and its commit can be lost.
+#[tokio::test(start_paused = true)]
+async fn a_failed_or_unknown_deletion_is_resolved_by_reading_again() {
+    let (h, store) = breakable();
+    let samples = Samples::default();
+    let mut users = Vec::new();
+    for _ in 0..2 {
+        let (account, portfolio) = register(&h, &samples, CAPITAL).await;
+        let session = samples.session();
+        let hash = store.password_hash(account.user_id).unwrap();
+        let started = store.start(account.user_id, &hash, &session);
+        assert_eq!(started.await, Ok(SessionStart::Started));
+        users.push((account, portfolio, session, hash));
+    }
+    for ((account, portfolio, session, hash), fault) in users.iter().zip([
+        CommitFault::LostBeforeStoring,
+        CommitFault::LostAfterStoring,
+    ]) {
+        let stored = async || {
+            let mut tx = store.begin_for_management(account.id).await.ok()?;
+            tx.store().active_portfolio().await.unwrap()
+        };
+        let order = DeletionOrder {
+            user_id: account.user_id,
+            session_id: session.id,
+            compared: hash,
+            entry_id: samples.id(AuditEntryId::from_uuid),
+            now: at(1),
+        };
+        let entries = store.entries().len();
+        store.fail_next_begin();
+        let deleted = store.delete(&order).await;
+        assert_eq!(deleted, Err(UserDeletionError::Unavailable));
+        store.fail_operation_after(0);
+        let deleted = store.delete(&order).await;
+        assert_eq!(deleted, Err(UserDeletionError::Unavailable));
+        assert_eq!(stored().await, Some(*portfolio));
+        assert_eq!(store.entries().len(), entries);
+
+        store.lose_next_commit(fault);
+        let deleted = store.delete(&order).await;
+        assert_eq!(deleted, Err(UserDeletionError::OutcomeUnknown));
+        // Everything or nothing, and no lock either way.
+        let is_gone = fault == CommitFault::LostAfterStoring;
+        assert_eq!(stored().await.is_none(), is_gone);
+        assert_eq!(store.codes(account.user_id).is_none(), is_gone);
+        assert_eq!(store.session(session.id).is_none(), is_gone);
+        assert_eq!(store.entries().len(), entries + usize::from(is_gone));
+        let expected = if is_gone {
+            Deletion::UnknownUser
+        } else {
+            Deletion::Deleted
+        };
+        assert_eq!(store.delete(&order).await, Ok(expected));
+        assert_eq!(store.entries().len(), entries + 1);
     }
 }
 

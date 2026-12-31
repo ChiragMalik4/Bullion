@@ -8,11 +8,11 @@ use application::ports::{
     AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CodeRecord,
     CredentialReader, NewSession, OrderUnitOfWork, RegistrationRecord,
     RegistrationUnitOfWorkFactory, ResetStore, SessionReader, SessionRecord, SessionStore,
-    UserReader, VerificationStore, WrongCode,
+    UserDeletion, UserReader, VerificationStore, WrongCode,
 };
 use application::test_support::contracts::{
-    self, AccountProviderHarness, CodeHarness, PersistenceHarness, SessionHarness, StoredCode,
-    StoredCodes, StoredSession, StoredToken, StoredUser, UserHarness,
+    self, AccountProviderHarness, CodeHarness, DeletionHarness, PersistenceHarness, SessionHarness,
+    StoredCode, StoredCodes, StoredEntry, StoredSession, StoredToken, StoredUser, UserHarness,
 };
 use application::test_support::fakes::{FixedClock, SequentialIds};
 use application::test_support::samples::at;
@@ -257,6 +257,43 @@ impl CodeHarness for PostgresHarness {
     }
 }
 
+#[async_trait]
+impl DeletionHarness for PostgresHarness {
+    fn deletion(&self) -> Arc<dyn UserDeletion> {
+        Arc::new(self.database.user_deletion(LIMITS))
+    }
+
+    async fn stored_entries(&self) -> Vec<StoredEntry> {
+        type EntryRow = (
+            Uuid,
+            String,
+            Option<Uuid>,
+            Option<Uuid>,
+            Option<String>,
+            OffsetDateTime,
+        );
+        let entries = "SELECT id, action, actor_user_id, session_id, request_id, created_at
+                       FROM audit_log ORDER BY id";
+        let entries: Vec<EntryRow> = sqlx::query_as(entries)
+            .fetch_all(&self.owner)
+            .await
+            .unwrap();
+        entries
+            .into_iter()
+            .map(
+                |(id, action, user, session, request_id, created_at)| StoredEntry {
+                    id: AuditEntryId::from_uuid(id),
+                    action,
+                    user_id: user.map(UserId::from_uuid),
+                    session_id: session.map(SessionId::from_uuid),
+                    request_id,
+                    created_at,
+                },
+            )
+            .collect()
+    }
+}
+
 /// Read by the owner of the tables: the server may not see an audit entry.
 pub async fn stored_codes(owner: &PgPool, id: UserId) -> Option<StoredCodes> {
     let id = id.as_uuid();
@@ -442,6 +479,7 @@ mod account_persistence {
     application::user_registration_contract!(run_possible);
     application::session_persistence_contract!(run_possible);
     application::code_persistence_contract!(run_possible);
+    application::user_deletion_contract!(run_possible);
 }
 
 mod account_provider {

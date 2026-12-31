@@ -361,6 +361,12 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
             "uuid(3), uuid(9), 'USER_REGISTERED', 'req_1', now()",
             FOREIGN_KEY,
         ),
+        // Since M7, the named session must exist when the entry is written (audit.rs).
+        (
+            "audit_log",
+            "uuid(3), uuid(1), 'SESSION_REVOKED', 'req_1', now(), uuid(9)",
+            FOREIGN_KEY,
+        ),
     ] {
         assert_eq!(
             insert(table, values).await,
@@ -400,10 +406,9 @@ async fn wrong_records_of_a_registration_are_refused(pool: PgPool) {
             "audit_log",
             "uuid(3), uuid(1), 'SESSION_REVOKED', 'req_1', now(), uuid(1)",
         ),
-        // The entry outlives the session, so this one need not exist.
         (
             "audit_log",
-            "uuid(4), uuid(1), 'REFRESH_TOKEN_REUSE_DETECTED', 'req_1', now(), uuid(9)",
+            "uuid(4), uuid(1), 'REFRESH_TOKEN_REUSE_DETECTED', 'req_1', now(), uuid(2)",
         ),
     ] {
         assert_eq!(insert(table, values).await, Ok(1), "{table}: {values}");

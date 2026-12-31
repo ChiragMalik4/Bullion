@@ -3,9 +3,12 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod accounts;
+mod audit;
+mod cleanup;
 mod codes;
 mod connections;
 mod contracts;
+mod deletion;
 mod failures;
 #[path = "../postponed/mod.rs"]
 mod postponed;
@@ -15,14 +18,24 @@ mod relay;
 mod schema;
 mod sessions;
 mod tables;
+mod user_deletion;
 
 use std::env;
+use std::sync::LazyLock;
 
 use infrastructure::{Database, DatabaseAccess};
 use sqlx::{AssertSqlSafe, PgPool};
+use tracing::Dispatch;
 
 /// Refused by PostgreSQL because of missing rights.
 const FORBIDDEN: &str = "42501";
+
+/// Listen for as long as the tests run, but hear nothing. `tracing` remembers for each line of
+/// code whether anybody listens. While there is only one listener, it asks the thread that comes
+/// there first, and that may be a test without one: a test that reads the log would then miss the
+/// line. With two, it asks all of them.
+static LISTENERS: LazyLock<[Dispatch; 2]> =
+    LazyLock::new(|| [(); 2].map(|()| Dispatch::new(failures::Log::default())));
 
 fn password(setting: &str) -> String {
     env::var(setting).unwrap()
@@ -38,6 +51,7 @@ struct Access {
 
 impl Access {
     fn new(pool: &PgPool) -> Self {
+        LazyLock::force(&LISTENERS);
         let options = pool.connect_options();
         Self {
             port: options.get_port(),

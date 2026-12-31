@@ -17,7 +17,7 @@ use crate::ports::{
     NewWatchlist, OrderUnitOfWork, RegistrationRecord, RegistrationUnitOfWork,
     RegistrationUnitOfWorkFactory, RepositoryError, StoredOrder, UnitOfWorkError, UserReader,
 };
-use crate::test_support::contracts::{StoredCodes, StoredSession};
+use crate::test_support::contracts::{StoredCodes, StoredEntry, StoredSession};
 use crate::test_support::samples::PREPARED_HASH;
 
 /// An in-memory stand-in for the database. Clones share the same data.
@@ -54,6 +54,8 @@ pub(super) struct Committed {
     /// Those that a registration stored. Their IDs are also in `users`.
     pub registered: Vec<RegisteredUser>,
     pub sessions: HashMap<SessionId, StoredSession>,
+    /// The audit entries that outlived their users.
+    pub anonymous: Vec<StoredEntry>,
 }
 
 /// Everything that a registration stored for one user, except the account.
@@ -108,6 +110,16 @@ impl Shared {
         tokio::time::timeout(self.lock_limit, lock.lock_owned())
             .await
             .ok()
+    }
+
+    /// `None` if the account did not become free in time.
+    pub async fn lock_account(&self, id: AccountId) -> Option<OwnedMutexGuard<()>> {
+        let lock = {
+            let locks = self.account_locks.lock();
+            let mut locks = locks.unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(locks.entry(id).or_default())
+        };
+        self.wait_for(lock).await
     }
 
     pub async fn lock_session(
@@ -216,6 +228,11 @@ impl InMemoryStore {
         self.0.committed().users.get(&id).cloned()
     }
 
+    /// Every audit entry, in the order of their IDs.
+    pub fn entries(&self) -> Vec<StoredEntry> {
+        self.0.committed().entries()
+    }
+
     /// Changes the password of a user directly.
     pub fn set_password_hash(&self, id: UserId, hash: &str) {
         if let Some(user) = self.0.committed().users.get_mut(&id) {
@@ -277,15 +294,7 @@ impl InMemoryStore {
         if !self.0.committed().accounts.contains_key(&id) {
             return Err(AccountError::NotFound);
         }
-        let lock = {
-            let mut locks = self
-                .0
-                .account_locks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(locks.entry(id).or_default())
-        };
-        let guard = self.0.wait_for(lock).await;
+        let guard = self.0.lock_account(id).await;
         let guard = guard.ok_or(AccountError::AccountBusy)?;
         // Copied only now: what was committed while waiting must be visible.
         let data = self.0.committed().accounts.get(&id).cloned();

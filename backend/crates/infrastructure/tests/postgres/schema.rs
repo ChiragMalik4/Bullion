@@ -240,8 +240,10 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         CROSS JOIN LATERAL aclexplode(t.attacl) a
         WHERE c.relnamespace = 'public'::regnamespace
         UNION ALL
-        SELECT p.proname || ' function' FROM pg_proc p
-        WHERE p.pronamespace = 'public'::regnamespace
+        SELECT p.proname || ' ' || a.privilege_type || ' ' ||
+               CASE a.grantee WHEN 0 THEN 'EVERYONE' ELSE a.grantee::regrole::text END
+        FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        WHERE p.pronamespace = 'public'::regnamespace AND a.grantee <> p.proowner
         ORDER BY 1";
     let expected = [
         "_sqlx_migrations SELECT bullion_app",
@@ -263,6 +265,11 @@ async fn only_the_listed_rights_exist(pool: PgPool) {
         "auth_sessions.user_id SELECT",
         "cash_ledger_entries INSERT bullion_app",
         "cash_ledger_entries SELECT bullion_app",
+        "clean_up_email_codes EXECUTE bullion_app",
+        "clean_up_refresh_tokens EXECUTE bullion_app",
+        "clean_up_sessions EXECUTE bullion_app",
+        "clean_up_wrong_email_codes EXECUTE bullion_app",
+        "delete_user EXECUTE bullion_app",
         "email_codes INSERT bullion_app",
         "email_codes.code_hash SELECT",
         "email_codes.created_at SELECT",
