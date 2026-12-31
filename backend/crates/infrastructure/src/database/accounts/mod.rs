@@ -4,6 +4,7 @@
 //! account first. PostgreSQL holds the lock, so it also works between several servers.
 
 mod codes;
+mod deletion;
 mod error;
 mod postponed;
 mod repositories;
@@ -23,6 +24,7 @@ use domain::{AccountId, Balances, Holding, PortfolioId};
 use sqlx::PgPool;
 
 pub use self::codes::PostgresCodes;
+pub use self::deletion::PostgresDeletion;
 use self::error::Failure;
 use self::repositories::read_balances;
 use self::session::Session;

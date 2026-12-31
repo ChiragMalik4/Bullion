@@ -24,6 +24,7 @@
 //! | `user_registration_contract` | [`UserHarness`] | Users and what is created with them |
 //! | `session_persistence_contract` | [`SessionHarness`] | Sessions and their refresh tokens |
 //! | `code_persistence_contract` | [`CodeHarness`] | Codes sent by email |
+//! | `user_deletion_contract` | [`DeletionHarness`] | Users with everything that belongs to them |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
 //! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
 //! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
@@ -51,6 +52,7 @@ pub mod security;
 pub use persistence::{
     PersistenceHarness, TradingHarness, accounts,
     codes::{self, CodeHarness, StoredCode, StoredCodes},
+    deletion::{self, DeletionHarness, StoredEntry},
     idempotency, locking,
     sessions::{self, SessionHarness, StoredSession, StoredToken},
     trading,
@@ -172,6 +174,25 @@ macro_rules! code_persistence_contract {
         $run!(codes::parallel_guesses_never_exceed_the_limit);
         $run!(codes::a_login_that_waited_for_a_reset_stores_nothing);
         $run!(codes::a_login_that_waited_for_an_unfinished_reset_goes_on);
+    };
+}
+
+#[macro_export]
+macro_rules! user_deletion_contract {
+    ($run:ident) => {
+        $run!(deletion::a_deleted_user_is_gone_with_everything);
+        $run!(deletion::other_users_keep_everything);
+        $run!(deletion::entries_stay_without_the_user);
+        $run!(deletion::only_a_matching_user_session_and_hash_delete);
+        $run!(deletion::the_first_check_that_fails_decides);
+        $run!(deletion::a_lock_delays_only_the_checks_behind_it);
+        $run!(deletion::a_user_without_an_account_is_not_deleted);
+        $run!(deletion::an_entry_id_in_use_deletes_nothing);
+        $run!(deletion::a_second_deletion_finds_nobody);
+        $run!(deletion::of_parallel_deletions_one_succeeds);
+        $run!(deletion::a_deletion_sees_what_it_waited_for);
+        $run!(deletion::waiting_too_long_deletes_nothing);
+        $run!(deletion::the_address_is_free_afterwards);
     };
 }
 
@@ -325,6 +346,7 @@ mod tests {
         crate::user_registration_contract!(list);
         crate::session_persistence_contract!(list);
         crate::code_persistence_contract!(list);
+        crate::user_deletion_contract!(list);
         crate::trading_persistence_contract!(list);
         crate::account_provider_contract!(list);
         crate::account_holdings_contract!(list);
@@ -342,6 +364,7 @@ mod tests {
             ("users", include_str!("persistence/users.rs")),
             ("sessions", include_str!("persistence/sessions.rs")),
             ("codes", include_str!("persistence/codes.rs")),
+            ("deletion", include_str!("persistence/deletion.rs")),
             ("locking", include_str!("persistence/locking.rs")),
             ("trading", include_str!("persistence/trading.rs")),
             ("idempotency", include_str!("persistence/idempotency.rs")),

@@ -3,6 +3,7 @@
 mod account;
 mod background;
 mod codes;
+mod deletion;
 mod execution;
 mod faults;
 mod harness;

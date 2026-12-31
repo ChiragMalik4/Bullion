@@ -13,6 +13,7 @@ mod account_persistence;
 mod background;
 mod clock;
 mod codes;
+mod deletion;
 mod email;
 mod error;
 mod execution;
@@ -38,6 +39,7 @@ pub use codes::{
     CodeRecord, CodeState, NewCode, ResetStore, ResetUnitOfWork, VerificationStore,
     VerificationUnitOfWork, WrongCode,
 };
+pub use deletion::{Deletion, DeletionOrder, UserDeletion, UserDeletionError};
 pub use email::{CodeEmail, EmailSender, EmailSenderError};
 pub use error::{
     AccountError, CommitError, ExecutionError, ProviderError, ProviderErrorKind, RepositoryError,

@@ -41,7 +41,7 @@ impl StoredSession {
         }
     }
 
-    const fn is_live(&self, now: OffsetDateTime) -> bool {
+    pub(super) const fn is_live(&self, now: OffsetDateTime) -> bool {
         self.end.is_none() && now.unix_timestamp_nanos() < self.expires_at.unix_timestamp_nanos()
     }
 
