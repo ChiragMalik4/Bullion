@@ -1181,7 +1181,7 @@ async fn the_locks_are_taken_in_the_approved_order(pool: PgPool) {
 #[ignore = "needs PostgreSQL"]
 async fn nothing_blocks_a_deletion_whatever_happens_at_once(pool: PgPool) {
     let m = Meeting::new(&pool).await;
-    let mut deleted = 0;
+    let (mut deleted, mut skipped) = (0, 0);
     for round in 0..25 {
         let someone = m.someone().await;
         m.add_old_records(&someone).await;
@@ -1248,8 +1248,21 @@ async fn nothing_blocks_a_deletion_whatever_happens_at_once(pool: PgPool) {
         deleted += successes;
         let what = format!("round {round}: {answers:?}");
         m.check_stored(&someone, successes == 1, &what).await;
+        // What a clean-up skipped because it was locked is left, if the user is. The next run
+        // removes it, so that no round finds the records of an earlier one.
+        for function in [
+            "clean_up_refresh_tokens",
+            "clean_up_sessions",
+            "clean_up_email_codes",
+            "clean_up_wrong_email_codes",
+        ] {
+            let removed = m.clean_up(function).await;
+            assert!(["0", "1"].map(ok).contains(&removed), "{what}: {removed:?}");
+            skipped += usize::from(removed == ok("1"));
+            assert_eq!(m.clean_up(function).await, ok("0"), "{what}: {function}");
+        }
     }
-    println!("{deleted} of 25 users were deleted");
+    println!("{deleted} of 25 users were deleted, {skipped} old records were left for later");
     m.close().await;
 }
 

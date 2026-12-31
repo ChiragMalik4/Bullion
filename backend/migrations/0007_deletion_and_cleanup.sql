@@ -27,6 +27,8 @@ ALTER TABLE audit_log
 -- For every removed session, PostgreSQL looks for the entries that name it.
 CREATE INDEX audit_log_of_session ON audit_log (session_id) WHERE session_id IS NOT NULL;
 CREATE INDEX refresh_tokens_used ON refresh_tokens (used_at) WHERE used_at IS NOT NULL;
+-- Without it, every batch reads and sorts all sessions.
+CREATE INDEX auth_sessions_by_expiry ON auth_sessions (expires_at);
 
 -- The five functions run with the rights of the owner of the tables. The server may call them,
 -- but still cannot delete a single row itself.

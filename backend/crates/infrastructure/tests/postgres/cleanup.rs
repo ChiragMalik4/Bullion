@@ -291,6 +291,16 @@ async fn a_locked_record_is_left_for_the_next_run(pool: PgPool) {
     server.close().await;
 }
 
+/// How PostgreSQL would run the statement of the function. It is read from the database, so that
+/// it is not a copy.
+async fn plan(pool: &PgPool, function: &str) -> String {
+    let statement = sqlx::query_scalar("SELECT prosrc FROM pg_proc WHERE proname = $1");
+    let statement: String = statement.bind(function).fetch_one(pool).await.unwrap();
+    let explain = AssertSqlSafe(format!("EXPLAIN {statement}"));
+    let lines: Vec<String> = sqlx::query_scalar(explain).fetch_all(pool).await.unwrap();
+    lines.join("\n")
+}
+
 /// The plan expects less than 100 ms for each batch. The limit here is wider, for a busy computer.
 #[sqlx::test(migrations = "../../migrations")]
 #[ignore = "needs PostgreSQL"]
@@ -320,5 +330,36 @@ async fn a_batch_is_short_also_in_large_tables(pool: PgPool) {
         );
         assert!(times[2] < Duration::from_secs(1), "{function}: {times:?}");
     }
+    // Each one finds the oldest records with its index and sorts nothing. How PostgreSQL then
+    // deletes the 500 is its own choice: here, it may prefer to read the sessions once.
+    for (function, index) in [
+        ("clean_up_refresh_tokens", "refresh_tokens_used"),
+        ("clean_up_sessions", "auth_sessions_by_expiry"),
+    ] {
+        let plan = plan(&pool, function).await;
+        assert!(
+            plan.contains(&format!("Index Scan using {index} on")),
+            "{function} does not use {index}: {plan}"
+        );
+        assert!(!plan.contains("Sort"), "{function} sorts: {plan}");
+    }
     server.close().await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+#[ignore = "needs PostgreSQL"]
+async fn the_indexes_for_removing_records_exist(pool: PgPool) {
+    let indexes = "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname IN
+                   ('audit_log_of_session', 'refresh_tokens_used', 'auth_sessions_by_expiry')
+                   ORDER BY indexname";
+    assert_eq!(
+        column(&pool, indexes).await,
+        [
+            "CREATE INDEX audit_log_of_session ON public.audit_log USING btree (session_id) \
+             WHERE (session_id IS NOT NULL)",
+            "CREATE INDEX auth_sessions_by_expiry ON public.auth_sessions USING btree (expires_at)",
+            "CREATE INDEX refresh_tokens_used ON public.refresh_tokens USING btree (used_at) \
+             WHERE (used_at IS NOT NULL)",
+        ]
+    );
 }
