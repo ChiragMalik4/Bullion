@@ -3,9 +3,12 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod accounts;
+mod audit;
+mod cleanup;
 mod codes;
 mod connections;
 mod contracts;
+mod deletion;
 mod failures;
 #[path = "../postponed/mod.rs"]
 mod postponed;

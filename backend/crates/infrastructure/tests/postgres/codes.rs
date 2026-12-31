@@ -33,20 +33,20 @@ use super::{Access, column, run};
 
 /// A server whose clock moves only when a test moves it.
 #[derive(Clone)]
-struct Setup {
-    pool: PgPool,
-    database: Database,
-    clock: Arc<FixedClock>,
+pub struct Setup {
+    pub pool: PgPool,
+    pub database: Database,
+    pub clock: Arc<FixedClock>,
     emails: Arc<RecordingEmails>,
     background: TokioBackground,
     steered: SteeredBackground,
-    verification: EmailVerificationService,
+    pub verification: EmailVerificationService,
     resets: PasswordResetService,
-    sessions: SessionService,
+    pub sessions: SessionService,
 }
 
 impl Setup {
-    async fn new(pool: &PgPool, limits: AccountLimits) -> Self {
+    pub async fn new(pool: &PgPool, limits: AccountLimits) -> Self {
         let database = Access::new(pool).connect().await;
         Self::with(pool, database, limits)
     }
@@ -107,7 +107,7 @@ impl Setup {
     }
 
     /// Somebody without any code.
-    async fn user(&self) -> User {
+    pub async fn user(&self) -> User {
         let id = UuidV7Generator.new_id();
         let insert = "INSERT INTO users (id, email, password_hash, adult_declared_at,
                                          notice_version, notice_accepted_at, created_at)
@@ -152,6 +152,12 @@ impl Setup {
         emails.pop().map(|email| email.code.reveal().to_owned())
     }
 
+    /// Ends the background work of a test that does not look at emails.
+    pub async fn forget_emails(&self) {
+        self.idle().await;
+        self.emails.take();
+    }
+
     /// Asks for a code for this purpose. For a reset, the answer never says what happened.
     async fn send(&self, user: User, purpose: CodePurpose) -> Result<(), VerificationError> {
         match purpose {
@@ -169,12 +175,12 @@ impl Setup {
         }
     }
 
-    async fn code(&self, user: User, purpose: CodePurpose) -> String {
+    pub async fn code(&self, user: User, purpose: CodePurpose) -> String {
         self.send(user, purpose).await.unwrap();
         self.emailed().await.unwrap()
     }
 
-    async fn enter(&self, user: User, purpose: CodePurpose, code: &str) -> Outcome {
+    pub async fn enter(&self, user: User, purpose: CodePurpose, code: &str) -> Outcome {
         match purpose {
             VerifyEmail => {
                 let verified = self
@@ -207,7 +213,7 @@ impl Setup {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
+pub enum Outcome {
     Right,
     Wrong,
     Unavailable,
@@ -215,7 +221,7 @@ enum Outcome {
 }
 
 #[derive(Clone, Copy)]
-struct User(UserId);
+pub struct User(pub UserId);
 
 impl User {
     fn address(self) -> String {
@@ -223,7 +229,7 @@ impl User {
     }
 
     /// Verifying does not ask for the session (M6-10).
-    fn caller(self) -> Caller {
+    pub fn caller(self) -> Caller {
         Caller {
             user_id: self.0,
             session_id: SessionId::from_uuid(Uuid::nil()),
@@ -341,7 +347,7 @@ async fn another_code_and_a_restart_reset_no_attempt(pool: PgPool) {
     s.database.close().await;
 }
 
-fn prepared() -> PasswordHash {
+pub fn prepared() -> PasswordHash {
     PasswordHash::from_stored(PREPARED_HASH.to_owned())
 }
 
@@ -793,6 +799,8 @@ async fn a_panic_at_any_point_leaves_a_user_with_a_code_or_nobody(pool: PgPool) 
         };
         assert_eq!(is_registered, expected, "{point:?}");
         s.idle().await;
+        // A COMMIT that is to be lost may still be on its way to the relay.
+        until(|| relay.line() == Line::Works || relay.line() == Line::Closed).await;
         relay.set(Line::Works);
         tokio::time::sleep(Duration::from_millis(200)).await;
         users += usize::from(is_stored);
