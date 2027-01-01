@@ -20,7 +20,7 @@ Details: [Architecture §7.4](docs/ARCHITECTURE.md#74-what-can-be-replaced-and-w
 
 ## Status
 
-**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first five milestones, the database foundation, accounts on PostgreSQL, the security building blocks, registration, and login and sessions, are merged. The sixth, email codes and password reset, is implemented and awaits review. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, sign them in on several devices, and show and end their sessions. It can verify an email address and replace a forgotten password with a code, but no email service is connected yet: only a development build can write the codes to a local file. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
+**Phase 2: backend foundations, complete.** The owner approved it on 2026-12-26. **Phase 3: database and authentication, in progress.** Its first six milestones, the database foundation, accounts on PostgreSQL, the security building blocks, registration, login and sessions, and email codes and password reset, are merged. The seventh, account deletion and clean-up, is implemented; its final verification and the owner's approval are outstanding. The repository contains the project skeleton, tooling, CI, the backend foundations and the connection to PostgreSQL. The app still shows one placeholder screen. The backend can register a user, who then exists with a virtual account of ₹10,00,000, sign them in on several devices, and show and end their sessions. It can verify an email address and replace a forgotten password with a code, but no email service is connected yet: only a development build can write the codes to a local file. A user can delete their account with everything in it, and the server removes old sessions, tokens and codes by itself. See the [roadmap](docs/DEVELOPMENT_ROADMAP.md).
 
 ## Technology
 
@@ -110,7 +110,7 @@ Add the keys for access tokens and email codes. The backend does not start witho
 npm run auth:keys
 ```
 
-Then create the database roles and the tables. Run the last command again whenever a migration was added. After updating an older set-up, run `npm run auth:keys` and `npm run db:migrate` once:
+Then create the database roles and the tables. Run the last command again whenever a migration was added. After updating an older set-up, run `npm run auth:keys` and `npm run db:migrate` once. Stop the server before you migrate:
 
 ```sh
 npm run db:up
@@ -134,12 +134,14 @@ npm run mobile
 
 The backend starts only with a running database that has exactly its own migrations, and with both keys.
 
+> **A running backend removes old records for good,** one minute after it starts and then about every hour: used tokens after 30 days; sessions, codes and wrong attempts 7 days after they expired or were made. There are no backups.
+
 Register a user (Bash). Use an invented address and password:
 
 ```sh
 curl http://127.0.0.1:8080/api/v1/auth/register -H 'Content-Type: application/json' -d '{
   "email": "asha@example.com", "password": "an invented long password",
-  "adult_declaration": true, "notice_version": "draft-3" }'
+  "adult_declaration": true, "notice_version": "draft-4" }'
 curl http://127.0.0.1:8080/api/v1/me -H 'Authorization: Bearer <access_token from above>'
 
 # Sign in on another device, then list both sessions
@@ -147,6 +149,13 @@ curl http://127.0.0.1:8080/api/v1/auth/login -H 'Content-Type: application/json'
   "email": "asha@example.com", "password": "an invented long password",
   "device_label": "Tablet" }'
 curl http://127.0.0.1:8080/api/v1/auth/sessions -H 'Authorization: Bearer <access_token from above>'
+```
+
+Delete a user. **This cannot be undone.** It removes the user and everything that belongs to them, after checking the current password:
+
+```sh
+curl -X DELETE http://127.0.0.1:8080/api/v1/me -H 'Authorization: Bearer <access_token from above>' \
+  -H 'Content-Type: application/json' -d '{ "password": "an invented long password" }'
 ```
 
 **Codes by email.** Without an email service, a request for a code gets `503 EMAIL_UNAVAILABLE`. For development, a special build writes the emails to files in `dev-mail/`, which Git ignores. Set `EMAIL_SENDER=dev-file` in `.env`, then:

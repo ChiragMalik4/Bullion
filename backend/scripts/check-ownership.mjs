@@ -145,7 +145,8 @@ export const PROBES = [
   ],
   ['The account provider creates a user', 'PROVIDER', 'new_account.insert_user(user);', NO_METHOD],
 
-  // Sessions: one locked session and nothing of an account. Only the login sees a password hash.
+  // Sessions: one locked session and nothing of an account. Only the login and the deletion see a
+  // password hash.
   ['A refresh reaches an account', 'REFRESH', 'tx.store();', NO_METHOD],
   ['A refresh opens an account', 'REFRESH', 'tx.new_account();', NO_METHOD],
   ['A refresh reaches orders', 'REFRESH', 'tx.orders();', NO_METHOD],
@@ -209,6 +210,56 @@ export const PROBES = [
     MOVED,
   ],
   ['A request uses its place twice', 'AFTER_HANDOVER', 'drop(place);', MOVED],
+
+  // Deletion and clean-up: each does one thing, and nobody else can do it (M7-1, M7-7).
+  [
+    'A deletion finds a user by address',
+    'DELETION',
+    'self.credentials.find_credentials();',
+    NO_METHOD,
+  ],
+  [
+    'A deletion converts its reader to CredentialReader',
+    'DELETION',
+    'let _: Arc<dyn CredentialReader> = self.credentials.clone();',
+    WRONG_TYPE,
+  ],
+  ['A deletion starts a session', 'DELETION', 'self.users.start();', NO_METHOD],
+  [
+    'A deletion converts its port to SessionStore',
+    'DELETION',
+    'let _: Arc<dyn SessionStore> = self.users.clone();',
+    WRONG_TYPE,
+  ],
+  ['A deletion locks an account', 'DELETION', 'self.users.lock_for_management(id);', NO_METHOD],
+  [
+    'A deletion converts its port to AccountManagement',
+    'DELETION',
+    'let _: Arc<dyn AccountManagement> = self.users.clone();',
+    WRONG_TYPE,
+  ],
+  ['A deletion removes old records', 'DELETION', 'self.users.remove_batch();', NO_METHOD],
+  [
+    'A deletion converts its port to CleanUp',
+    'DELETION',
+    'let _: Arc<dyn CleanUp> = self.users.clone();',
+    WRONG_TYPE,
+  ],
+  ['A login deletes a user', 'LOGIN', 'self.sessions.delete();', NO_METHOD],
+  [
+    'A login converts its store to UserDeletion',
+    'LOGIN',
+    'let _: Arc<dyn UserDeletion> = self.sessions.clone();',
+    WRONG_TYPE,
+  ],
+  ['A login finds a hash by user', 'LOGIN', 'self.credentials.find_own();', NO_METHOD],
+  ['The clean-up deletes a user', 'CLEAN_UP', 'self.records.delete();', NO_METHOD],
+  [
+    'The clean-up converts its port to UserDeletion',
+    'CLEAN_UP',
+    'let _: Arc<dyn UserDeletion> = self.records.clone();',
+    WRONG_TYPE,
+  ],
 ].map(([rule, place, code, error]) => ({ rule, place, code, error }));
 
 /**

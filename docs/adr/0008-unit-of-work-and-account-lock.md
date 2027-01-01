@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5, the [transactions for codes](#the-transactions-for-email-codes) in M6, the port of the [deletion](#deleting-an-account) in M7. Orders, trades, holdings and their services do not exist yet. |
-| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13); the transactions for codes, and the hash that a login compared, 2026-12-30 (M6-2, M6-5, M6-15); the deletion of an account and its locks 2027-01-01 (OQ-102) |
+| **Status** | Accepted by the project owner: the transaction and lock on 2026-12-24 (OQ-091), the ownership interfaces, account creation and failure rules on 2026-12-25 (OQ-095). The interfaces exist since milestone M3 of Phase 2, an in-memory adapter for tests since M4. The PostgreSQL adapter for accounts was built in M2 of Phase 3, registration in M4, the [transaction of a refresh](#the-transaction-of-a-refresh) in M5, the [transactions for codes](#the-transactions-for-email-codes) in M6, the port of the [deletion](#deleting-an-account) and the [removal of old records](#removing-old-records) in M7. Orders, trades, holdings and their services do not exist yet. |
+| **Date** | 2026-12-24; corrected 2026-12-25; scope of Phase 3 confirmed 2026-12-27 (OQ-098, P3-D3 to P3-D5); details of the PostgreSQL adapter 2026-12-28 (M2-1 to M2-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m2)); access to the records of a new user 2026-12-29 (M4-8); the transaction of a refresh 2026-12-30 (M5-13); the transactions for codes, and the hash that a login compared, 2026-12-30 (M6-2, M6-5, M6-15); the clean-up and the rule for audit entries 2026-12-31 (M7-5, M7-D1); the deletion of an account and its locks 2027-01-01 (OQ-102) |
 | **Related** | [ARCHITECTURE §11](../ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [DATABASE_DESIGN §6](../DATABASE_DESIGN.md#6-key-transactional-patterns) · [ADR-0002](0002-provider-abstraction.md) · [ADR-0004](0004-modular-monolith.md) |
 
 ## Context
@@ -188,6 +188,7 @@ No lock is needed: the uncommitted row is invisible to every other transaction. 
 | Reset | User (`FOR NO KEY UPDATE`), then sessions by ID |
 | Refresh, logout, ending a session | Sessions by ID. Their audit entry refers to the user, which `FOR NO KEY UPDATE` allows. |
 | [Deletion](#deleting-an-account) | Account, then user (`FOR NO KEY UPDATE`), then every session by ID |
+| [Clean-up](#removing-old-records) | Old rows of one kind, skipping every locked one; for a session also its token and the audit entries that name it |
 
 A deletion takes the stronger lock on the user only when it removes the row, after it has every session. Taken first, that lock would stop the audit entry of a logout, which holds a session that the deletion waits for. A reset that took it met exactly this deadlock in a test.
 
@@ -220,6 +221,11 @@ So a locked session delays only the answers of steps 7 and 8, and a wrong hash i
 | `Unavailable` | Not possible at the moment: a lock or limit, a lost connection, a deadlock, a missing right | Nothing |
 | `Inconsistent` | A defect: the stored data does not fit the function, as with a user without an account or a table that the function does not know. In PostgreSQL: `P0001`, the classes 22 and 23, and an answer that the adapter does not know. Always logged, without values. | Nothing |
 | `OutcomeUnknown` | The commit was not confirmed | Everything or nothing |
+
+**Audit entries and sessions (Confirmed 2026-12-31, M7-D1).** An entry may name only a session of its own user; PostgreSQL enforces this with a foreign key. Writing such an entry therefore locks the session for a moment. **An entry that names a session is written only while the same transaction already holds that session.** Otherwise it could wait for a deletion that in turn waits for it.
+
+### Removing old records
+**Confirmed 2026-12-31 (M7-7, M7-10, M7-11, M7-D4).** The port `CleanUp` has one operation, `remove_batch`, which takes only the kind of records. Each call is one complete transaction and never repeated. The caller can pass neither a time nor an age nor a number, because PostgreSQL alone decides what is old. Only `CleanUpService` receives the port. The server starts its runs; no handler can reach it, and it holds no lock between two batches. The order, the periods and the schedule are in [ADR-0010](0010-security-policy.md#removing-old-records).
 
 ### Failure rules
 1. **A repository error makes the transaction uncommittable.** After any repository operation fails, `commit` must return `RolledBack` and store nothing, even if the caller ignored the error. This is needed because PostgreSQL answers `COMMIT` on a failed transaction by rolling back without reporting an error.
@@ -288,6 +294,7 @@ An application-level **`SettlementService`** coordinates settlement. `AccountPro
 - No access to an existing account's data for writing without its lock, and none to a new account's data before its row is inserted.
 - No use of a repository, and no second commit, after the transaction has ended.
 
+- The deletion cannot find a hash by address, start a session, lock an account or remove old records. Login and clean-up cannot delete a user, and the login finds no hash by user.
 - Registration cannot store a record of a user before the user, or for another user, and cannot reach an existing account.
 
 **Not enforced by the compiler; kept by tests and review**
@@ -338,7 +345,7 @@ Confirmed 2026-12-27 (OQ-098, option A). Phase 3 creates no table of Phase 7, so
 | `trading_persistence_contract` | – | All 19 |
 
 - The in-memory fakes keep running every case.
-- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL. The same is true of `session_persistence_contract` since M5 and of `code_persistence_contract` since M6. `background_contract` runs on the fake and on the adapter of the server; it needs no database.
+- **Registration has a suite of its own since M4,** `user_registration_contract`. All its cases run on the in-memory fake and on PostgreSQL. The same is true of `session_persistence_contract` since M5, of `code_persistence_contract` since M6, and of `user_deletion_contract` and `clean_up_contract` since M7. `background_contract` runs on the fake and on the adapter of the server; it needs no database.
 - **The provider is partly available (P3-D3).** Opening, locking and reading balances work. `portfolio_reset` is `false`. Order checks, holdings and reset are refused without changing anything. `unavailable_contract` is meant for providers that do nothing, so it no longer fits the `virtual` adapter; tests of its own check each refusal.
 - A postponed case is left out by name in one visible list, `backend/crates/infrastructure/tests/postponed/mod.rs`, with Phase 7 as the reason. A test proves that each case either runs or is in the list. It is never skipped silently, and Phase 7 is not complete while the list has an entry.
 - A repository whose table does not exist yet returns `RepositoryError::Unsupported`, and the provider `AccountError::Unsupported` (M2-1).
@@ -352,6 +359,7 @@ Reset use case ──> AccountManagement, AccountQueries, QuoteSource
 RegistrationService ──> RegistrationUnitOfWorkFactory, AccountManagement, Background
 LoginService ──> CredentialReader, SessionStore
 UserDeletionService ──> LoginService (its password check), OwnCredentialReader, UserDeletion
+CleanUpService ──> CleanUp
 EmailVerificationService ──> VerificationStore, Background
 PasswordResetService ──> ResetStore, Background
 SessionService ──> SessionStore, SessionReader
@@ -379,8 +387,8 @@ Phase 2 defines the traits (M3), then an in-memory fake with its own lock and ro
 - `lock_for_order` in the virtual adapter does little more than call the persistence port.
 - `SettlementService` writes tables of two modules. It is the only component that may ([ADR-0004](0004-modular-monolith.md)).
 - The traits were designed before their SQLx adapter existed. M2 of Phase 3 implemented the account part without changing a trait or an ownership rule; the trading part is still unproven.
-- **A busy account can use up the connections for transactions.** Every transaction that waits for a lock holds one of 6 connections for up to 3 s. Since M4, reads and the database check of `/ready` have connections of their own ([ADR-0009](0009-postgresql-startup-migrations-and-roles.md#connections)), so only other transactions are affected. No endpoint locks an account yet. The plan of Phase 7 must add a limit for each account.
-- **PostgreSQL does not check that the cash equals the sum of the ledger.** Tests do. Whether the database should is OQ-104, for the plan of Phase 7.
+- **A busy account can use up the connections for transactions.** Every transaction that waits for a lock holds one of 6 connections for up to 3 s. Since M4, reads and the database check of `/ready` have connections of their own ([ADR-0009](0009-postgresql-startup-migrations-and-roles.md#connections)), so only other transactions are affected. Until Phase 7, only a deletion locks an account. The plan of Phase 7 must add a limit for each account.
+- **PostgreSQL does not check that the cash equals the sum of the ledger.** Tests do. Whether the database should is OQ-104, for the plan of Phase 7. A deletion removes the ledger and its portfolio in one transaction. A check at the commit must accept a portfolio that no longer exists.
 
 ## Alternatives considered
 - **One locked unit of work that extends `SettlementStore`:** proposed on 2026-12-24 and rejected by the owner. It gave `OrderService` the trade repository.

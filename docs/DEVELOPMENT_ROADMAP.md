@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 to M5 are merged. The plan of M6 was approved on 2026-12-30; M6 is implemented and awaits review. |
-| **Last updated** | 2026-12-28 |
+| **Status** | Phase 0 approved by the owner on 2026-12-23, Phase 1 on 2026-12-24 and Phase 2 on 2026-12-26. Phase 3 is in progress: the owner approved the sequence of its eight milestones and the plan of M1 on 2026-12-27. M1 to M6 are merged. The plan of M7 was approved on 2026-12-31; M7 is implemented; the final verification (step 7) and the owner's approval are outstanding. |
+| **Last updated** | 2027-01-02 |
 | **Related** | [REQUIREMENTS](REQUIREMENTS.md) · [ARCHITECTURE](ARCHITECTURE.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) · [CLAUDE.md](../CLAUDE.md) |
 
 ## Rules
@@ -90,7 +90,7 @@ flowchart LR
 - [x] The OpenAPI document is generated and the CI drift check fails on an intentional mismatch.
 
 ## Phase 3 — Database and authentication
-**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 to M5 are merged. The plan of M6 was approved on 2026-12-30; M6 is implemented and awaits the owner's review. No other milestone is authorised.
+**Status:** in progress. The sequence of its milestones and the plan of M1 were approved on 2026-12-27. M1 to M6 are merged. The plan of M7 was approved on 2026-12-31; M7 is implemented; the final verification (step 7) and the owner's approval are outstanding. M8 is not authorised.
 **Gate:** OQ-019, OQ-044, OQ-065 and OQ-098, all Confirmed on 2026-12-27, together with the technical decisions P3-D1 to P3-D11 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#g-technical-decisions-for-phase-3)). The milestone sequence below is approved.
 **Deliverables**
 - SQLx migrations for identity (users, sessions, refresh tokens, email codes), accounts, portfolios, ledger, audit, data mode and `watchlists` tables (others arrive with their phases).
@@ -165,30 +165,35 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - **Settled in the plan:**
   - Strict reuse detection, and what a client must do after a refresh with an unknown outcome ([ADR-0006](adr/0006-authentication-and-sessions.md#rules-for-clients)).
   - The session list is read page by page ([API_SPECIFICATION §3.4](API_SPECIFICATION.md#34-pagination)).
-- **Limitation:** nothing deletes old sessions and tokens before M7, and there is no way back without a password before M6.
+- **Limitations at that time, since resolved:** no way back without a password (until M6), and nothing removed old sessions and tokens (until M7).
 - **Modules:** migration 0005, `domain`, `application` (`LoginService`, `SessionService`), `infrastructure`, `api`, `contracts`, `check:ownership`, ADR-0006, ADR-0008, ADR-0009, ADR-0010.
 - **Tests:** a reused token; two refreshes at once; a session that moves forward and one unused for 30 days; two devices; the session of another user is `404`; unknown email and wrong password give the same answer.
 - **Done when:** reuse revokes the session, and the revocation is stored although the request fails; ending one session leaves the others working.
 
 #### M6 — Email codes and password reset
-- **Status:** plan approved on 2026-12-30 in its eighth revision, with the decisions M6-1 to M6-15 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)). Implemented, awaiting review.
+- **Status:** plan approved on 2026-12-30 in its eighth revision, with the decisions M6-1 to M6-15 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)). Merged.
 - **Objective:** verified addresses, and a way back into an account.
 - **Scope:** `email_codes`; verify, resend, forgot and reset; sending only after the commit.
 - **Settled in the plan:**
   - Someone who knows an email address can use up its attempts and block the password reset of that user. One network can no longer do this for a whole day; what remains is OQ-109. Attempts and sent emails are stored and changed atomically ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)). This was a condition of the M3 approval.
   - A login with an old password leaves no session behind after a simultaneous password reset (M6-2). This was a condition of the M5 approval.
   - Password hashes are not renewed at a login (M6-3).
-- **Limitation:** only a development build can send codes, into a local file, until an email service is chosen (OQ-085). Nothing deletes old codes and attempts before M7.
+- **Limitation:** only a development build can send codes, into a local file, until an email service is chosen (OQ-085). Nothing removed old codes and attempts until M7.
 - **Modules:** migration 0006, `domain`, `application` (`EmailVerificationService`, `PasswordResetService`, port `Background`), `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, CI, ADR-0006, ADR-0008, ADR-0009, ADR-0010.
 - **Tests:** expiry, cooldown, sending limits and attempts at the approved values, also under parallel guesses; a code works once and only for its purpose; `forgot` answers the same for unknown addresses; no code in a log or response.
 - **Done when:** parallel guesses cannot pass the attempt limit; a reset ends every session; a code is never sent for a transaction that was rolled back.
 
 #### M7 — Account deletion and clean-up
-- **Objective:** a deleted user leaves nothing behind.
-- **Gate:** OQ-102, with the amendment of ADR-0008.
+- **Status:** plan approved on 2026-12-31 in its third revision, with the decisions M7-1 to M7-14 and the details M7-D1 to M7-D8 ([OPEN_QUESTIONS, section G](OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m7)). Implemented; the final verification (step 7) and the owner's approval are outstanding.
+- **Objective:** a deleted user leaves nothing behind that identifies them.
+- **Gate:** OQ-102, with the amendment of ADR-0008. Confirmed.
 - **Scope:** `DELETE /me` with the password (P3-D5); removal of the identity from `audit_log`; the periodic removal of expired sessions, tokens and codes.
-- **To settle in the plan:** in which order a deletion locks the user and the sessions, because a detected reuse locks a session first; what happens to `audit_log.session_id`.
-- **Modules:** migrations, `application`, `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, ADR-0007, ADR-0008.
+- **Settled in the plan:**
+  - A deletion locks the account, then the user, then every session by ID ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#deleting-an-account)).
+  - Entries of `audit_log` stay without user, session and request ID. A session of an entry must belong to its user ([DATABASE_DESIGN §4.7](DATABASE_DESIGN.md#47-audit)).
+  - PostgreSQL's clock decides which records are old ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#functions)).
+- **Limitations:** a deletion cannot be undone, and no backups exist. Who cannot sign in cannot delete their account (OQ-111). After a deletion, the limits of emails to an address start again (OQ-112).
+- **Modules:** migration 0007, `domain`, `application` (`UserDeletionService`, `CleanUpService`), `infrastructure`, `api`, `server`, `contracts`, `check:ownership`, ADR-0006 to ADR-0010.
 - **Tests:** a search of every table for the user; deletion while another transaction holds the account; a wrong password deletes nothing; other users are untouched; the application role still cannot delete single ledger entries.
 - **Done when:** no row belongs to the deleted user, and the test fails if a new table with user data is not covered.
 
@@ -267,7 +272,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 **To settle in the plan:** how requests that wait for one locked account are kept from using up all connections of the server ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#consequences)). Condition of the approval of M2 of Phase 3.
 **Done during this phase:** OQ-077. Development starts with illustrative rates; exact rates are then verified against official sources and added as a new schedule version. Until that is done, every schedule stays marked illustrative.
 **Deliverables**
-- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (a listing with its security, OQ-099); the foreign key from ledger entries to trades.
+- Tables: orders, order events, trades, trade charges, charge schedules and rules, holdings, watchlist items (a listing with its security, OQ-099); the foreign key from ledger entries to trades. The same migration replaces `delete_user`, so that a deletion covers the new tables, and the time of a deletion with many records is measured again ([ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md#the-deletion-as-built-in-m7)).
 - `paper` ExecutionProvider (priced from the quote `OrderService` passes to it), and the rest of the `virtual` AccountProvider: order checks, holdings and portfolio reset.
 - OrderService and SettlementService with the transaction pattern from ARCHITECTURE §11; idempotency; verified-email check; charge schedule; WAC and P&L.
 - Portfolio reset and the read-only Portfolio History endpoints.
@@ -314,7 +319,7 @@ Every milestone also needs all existing checks to pass, documents and contracts 
 - [ ] Every document matches the implementation; deviations recorded in ADRs.
 
 ## Phase 10 — Deployment and portfolio presentation
-**Gate:** OQ-106 (trusted proxies), OQ-107 (registration reveals known addresses), OQ-105 (two gaps of the security policy), a solution for [silent database lines](adr/0009-postgresql-startup-migrations-and-roles.md#connections) if the database is on another machine, OQ-083 (hosting provider), OQ-084 (Android signing and distribution), OQ-085 (email service), OQ-042 (legal review), and a repeat of the regulatory source check ([COMPLIANCE_AND_DATA.md §11](COMPLIANCE_AND_DATA.md#11-source-verification-record)).
+**Gate:** OQ-106 (trusted proxies), OQ-107 (registration reveals known addresses), OQ-105 (two gaps of the security policy), OQ-108 (unverified accounts), OQ-109 (blocking a password reset), OQ-110 (email after a changed password), OQ-111 (deletion without being able to sign in), OQ-112 (emails to one address, before any real email service), a solution for [silent database lines](adr/0009-postgresql-startup-migrations-and-roles.md#connections) if the database is on another machine, clocks of the server and of PostgreSQL that are [set automatically](adr/0009-postgresql-startup-migrations-and-roles.md#functions), OQ-083 (hosting provider), OQ-084 (Android signing and distribution), OQ-085 (email service), OQ-042 (legal review), and a repeat of the regulatory source check ([COMPLIANCE_AND_DATA.md §11](COMPLIANCE_AND_DATA.md#11-source-verification-record)).
 **Order matters:** the backend and PostgreSQL must be running in the cloud, with a working email service, before the APK is given to anyone else. Email verification is required for trading, so without a real email service nobody else could use the app.
 
 **Deliverables:** production Docker image; deployment pipeline; PostgreSQL with backups; TLS; secrets in the platform store; a hosted deployment using the exchange calendar; a signed APK with checksum, for example on GitHub Releases; installation and update instructions ([ARCHITECTURE §18.1](ARCHITECTURE.md#181-installing-and-updating-the-apk)); README with architecture diagram, screenshots (simulated labels visible) and a demo video; a market-data provider-swap demonstration (for example a second stub adapter selected through configuration).

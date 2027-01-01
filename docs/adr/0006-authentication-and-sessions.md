@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3, login, refresh, logout and the session list since M5, email codes and password reset since M6. |
-| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28; rules for refreshing 2026-12-30 (M5-1 to M5-5, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)); codes and reset 2026-12-30 (M6-2, M6-5, M6-9 to M6-11, [section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)) |
+| **Status** | Accepted (requirements confirmed by the project owner, OQ-010, OQ-011, OQ-012, OQ-044, OQ-086, P3-D9 to P3-D11). The numbers and exact rules were settled on 2026-12-28 and are in [ADR-0010](0010-security-policy.md) (OQ-100, OQ-101). Registration exists since M4 of Phase 3, login, refresh, logout and the session list since M5, email codes and password reset since M6, deletion and clean-up since M7. |
+| **Date** | 2026-12-23; security baseline, declaration, notice and development email confirmed 2026-12-27; name of the algorithm, claims and numbers 2026-12-28; rules for refreshing 2026-12-30 (M5-1 to M5-5, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m5)); codes and reset 2026-12-30 (M6-2, M6-5, M6-9 to M6-11, [section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m6)); deletion and clean-up 2026-12-31 (M7-2 to M7-4, M7-8, [section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m7)) |
 | **Related** | [ADR-0010](0010-security-policy.md) · [ARCHITECTURE §9](../ARCHITECTURE.md#9-authentication-boundaries) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) · [API_SPECIFICATION §5.2](../API_SPECIFICATION.md#52-authentication) |
 
 ## Context
@@ -38,6 +38,15 @@ Users sign in with one set of credentials on several Android devices and must se
 - **No session of the old password survives (M6-2).** A login stores its session only if the hash is still the one that it compared. If the reset was first, the login gets the usual `401`. If the login was first, the reset waits for it and ends its session.
 - The user is not told by email that the password was changed (OQ-110).
 
+### Deletion and clean-up, as built in M7
+**Confirmed 2026-12-31 (M7-2 to M7-4, M7-8).**
+- **A user deletes themselves** with a valid access token, a live session and the current password. A verified address is not needed. A stolen access token alone is not enough, and the request cannot name another user.
+- **The session and the hash are checked again** in the transaction that deletes. If the password was replaced or the session ended meanwhile, nothing is deleted.
+- **A wrong password** gives `PASSWORD_INCORRECT` and does not end the session. It counts together with failed logins ([ADR-0010](0010-security-policy.md#rate-limits-and-failed-logins)).
+- **Everything goes at once,** every session included. Access tokens that still exist find no user.
+- **Old records are removed** ([ADR-0010](0010-security-policy.md#removing-old-records)). A session that has ended, or expired unused, is kept until 7 days after its 30 days are over. A used token is recognised for 30 days; an older one is unknown and refused, but no longer ends its session.
+- **Who cannot sign in cannot delete their account** (OQ-111).
+
 ### Rules for clients
 They bind the app of Phase 8 and every other client.
 
@@ -46,6 +55,7 @@ They bind the app of Phase 8 and every other client.
 
 3. **After a reset with an unknown outcome, sign in with the new password first.** Unknown means the same as above, a `500` included. Only if the login fails, the user asks for another code. Sending the same code again is safe, but `CODE_INVALID_OR_EXPIRED` can then mean that the first attempt worked.
 4. **An email can be missing after any answer.** The client always offers to request another code. A verification may be repeated at any time.
+5. **Never repeat a deletion automatically.** After an unknown outcome, ask `GET /me`: `401 UNAUTHENTICATED` means that the user is gone, `200` that they still existed at that moment. After a deletion, the client deletes both tokens and all data of the user ([API_SPECIFICATION §5.2](../API_SPECIFICATION.md#52-authentication)).
 
 **Why not simply try a refresh once more?** Nobody knows which of two states the database has:
 - The transaction was **rolled back:** the old token still works, and the session was not extended.

@@ -153,7 +153,7 @@ impl CodeHistory {
     }
 }
 
-/// How many of the latest emails to an address decide whether another one may be sent.
+/// How many of the latest emails to a user decide whether another one may be sent.
 pub const EMAILS_THAT_COUNT: usize = most(&EMAILS);
 
 /// The largest number that one of the limits allows.
@@ -168,8 +168,8 @@ const fn most(limits: &[Limit]) -> usize {
     most
 }
 
-/// When the next email may go to an address that got emails at these times, or `None` if one
-/// may be sent now.
+/// When the next email may go to a user who got emails at these times, or `None` if one may be
+/// sent now.
 pub fn next_email_allowed_at(
     sent: &[OffsetDateTime],
     now: OffsetDateTime,

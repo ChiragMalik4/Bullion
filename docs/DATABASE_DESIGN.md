@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. Confirmed requirements: security/ISIN holdings (OQ-015), charges (OQ-021), integer-paise storage (OQ-079), portfolio reset (OQ-018), account deletion (OQ-041), sessions (OQ-011), email codes (OQ-086) and access to archived portfolios (OQ-087). The table designs that implement them, and everything else here, are **Proposed**. Migrations are written in Phase 3 onwards; `market_data_mode` exists since M1 of Phase 3; `users` (only its key), `accounts`, `portfolios` and `cash_ledger_entries` since M2. Where a table exists, its migration is authoritative. Confirmed on 2026-12-27 for Phase 3: OQ-019, OQ-065, OQ-098 and P3-D1 to P3-D11; and for watchlists, OQ-099 and OQ-103. |
-| **Last updated** | 2026-12-30 |
+| **Last updated** | 2027-01-02 |
 | **Related** | [ADR-0003](adr/0003-postgresql-database.md) · [ARCHITECTURE §11](ARCHITECTURE.md#11-concurrency-and-transactional-integrity) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 The column lists below are design specifications, not migration code.
@@ -129,7 +129,7 @@ Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A u
 
 **`auth_sessions`** (one row per login, so one per device)
 
-**As built in M5 (M5-7, `0005_sessions.sql`):** all columns below; the reason `PASSWORD_RESET` since M6. The server may insert, extend and end a session, but not delete it. Sessions of M4 stay valid; their `last_used_at` is the time of the registration.
+**As built in M5 (M5-7, `0005_sessions.sql`):** all columns below; the reason `PASSWORD_RESET` since M6. The server may insert, extend and end a session, but not delete it itself. Sessions of M4 stay valid; their `last_used_at` is the time of the registration.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -141,11 +141,11 @@ Indexes: `UNIQUE (lower(email))`. Account deletion deletes this row (§4.8). A u
 | `revoked_at` | `timestamptz` | NULL; set together with the reason |
 | `revoke_reason` | `text` | NULL \| `LOGOUT` \| `USER_REVOKED` \| `PASSWORD_RESET` \| `TOKEN_REUSE` |
 
-Index: `(user_id)`.
+Indexes: `(user_id)`; since M7, `(expires_at)` for the removal of old sessions, and `UNIQUE (id, user_id)`, to which `audit_log` refers (§4.7).
 
 **`refresh_tokens`** (each rotation within a session)
 
-**As built in M5:** all columns below, with a second index on `session_id`. The server may insert a token and mark it as used, nothing else.
+**As built in M5:** all columns below, with a second index on `session_id`, and since M7 one on `used_at` where it is set. The server may insert a token and mark it as used, nothing else.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -155,11 +155,11 @@ Index: `(user_id)`.
 | `issued_at` | `timestamptz` | NOT NULL; a live token expires with its session |
 | `used_at` | `timestamptz` | NULL until rotated. A token presented again after this is **reuse**, and the session is revoked. |
 
-`UNIQUE (session_id) WHERE used_at IS NULL`: one live token per session. Rotation locks the session row, so two simultaneous refreshes cannot both succeed. A refresh that fails does not extend the session. Used tokens are kept for 30 days so that reuse can be recognised; an older one is simply unknown and rejected. Nothing deletes them before M7.
+`UNIQUE (session_id) WHERE used_at IS NULL`: one live token per session. Rotation locks the session row, so two simultaneous refreshes cannot both succeed. A refresh that fails does not extend the session. Used tokens are kept for 30 days so that reuse can be recognised; an older one is simply unknown and rejected.
 
 **`email_codes`** (six-digit, single-use codes; Confirmed for email verification, OQ-086. Limits are in [ARCHITECTURE.md §9.2](ARCHITECTURE.md#92-email-codes))
 
-**As built in M6 (M6-4, `0006_email_codes.sql`):** all columns below. One row is one email, so the sending limits count rows. The server may insert and read a code and end it, but not delete it or change when it was made.
+**As built in M6 (M6-4, `0006_email_codes.sql`):** all columns below. One row is one email, so the sending limits count rows. The server may insert and read a code and end it, but not delete it itself or change when it was made.
 
 | Column | Type | Constraints / notes |
 |---|---|---|
@@ -181,9 +181,18 @@ Index: `(user_id)`.
 | `purpose` | `text` | NOT NULL; as above |
 | `attempted_at` | `timestamptz` | NOT NULL |
 
-Attempts belong to the user and the purpose, not to a code: a counter in `email_codes` would be reset by a new code. They are read and written with the row of the user locked, and committed even though the request fails. The server may insert and read them, but neither change nor delete one. Index: `(user_id, purpose, attempted_at)`. How often one network may use up the attempts of a user is counted in memory, not here ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)).
+Attempts belong to the user and the purpose, not to a code: a counter in `email_codes` would be reset by a new code. They are read and written with the row of the user locked, and committed even though the request fails. The server may insert and read them, but neither change nor delete one itself. Index: `(user_id, purpose, attempted_at)`. How often one network may use up the attempts of a user is counted in memory, not here ([ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user)).
 
-Expired sessions, tokens, codes and attempts are purged by a periodic job (M7; until then they stay). No IP address or device fingerprint is stored (data minimisation).
+**Removing old records (Confirmed 2026-12-31, M7-7, M7-8, M7-10, M7-11; as built in M7, `0007_deletion_and_cleanup.sql`).** The running server calls four functions, in this order, about once an hour. They have no parameters: PostgreSQL's clock alone decides, and each call removes at most 500 rows and skips locked ones.
+
+| | Function | Removes |
+|---|---|---|
+| 1 | `clean_up_refresh_tokens()` | Tokens used more than 30 days ago |
+| 2 | `clean_up_sessions()` | Sessions that expired more than 7 days ago and have no used token left, each with its live token. One that was ended early stays as long as if it had not been. |
+| 3 | `clean_up_email_codes()` | Codes made more than 7 days and 10 minutes ago, which is 7 days after they expired, used or not |
+| 4 | `clean_up_wrong_email_codes()` | Attempts made more than 7 days ago |
+
+The periods are also in `domain/src/security/policy.rs`; a test compares both. The schedule and the effects of a wrong clock are in [ADR-0010](adr/0010-security-policy.md#removing-old-records) and [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#functions). Unverified accounts are not removed (OQ-108), nor is any entry of `audit_log`. No IP address or device fingerprint is stored (data minimisation).
 
 ### 4.2 Reference-data module
 
@@ -543,7 +552,13 @@ Ticks are **not** persisted in the MVP (Proposed, OQ-027).
 
 `id uuid PK`, `actor_user_id uuid NULL` (NULL for system), `action text` (for example `USER_REGISTERED`, `SESSION_REVOKED`, `REFRESH_TOKEN_REUSE_DETECTED`, `ACCOUNT_DELETED`, `ORDER_REJECTED`), `entity_type text`, `entity_id uuid NULL`, `metadata jsonb` (no secrets, no passwords, minimal personal data), `request_id text`, `created_at timestamptz`. Index `(actor_user_id, created_at DESC)`, `(action, created_at DESC)`. The retention period is subject to legal review. `actor_user_id` is itself an identity link and is cleared on account deletion (§4.8).
 
-**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. **M5 (M5-7)** adds `session_id`, without a foreign key because an entry outlives its session, and the actions `SESSION_REVOKED` and `REFRESH_TOKEN_REUSE_DETECTED`. Failed logins are not stored (M5-10). **M6 (M6-12)** adds the actions `EMAIL_VERIFIED` and `PASSWORD_RESET`; requested codes and wrong attempts are not stored here. Later milestones add what their events need; M7 decides what a deletion does to `session_id`.
+**As built in M4 (M4-5):** `id`, `actor_user_id` (cleared if the user is deleted), `action`, which permits only `USER_REGISTERED`, `request_id` and `created_at`, with the first index. The server may only insert. **M5 (M5-7)** adds `session_id`, without a foreign key because an entry outlives its session, and the actions `SESSION_REVOKED` and `REFRESH_TOKEN_REUSE_DETECTED`. Failed logins are not stored (M5-10). **M6 (M6-12)** adds the actions `EMAIL_VERIFIED` and `PASSWORD_RESET`; requested codes and wrong attempts are not stored here. Later milestones add what their events need.
+
+**M7 (M7-6, M7-D1, M7-D2, `0007_deletion_and_cleanup.sql`)** adds the action `ACCOUNT_DELETED` and rules that PostgreSQL enforces. They replace the plain column `session_id` of M5; the entry still outlives its session.
+- **The session of an entry belongs to its user:** a foreign key over `(session_id, actor_user_id)`, and a `CHECK` that a session needs a user. An entry with the session of somebody else, or with one that does not exist, is refused.
+- **If the session is removed, only its ID is cleared** (`ON DELETE SET NULL (session_id)`). User, action, request ID and time stay, so a later deletion still finds the entry by its user.
+- `request_id` may be empty only if the entry has no user.
+- An index on `session_id` where it is set. Without it, removing one session would read the whole table.
 
 Order transitions are audited in `order_events` and money in `cash_ledger_entries`; `audit_log` covers security and administrative events, so the same fact is not recorded twice.
 
@@ -568,13 +583,15 @@ Both requirements are **Confirmed** (OQ-018, OQ-041). They are different operati
 No server-side table for app preferences exists yet. Display settings can live on the device, where neither the reset endpoint nor another device affects them; the app clears them when the account is deleted. If any are stored on the server later, they belong to the user, not the portfolio.
 
 **Deletion** runs in one transaction under the account lock and removes, in foreign-key order: ledger entries, trade charges, trades, order events, orders, holdings, portfolios (archived ones included), the account, watchlists, codes, tokens, sessions and the user.
+- **As built in M7 (M7-1, M7-7, `0007_deletion_and_cleanup.sql`),** it removes what exists today: ledger entries, portfolios, the account and the user. Sessions with their tokens, codes, attempts and watchlists go with the user by cascade. Phase 7 must add the trading tables. **Every migration with a new table of user data replaces the function;** a test that searches every table fails otherwise.
+- **The function checks once more** that the user has an account and still has the compared password hash, and that the session is theirs and live. Otherwise it changes nothing. The order of checks and locks is in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#deleting-an-account).
 - "Append-only" therefore means that no entry can be altered or singled out. It does not mean that data outlives its owner.
-- The application role cannot delete from append-only tables. A single narrowly scoped database function, callable only for a whole account, does it (the narrow operation is Confirmed, P3-D5; the function and its interface are Proposed, OQ-102).
+- The application role cannot delete from append-only tables. A single narrowly scoped database function, `delete_user`, callable only for a whole account, does it (Confirmed, P3-D5, M7-1, OQ-102).
 - Foreign keys from trading tables to `accounts` and `users` do **not** cascade, so deleting a user row by mistake fails instead of erasing a history.
-- In `audit_log`, the user's ID is cleared and identifying metadata removed. A deletion event without identity remains.
-- Backups still contain the data until they expire. The backup period must be stated in the privacy notice.
+- In `audit_log`, the IDs of the user, the session and the request are cleared (M7-6). The entries stay, and one `ACCOUNT_DELETED` is added with only its ID, action and time.
+- **It cannot be undone, and no backups exist today.** Later backups will contain the data until they expire, and their period must be stated in the privacy notice. What else a deletion does not reach is listed in [COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion).
 
-**What may be retained.** Only records that a legal or security obligation independently requires. **None is assumed.** Trading records are not kept on the strength of a blanket one-year rule. If legal review identifies an obligation, the record types, reason and period are documented, and those records are stored apart from product data ([COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion)). ⚖ Review.
+**What may be retained.** Only records that a legal or security obligation independently requires. **None is assumed**, and whether one applies is not settled (OQ-042). Trading records are not kept on the strength of a blanket one-year rule. If legal review identifies an obligation, the record types, reason and period are documented, and those records are stored apart from product data ([COMPLIANCE_AND_DATA.md §8.4](COMPLIANCE_AND_DATA.md#84-account-deletion)). ⚖ Review.
 
 ## 5. Entity relationships
 
@@ -623,7 +640,7 @@ erDiagram
 
 If a check fails, the order is updated to `REJECTED` with its code and **committed**; no trade, ledger or holding row is written.
 
-**Lock ordering:** always the account row first, then holdings. Orders, resets and account deletion all take this lock, from any device, so they run one at a time per account and cannot deadlock with each other.
+**Lock ordering:** always the account row first, then holdings. Orders, resets and account deletion all take this lock, from any device, so they run one at a time per account and cannot deadlock with each other. After the account, a deletion locks the user and then every session by ID. All orders of locks are in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#the-transactions-for-email-codes).
 
 ## 7. Migrations
 

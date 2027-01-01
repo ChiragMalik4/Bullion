@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23. The behaviour these contracts express is **Confirmed** for security holdings (OQ-015), charges (OQ-021), authentication (OQ-010 to OQ-012), portfolio reset (OQ-018), account deletion (OQ-041), real/simulated separation (OQ-075), email codes (OQ-086), Portfolio History (OQ-087), and the WebSocket contract format and its testing (OQ-062, OQ-089). Paths, field names, codes and limits are **Proposed**, unless marked otherwise. For endpoints that exist, the generated [`contracts/openapi.json`](../contracts/openapi.json) is the source of truth; this document also describes those that are planned. |
-| **Last updated** | 2026-12-30 |
+| **Last updated** | 2027-01-02 |
 | **Related** | [ARCHITECTURE](ARCHITECTURE.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 ---
@@ -92,7 +92,7 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 - since M4 of Phase 3 (Confirmed 2026-12-29, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`;
 - since M5 of Phase 3 (Confirmed 2026-12-30, M5-14): `INVALID_CREDENTIALS`;
 - since M6 of Phase 3 (Confirmed 2026-12-30, M6-15): `EMAIL_ALREADY_VERIFIED`, `CODE_INVALID_OR_EXPIRED`, `CODE_RESEND_TOO_SOON` and `EMAIL_UNAVAILABLE`;
-- since M7 of Phase 3 (approved by the owner on 2026-12-31, M7-4): `PASSWORD_INCORRECT`.
+- since M7 of Phase 3 (Confirmed 2026-12-31, M7-4): `PASSWORD_INCORRECT`.
 
 ```json
 {
@@ -160,8 +160,8 @@ Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-
 |---|---|
 | Auth endpoints | 10 requests/min per IP (IPv6: per /64 network) |
 | Failed logins | 5 per email and IP, and 30 per IP, in 15 min. Many failures with one email from anywhere delay the answer by up to 4 s, but never refuse it. Wrong passwords at `DELETE /me` count together with failed logins, for the address of the signed-in user (M7-3). |
-| Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each address, both kinds together |
-| Wrong codes | 5 in 15 min and 20 in 24 h for each user and purpose |
+| Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each user, both kinds together. Not for each address: after a deletion, the same address starts again (OQ-112). |
+| Wrong codes | 5 in 15 min and 20 in 24 h for each user and purpose, with the same restriction (OQ-112) |
 | Resets caused by one network for one user | 5 emails and 10 wrong codes in 24 h (Confirmed, M6-1). Beyond that nothing is sent or compared, and the answers stay the same. |
 | Order placement | 30/min per user (**Proposed**, decided in Phase 7) |
 | Everything else | 300/min per user |
@@ -289,7 +289,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 | `display_name` | Optional. 1–50 characters after NFC; no spaces at the ends, no control characters and none that turn the direction of the text. |
 | `device_label` | Optional, also at a login. Same rules as `display_name` (M5-8). |
 | `adult_declaration` | Must be `true`: the user declares to be 18 or older (OQ-044) |
-| `notice_version` | Must be the current version of the notice (P3-D10), now the [draft](PRIVACY_NOTICE_DRAFT.md) `draft-3`. Anything else is `NOT_CURRENT`; the app must then show the new text and ask again, never just send the new version (M6-14). |
+| `notice_version` | Must be the current version of the notice (P3-D10), now the [draft](PRIVACY_NOTICE_DRAFT.md) `draft-4`. Anything else is `NOT_CURRENT`; the app must then show the new text and ask again, never just send the new version (M6-14). |
 
 - **Order of the checks:** the limit of the IP before the body is read; the JSON; all fields together; the password hash; then one transaction that stores everything or nothing.
 - **Never repeat a registration automatically (Confirmed, M4-10).** After `COMMIT_OUTCOME_UNKNOWN`, or without any answer, the user may or may not exist. The user decides to try again. `409` then usually means that the first attempt worked, but it proves nothing: somebody else may have registered the address. If it was the user, they can sign in.
@@ -302,7 +302,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 
 **Email codes and password reset (Confirmed 2026-12-30, M6-7 to M6-11, M6-15)**
 - **`verify-email`:** `200` with the user. If the address is verified already, it is `200` whatever the code is, so the request may always be repeated.
-- **Another code:** `409 EMAIL_ALREADY_VERIFIED` for a verified address; `429 CODE_RESEND_TOO_SOON` during the cooldown or beyond the limits of an address. `resend_available_at` is the earliest time for the next one.
+- **Another code:** `409 EMAIL_ALREADY_VERIFIED` for a verified address; `429 CODE_RESEND_TOO_SOON` during the cooldown or beyond the limits of the user (§3.7, OQ-112). `resend_available_at` is the earliest time for the next one.
 - **`password/forgot` answers before it looks the address up,** so neither the content nor the time of the answer depends on it. It is `202` also during the cooldown and for an unknown address, where nothing is sent. The app says: "If this address is registered, we have sent a code."
 - **`password/reset`** replaces the password and ends every session, or changes nothing. It signs nobody in and does not verify the address. Access tokens that exist already work for up to 15 more minutes.
 - **`422 CODE_INVALID_OR_EXPIRED` is always the same:** wrong, expired, used, replaced or for the other purpose, too many attempts, or an unknown address. A field that is malformed or a password against the policy is `VALIDATION_FAILED` and no attempt.
@@ -344,7 +344,7 @@ In the last two cases the old session can stay in the list, where the user can e
 - **Ending a session:** an ID that is malformed, unknown or belongs to another user gives the same `404`. One that has ended already gives `204`. The own session may be ended, too.
 - The list and ending need a caller whose own session is live, otherwise `401 UNAUTHENTICATED`. Logout does not, so that it can be repeated.
 
-**Deleting the user (approved by the owner on 2026-12-31, M7-2 to M7-4).** `DELETE /me` needs a valid access token, a live session and the current password. It deletes the user and everything that belongs to them, or nothing. It cannot be undone. Other fields in the body are ignored, so it can never name another user.
+**Deleting the user (Confirmed 2026-12-31, M7-2 to M7-4).** `DELETE /me` needs a valid access token, a live session and the current password. It deletes the user and everything that belongs to them, or nothing. It cannot be undone. Other fields in the body are ignored, so it can never name another user.
 
 The first check that applies decides:
 

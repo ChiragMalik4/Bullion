@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use domain::{
-    AccountId, EmailAddress, Money, Order, OrderEvent, PasswordHash, Portfolio, RefreshTokenHash,
-    Trade, UserId,
+    AccountId, AuditEntryId, EmailAddress, Money, Order, OrderEvent, PasswordHash, Portfolio,
+    RefreshTokenHash, SessionId, Trade, UserId,
 };
+use time::OffsetDateTime;
 
 use crate::SettlementAccess;
 use crate::ports::*;
@@ -223,6 +224,46 @@ impl PasswordResetStandIn {
         let replaced = tx.replace_password(hash, record).await;
         replaced.map_err(Failure::Repository)?;
         tx.commit().await.map_err(Failure::Commit)
+    }
+}
+
+pub struct DeletionStandIn {
+    credentials: Arc<dyn OwnCredentialReader>,
+    users: Arc<dyn UserDeletion>,
+}
+
+impl DeletionStandIn {
+    pub async fn delete(
+        &self,
+        id: UserId,
+        session: SessionId,
+        entry: AuditEntryId,
+        now: OffsetDateTime,
+    ) -> Result<(), RepositoryError> {
+        // PROBE DELETION
+        let Some(found) = self.credentials.find_own(id).await? else {
+            return Ok(());
+        };
+        let order = DeletionOrder {
+            user_id: id,
+            session_id: session,
+            compared: &found.password_hash,
+            entry_id: entry,
+            now,
+        };
+        let _ = self.users.delete(&order).await;
+        Ok(())
+    }
+}
+
+pub struct CleanUpStandIn {
+    records: Arc<dyn CleanUp>,
+}
+
+impl CleanUpStandIn {
+    pub async fn run(&self) -> Result<usize, CleanUpError> {
+        // PROBE CLEAN_UP
+        self.records.remove_batch(OldRecords::ExpiredSessions).await
     }
 }
 

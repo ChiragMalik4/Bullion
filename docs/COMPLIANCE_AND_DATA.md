@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-30 (regulatory sources checked on 2026-12-23; see §11) |
+| **Last updated** | 2027-01-02 (regulatory sources checked on 2026-12-23; see §11) |
 | **Related** | [PROJECT_BRIEF](PROJECT_BRIEF.md) · [ARCHITECTURE §6](ARCHITECTURE.md#6-canonical-models-and-normalisation) · [MARKET_SIMULATION](MARKET_SIMULATION.md) · [OPEN_QUESTIONS](OPEN_QUESTIONS.md) |
 
 > **Not legal advice.** This document records engineering intent and the author's current understanding. It makes no claim that any approach is lawful or compliant. Items marked **⚖ Review** require review by a qualified legal or licensing professional before they are relied upon, and always before any public release that uses real market data.
@@ -128,14 +128,16 @@ The outcome is recorded as an ADR, plus a row in the table above.
 |---|---|---|
 | Email | Login, verification, password reset | Until account deletion |
 | Password hash | Authentication | Until account deletion |
-| IP addresses of requests without a sign-in, email addresses of login attempts, and which network asked for or wrongly entered a reset code of which user, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by a later request once they no longer count: after at most 15 minutes, for reset codes after 24 hours. Otherwise when the server stops. |
+| IP addresses of requests without a sign-in, email addresses for which a wrong password was entered at a login or a deletion, and which network asked for or wrongly entered a reset code of which user, as fingerprints in memory only | Rate limits ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)) | Removed by a later request once they no longer count: after at most 15 minutes, for reset codes after 24 hours. Otherwise when the server stops. |
 | Consent record (notice version, time) and the 18+ declaration | Evidence of consent and of the declaration (Confirmed, P3-D10, OQ-044) | Until account deletion, unless legal review finds it must be kept (§8.4). ⚖ Review |
 | Display name (optional) | UI | Until account deletion |
-| Sessions (time of login and of last use, when and why one ended), refresh token hashes, optional device label | Session management across devices | Until expiry + 7 days, or account deletion. Used refresh token hashes: 30 days. **Not met yet:** nothing deletes them before M7 of Phase 3. |
-| Email verification and reset codes (hashed), with the times when they were made and ended; times of wrong attempts; when the address was verified | Verification, password reset, limits on guessing and on emails | Codes and attempts: until used or expired + 7 days, or account deletion. Time of verification: until account deletion. **Not met yet:** nothing deletes them before M7 of Phase 3. |
+| Sessions (time of login and of last use, when and why one ended), refresh token hashes, optional device label | Session management across devices | Sessions: until 7 days after they expired, also if they ended earlier, so at most 37 days after the last use. Used refresh token hashes: until 30 days after their use. Or until account deletion. Met since M7 of Phase 3 (see below). |
+| Email verification and reset codes (hashed), with the times when they were made and ended; times of wrong attempts; when the address was verified | Verification, password reset, limits on guessing and on emails | Codes: until 7 days after they expired, also if they were used earlier. Attempts: until 7 days after they were made. Or until account deletion. Time of verification: until account deletion. Met since M7 of Phase 3 (see below). |
 | Paper orders, trades, ledger, holdings (archived portfolios included), watchlists | Core features | Until account deletion, then deleted. A portfolio reset moves past records to the read-only Portfolio History; it does not delete them. |
-| Audit log (minimal metadata) | Security | Period subject to legal review (§8.4). The user's identity is removed on account deletion. ⚖ Review |
+| Audit log (minimal metadata) | Security | Period subject to legal review (§8.4). Nothing removes an entry yet. On account deletion, the IDs of the user, the session and the request are cleared. When an old session is removed, only its own ID is cleared. ⚖ Review |
 | Application logs (no personal data by design) | Operations | Proposed 30 days, valid only if they really contain no personal data and no logging obligation applies (§8.2). ⚖ Review |
+
+**Old records are removed about once an hour while the server runs** ([ADR-0010](adr/0010-security-policy.md#removing-old-records)). If it is switched off or cannot reach the database, they stay longer. Accounts that were never verified are not removed (OQ-108).
 
 Not collected: phone number, PAN, Aadhaar, address, bank details, KYC data, precise location, contacts, device identifiers, advertising IDs. The optional device label is a name for the user's own session list, not an identifier. There is no third-party analytics or advertising SDK in the MVP (Proposed); adding any requires an ADR and a privacy review. The email delivery service (not chosen, OQ-085) will process email addresses on Bullion's behalf, and the hosting provider will store all of this data; both must be named in the privacy notice. ⚖ Review.
 
@@ -170,8 +172,9 @@ As of this document's date, the main obligations are therefore published but not
 
 **Outstanding before any public release (Confirmed 2026-12-27).** None of this has been done. Development may continue meanwhile, but no build may be given to the public.
 - Legal review (OQ-042), including the 18+ self-declaration, the consent record and the retention obligations.
-- A final privacy notice. Until then, registration records the version of a **draft** notice, [`draft-3`](PRIVACY_NOTICE_DRAFT.md), which has not been legally reviewed and is not suitable for a public release.
+- A final privacy notice. Until then, registration records the version of a **draft** notice, [`draft-4`](PRIVACY_NOTICE_DRAFT.md), which has not been legally reviewed and is not suitable for a public release.
 - A decision on what registration reveals (OQ-107): anyone can find out whether an email address is registered.
+- Decisions on the two gaps of the security policy (OQ-105), accounts that were never verified (OQ-108), the remaining way to block a password reset (OQ-109), an email after a changed password (OQ-110), deleting an account without being able to sign in (OQ-111), and the number of emails to one address (OQ-112, also before any real email service).
 
 ### 8.3 Other considerations (⚖ Review)
 - IT Act, 2000 and associated rules on reasonable security practices.
@@ -183,9 +186,22 @@ As of this document's date, the main obligations are therefore published but not
 
 **Confirmed (OQ-041):** deleting an account permanently deletes the user's portfolios, orders, trades, holdings, virtual cash ledger, watchlists, sessions and other associated data. The mechanism, and how this differs from a portfolio reset, are in [DATABASE_DESIGN.md §4.8](DATABASE_DESIGN.md#48-portfolio-reset-and-account-deletion).
 
+**As built in M7 of Phase 3.** `DELETE /me` removes the user with everything that belongs to them in one transaction, at once and for good. The database keeps only the entries of the audit log, without identity: each has an ID of its own, the action and the time. One more entry says that an account was deleted.
+
+**What a deletion does not reach**
+
+| Place | What remains |
+|---|---|
+| Request log of the server | Request ID, route, status and time, but no user. The times can match those of entries in the audit log, and a client may have chosen a request ID that says something about the user. |
+| Files of PostgreSQL | Deleted rows, until their space is used again |
+| Memory of the rate limiter | Fingerprints, until they are removed as described in §8.1 |
+| Files of the development email adapter (`dev-mail/`) | Address and code, until somebody deletes them |
+| Backups | None exist today |
+| A later proxy, hosting provider (OQ-083) or email service (OQ-085) | Whatever they record; to be settled when they are chosen |
+
 **Exceptions** are limited to records that a legal or security obligation independently requires.
 
-- **No exception has been identified, and none is assumed.** In particular, trading records are not all kept for one year by default.
+- **M7 keeps nothing of a user beyond what is listed above, and no exception is assumed.** Whether the law requires keeping certain records, or deleting more, is **not settled** (OQ-042). In particular, trading records are not all kept for one year by default.
 - The provisions that might require something are DPDP Rules 6(1)(e) and 8(3) and the CERT-In directions (§8.2, §8.3). Whether they apply to a non-commercial paper-trading project, from when, and to which records, needs **applicability verification and legal review** before public release (OQ-042). ⚖ Review.
 - If one does apply, only the records it covers are kept, for only the period it requires, apart from product data and with access restricted. This section then lists them, and the privacy notice says so.
 - Copies in backups remain until those backups expire. The privacy notice states that period.

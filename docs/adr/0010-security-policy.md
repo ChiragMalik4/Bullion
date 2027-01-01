@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`, M5 the login limits and refresh tokens, M6 the email codes. |
-| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8); waiting logins on 2026-12-30 with the plan of M5 (M5-6, M5-11); [storage of codes](#storing-codes-and-attempts), the [limit of one network](#blocking-the-reset-of-another-user), [emails in the background](#emails-in-the-background) and the required code key on 2026-12-30 with the plan of M6 (M6-1 to M6-15) |
+| **Status** | Accepted by the project owner on 2026-12-28 with the plan of M3 of Phase 3 (M3-1 to M3-11, OQ-100, OQ-101; [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m3)). The building blocks exist since M3. M4 connects password hashing, tokens and the limits of registration and `/me`, M5 the login limits and refresh tokens, M6 the email codes, M7 the deletion of a user and the [removal of old records](#removing-old-records). |
+| **Date** | 2026-12-28; session lifetime and the address of the client added on 2026-12-29 with the plan of M4 (M4-3, M4-8); waiting logins on 2026-12-30 with the plan of M5 (M5-6, M5-11); [storage of codes](#storing-codes-and-attempts), the [limit of one network](#blocking-the-reset-of-another-user), [emails in the background](#emails-in-the-background) and the required code key on 2026-12-30 with the plan of M6 (M6-1 to M6-15); shared counters of login and deletion, the [removal of old records](#removing-old-records), and what the limits of emails do not cover on 2026-12-31 with the plan of M7 (M7-3, M7-8 to M7-11) |
 | **Before a public release** | A review of [two known gaps](#two-gaps-to-review-before-a-public-release) is mandatory (OQ-105). |
 | **Related** | [ADR-0006](0006-authentication-and-sessions.md) · [ARCHITECTURE §9, §14](../ARCHITECTURE.md#9-authentication-boundaries) · [API_SPECIFICATION §3.7, §5.2](../API_SPECIFICATION.md#37-rate-limits) · [DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module) |
 
@@ -56,7 +56,24 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 ## Sessions and refresh tokens
 - A session lasts **30 days** from the login or the last refresh ([ADR-0006](0006-authentication-and-sessions.md), P3-D11). The number is in `policy.rs` since M4.
 - A refresh token is 32 random bytes from the operating system, written as 43 characters of base64url. Only the SHA-256 of these 43 characters is stored. It needs no salt, because 256 random bits cannot be guessed.
-- A used token is kept, so that it is recognised when it arrives again. Nothing deletes sessions or tokens before M7.
+- A used token is kept, so that it is recognised when it arrives again. After 30 days it is [removed](#removing-old-records); if it arrives later, it is unknown and refused.
+
+### Removing old records
+**Confirmed 2026-12-31 (M7-8, M7-10, M7-11, M7-D4, M7-D6).** The running server removes, in this order:
+
+| | Records | Removed |
+|---|---|---|
+| 1 | Used refresh tokens | 30 days after their use |
+| 2 | Sessions | 7 days after they expired, once no used token is left. Ending a session early does not change this, so it stays at most 37 days after its last use. |
+| 3 | Email codes | 7 days after they expired, used or not |
+| 4 | Wrong attempts | 7 days after they were made |
+
+- **Schedule:** the first run one minute after the start, each later one an hour after the end of the one before. A run removes at most 100 batches of 500 records of each kind, each batch in its own short transaction. No setting changes this.
+- **PostgreSQL's clock alone decides what is old** ([ADR-0009](0009-postgresql-startup-migrations-and-roles.md#functions)). Everything that still counts for a limit is much younger.
+- **A failed batch ends only its kind** and is never repeated in the same run, also if its outcome is unknown. The next run asks again what is old.
+- **It disturbs nobody:** it skips locked rows, never changes `/ready`, and ends at the first request to stop.
+- **Log:** one line for each run with numbers and the names of kinds, without any ID. No audit entry.
+- **Not removed:** accounts that were never verified (OQ-108), and entries of the audit log (OQ-042).
 
 ## Email codes
 - Six digits, all 1,000,000 equally likely, from the random generator of the operating system.
@@ -64,10 +81,12 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 - **Wrong attempts belong to the user and the purpose, not to the code:** at most **5 in any 15 minutes and 20 in any 24 hours**. A new code resets neither. Attempts while no code can be right are not counted.
 - Only an HMAC-SHA-256 over a version label, the purpose, the user ID and the code is stored. **The comparison must take constant time:** the library's own check does it, and the type of a hash has no `==`.
 - A wrong, expired, used or replaced code, another user or purpose, no code and too many attempts all give `CODE_INVALID_OR_EXPIRED`. Without a code, the same work is done for nothing.
-- Emails to one address: 1 in 60 seconds, 3 in an hour, 10 in 24 hours.
+- Emails to one **user**: 1 in 60 seconds, 3 in an hour, 10 in 24 hours.
 - A password reset uses the same kind of code with its own purpose.
 
-**How likely is a lucky guess?** 20 guesses among 1,000,000 values: at most 1 in 50,000 for each user and purpose in 24 hours. This assumes uniform and independent codes, no access to the emails or the database, and atomic counting. One account attacked every day for a year reaches about 0.7 %. For 1,000 accounts attacked on one day, the chance that at least one is guessed is about 2 %.
+**Since M7, no limit holds for an address (OQ-112).** PostgreSQL counts by user. Somebody can register an address, delete the account and register the address again. Each round sends one email and starts all counters again, those of wrong codes included. Only the 10 requests a minute from one network slow this down. Nobody is harmed today, because only a development build can send codes, and only into a local file. **This must be solved before a real email service is enabled, and before any public release.**
+
+**How likely is a lucky guess?** 20 guesses among 1,000,000 values: at most 1 in 50,000 for each user and purpose in 24 hours, not for each address (OQ-112). This assumes uniform and independent codes, no access to the emails or the database, and atomic counting. One account attacked every day for a year reaches about 0.7 %. For 1,000 accounts attacked on one day, the chance that at least one is guessed is about 2 %.
 
 ### Storing codes and attempts
 **As built in M6.** Codes, the times of emails and wrong attempts are in PostgreSQL, so a restart forgets none of them ([DATABASE_DESIGN §4.1](../DATABASE_DESIGN.md#41-identity-module)).
@@ -75,7 +94,7 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 - **A code is called wrong only after the attempt is stored.** If the commit fails, the answer is `503` for a right code and a wrong one alike. Otherwise somebody who can disturb the database would get guesses that never count.
 - An attempt that is refused without a comparison stores nothing.
 - Ending the old code and storing the new one is one transaction. If it is rolled back, the old code still works.
-- The server may neither change nor delete an attempt, nor delete a code, so it cannot lift a limit.
+- The server may neither change nor delete an attempt, nor delete a code. It can only start the removal of old ones, whose conditions it cannot change, so it cannot lift a limit.
 - **Verifying again gives the same success, whatever the code is (M6-10).** It does not ask whether the session is still live. For up to 15 minutes, the access token of an ended session can therefore use up attempts for verification, and emails.
 - **A reset does not verify the address (M6-11).** The purposes stay separate.
 
@@ -142,6 +161,7 @@ A JWT in the compact form of RFC 7515, signed with Ed25519 (RFC 8037). **Signed,
 - IPv6 addresses count as /64 networks, in tables separate from IPv4.
 - An attempt counts as failed from its start, and is taken back after a success or `Busy`. A burst of parallel guesses therefore cannot slip through.
 - Known and unknown email addresses are treated the same.
+- **Wrong passwords at the deletion of a user count as failed logins (Confirmed 2026-12-31, M7-3),** for the stored address of the signed-in user: the same counters, delay, waiting places and hasher. Failed logins from the user's own network can therefore postpone a deletion by up to 15 minutes.
 - **The delay comes before the password is checked,** and is the same for an unknown address. No database connection is held meanwhile.
 - **At most 100 logins wait at once (Confirmed 2026-12-30, M5-6).** Beyond that, a login skips only the delay. The limit of requests, both limits on failed logins and the limits of Argon2 still apply to it.
 - **Failed logins are not stored in the audit log (M5-10).** The request log shows that one failed, without email, password, device label or address.
@@ -248,7 +268,7 @@ Checked in this order. The first failure ends it, and nothing is corrected:
 - 4 hashes at once limit how many logins one server can serve.
 - The debug build optimises `argon2` and `blake2`, because the tests would otherwise be very slow.
 - The two gaps above, one instance only, no hosting behind a proxy yet, and what remains of [blocking a reset](#blocking-the-reset-of-another-user).
-- One IP can create 10 accounts a minute, and nothing removes unverified ones (OQ-108). Each of them can send one email to the address of a stranger, which matters once a real email service is chosen (OQ-085).
+- One IP can create 10 accounts a minute, and nothing removes unverified ones (OQ-108). Each of them can send one email to the address of a stranger, which matters once a real email service is chosen (OQ-085). By deleting the account and registering again, more emails can go to the same address (OQ-112).
 - A clock that is set back lets a code live longer by the same time.
 - An email can be lost without anybody telling the user.
 

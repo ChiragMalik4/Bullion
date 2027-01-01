@@ -315,14 +315,14 @@ impl PasswordHasher for NoHasher {
 async fn only_the_current_notice_is_accepted() {
     use FieldProblem::{NotCurrent, Required};
 
-    assert_eq!(NOTICE_VERSION, "draft-3");
+    assert_eq!(NOTICE_VERSION, "draft-4");
     let f = Fixture::with(Arc::new(NoHasher), Arc::new(SequentialSecrets::default()));
     for (version, problem) in [
+        (Some("draft-3"), NotCurrent),
         (Some("draft-2"), NotCurrent),
-        (Some("draft-1"), NotCurrent),
-        (Some("Draft-3"), NotCurrent),
-        (Some("draft-3 "), NotCurrent),
-        (Some("draft-4"), NotCurrent),
+        (Some("Draft-4"), NotCurrent),
+        (Some("draft-4 "), NotCurrent),
+        (Some("draft-5"), NotCurrent),
         (Some(""), NotCurrent),
         (None, Required),
     ] {
