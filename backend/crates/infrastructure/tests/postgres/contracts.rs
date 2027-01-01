@@ -1,18 +1,19 @@
 //! The contract of the persistence with the real adapter. The adapter logs in as the role of
 //! the server, so a missing right would be noticed as well.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use application::ports::{
-    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CodeRecord,
+    AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CleanUp, CodeRecord,
     CredentialReader, NewSession, OrderUnitOfWork, OwnCredentialReader, RegistrationRecord,
     RegistrationUnitOfWorkFactory, ResetStore, SessionReader, SessionRecord, SessionStore,
     UserDeletion, UserReader, VerificationStore, WrongCode,
 };
 use application::test_support::contracts::{
-    self, AccountProviderHarness, CodeHarness, DeletionHarness, PersistenceHarness, SessionHarness,
-    StoredCode, StoredCodes, StoredEntry, StoredSession, StoredToken, StoredUser, UserHarness,
+    self, AccountProviderHarness, CleanUpHarness, CodeHarness, DeletionHarness, PersistenceHarness,
+    SessionHarness, StoredCode, StoredCodes, StoredEntry, StoredSession, StoredToken, StoredUser,
+    UserHarness,
 };
 use application::test_support::fakes::{FixedClock, SequentialIds};
 use application::test_support::samples::at;
@@ -44,6 +45,8 @@ pub struct PostgresHarness {
     pub accounts: PostgresAccounts,
     queue: Arc<Semaphore>,
     ids: Arc<SequentialIds>,
+    /// How far the times of the old records have been moved.
+    moved: Mutex<time::Duration>,
 }
 
 /// Lets a few callers at a time wait for a lock in PostgreSQL; the others wait here. The
@@ -112,6 +115,7 @@ impl PostgresHarness {
             owner,
             queue: Arc::new(Semaphore::new(WAITING)),
             ids: Arc::new(SequentialIds::new(u16::MAX)),
+            moved: Mutex::default(),
         }
     }
 }
@@ -295,6 +299,35 @@ impl DeletionHarness for PostgresHarness {
                 },
             )
             .collect()
+    }
+}
+
+#[async_trait]
+impl CleanUpHarness for PostgresHarness {
+    fn clean_up(&self) -> Arc<dyn CleanUp> {
+        Arc::new(self.database.clean_up(LIMITS))
+    }
+
+    /// Only PostgreSQL's clock counts, and nobody can set it. So the owner of the tables moves
+    /// the records instead, all by the same time.
+    async fn let_it_be(&self, now: OffsetDateTime) {
+        let clock = sqlx::query_scalar("SELECT now()");
+        let clock: OffsetDateTime = clock.fetch_one(&self.owner).await.unwrap();
+        let by = {
+            let mut moved = self.moved.lock().unwrap();
+            let before = std::mem::replace(&mut *moved, clock - now);
+            *moved - before
+        };
+        for update in [
+            "UPDATE refresh_tokens SET issued_at = issued_at + $1, used_at = used_at + $1",
+            "UPDATE auth_sessions SET created_at = created_at + $1, expires_at = expires_at + $1,
+                 last_used_at = last_used_at + $1, revoked_at = revoked_at + $1",
+            "UPDATE email_codes SET created_at = created_at + $1, ended_at = ended_at + $1",
+            "UPDATE wrong_email_codes SET attempted_at = attempted_at + $1",
+        ] {
+            let update = sqlx::query(update).bind(by);
+            update.execute(&self.owner).await.unwrap();
+        }
     }
 }
 
@@ -484,6 +517,7 @@ mod account_persistence {
     application::session_persistence_contract!(run_possible);
     application::code_persistence_contract!(run_possible);
     application::user_deletion_contract!(run_possible);
+    application::clean_up_contract!(run_possible);
 }
 
 mod account_provider {

@@ -11,11 +11,11 @@ use application::ports::{
     LiveMarketDataProvider, PasswordHasherError,
 };
 use application::{
-    ApprovalError, ApprovedProviders, AuthenticationService, CodePorts, DataModeViolation,
-    DeletionPorts, EmailVerificationService, LoginPorts, LoginService, PasswordResetService,
-    ProfileService, Providers, RateLimiter, ReadinessService, RegistrationPorts,
-    RegistrationService, RequestIdService, ResetPorts, SessionPorts, SessionService,
-    UserDeletionService, VerificationPorts,
+    ApprovalError, ApprovedProviders, AuthenticationService, CleanUpService, CodePorts,
+    DataModeViolation, DeletionPorts, EmailVerificationService, LoginPorts, LoginService,
+    PasswordResetService, ProfileService, Providers, RateLimiter, ReadinessService,
+    RegistrationPorts, RegistrationService, RequestIdService, ResetPorts, SessionPorts,
+    SessionService, UserDeletionService, VerificationPorts,
 };
 use domain::DomainError;
 use infrastructure::{
@@ -67,6 +67,8 @@ pub struct Services {
     pub app: AppServices,
     /// For ending it, not for handlers.
     pub background: TokioBackground,
+    /// For the loop of the server, not for handlers.
+    pub clean_up: CleanUpService,
     /// For watching and closing it, not for handlers.
     pub database: Database,
 }
@@ -154,6 +156,10 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
         codes,
         clock,
     };
+    let clean_up = CleanUpService::new(
+        Arc::new(database.clean_up(AccountLimits::default())),
+        Arc::new(SystemMonotonicClock::start()),
+    );
     // One for all: every login and reset also counts as a request.
     let limiter = Arc::new(RateLimiter::new(Arc::new(SystemMonotonicClock::start())));
     let logins = LoginService::new(limiter.clone(), logins);
@@ -172,6 +178,7 @@ pub async fn compose(config: &Config) -> Result<Services, CompositionError> {
     Ok(Services {
         app,
         background,
+        clean_up,
         database,
     })
 }

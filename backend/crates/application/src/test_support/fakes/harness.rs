@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use domain::{
     InstrumentId, Interval, OrderId, OrderStatus, SecurityId, SessionId, TimeRange, UserId,
 };
+use time::OffsetDateTime;
 
 use super::{
     FakeAccountProvider, FakeExecutionProvider, FakeHistoricalProvider, FakeInstrumentProvider,
@@ -12,13 +13,14 @@ use super::{
 };
 use crate::UnavailableReason;
 use crate::ports::{
-    AccountPersistence, AccountProvider, CandleRequest, CredentialReader, ExecutionProvider,
-    HistoricalDataProvider, IdGenerator as _, InstrumentProvider, LiveMarketDataProvider,
-    MarketEvent, OwnCredentialReader, ProviderErrorKind, RegistrationUnitOfWorkFactory, ResetStore,
-    SessionReader, SessionStore, UserDeletion, UserReader, VerificationStore,
+    AccountPersistence, AccountProvider, CandleRequest, CleanUp, CredentialReader,
+    ExecutionProvider, HistoricalDataProvider, IdGenerator as _, InstrumentProvider,
+    LiveMarketDataProvider, MarketEvent, OwnCredentialReader, ProviderErrorKind,
+    RegistrationUnitOfWorkFactory, ResetStore, SessionReader, SessionStore, UserDeletion,
+    UserReader, VerificationStore,
 };
 use crate::test_support::contracts::{
-    AccountProviderHarness, CodeHarness, DeletionHarness, ExecutionHarness,
+    AccountProviderHarness, CleanUpHarness, CodeHarness, DeletionHarness, ExecutionHarness,
     FailingExecutionHarness, HistoricalHarness, InstrumentHarness, LiveHarness, PersistenceHarness,
     SessionHarness, StoredCodes, StoredEntry, StoredSession, StoredUser, TradingHarness,
     UnavailableHarness, UserHarness,
@@ -157,6 +159,17 @@ impl DeletionHarness for FakeHarness {
 
     async fn stored_entries(&self) -> Vec<StoredEntry> {
         self.store.entries()
+    }
+}
+
+#[async_trait]
+impl CleanUpHarness for FakeHarness {
+    fn clean_up(&self) -> Arc<dyn CleanUp> {
+        Arc::new(self.store.clone())
+    }
+
+    async fn let_it_be(&self, now: OffsetDateTime) {
+        self.store.set_time(now);
     }
 }
 

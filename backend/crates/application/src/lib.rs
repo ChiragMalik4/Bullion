@@ -5,6 +5,7 @@
 
 mod auth;
 mod capabilities;
+mod cleanup;
 mod data_mode;
 mod features;
 pub mod ports;
@@ -32,6 +33,7 @@ pub use capabilities::{
     IntervalSupport, LiveCapabilities, LiveFeatures, QuoteFeatures, RateLimit, UnavailableReason,
     UpdateModel,
 };
+pub use cleanup::{CleanUpReport, CleanUpService, CleanedUp};
 pub use data_mode::{DataModeViolation, DataSources, Feed, MarketDataMode, check_data_mode};
 pub use features::{Feature, FeatureReport, FeatureStatus, ProviderCapabilities, feature_report};
 pub use providers::{ApprovalError, ApprovedProviders, Providers};

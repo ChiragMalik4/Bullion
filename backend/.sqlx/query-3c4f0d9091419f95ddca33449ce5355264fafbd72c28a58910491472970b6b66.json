@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT clean_up_refresh_tokens()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "clean_up_refresh_tokens",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3c4f0d9091419f95ddca33449ce5355264fafbd72c28a58910491472970b6b66"
+}

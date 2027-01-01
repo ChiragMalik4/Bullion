@@ -32,6 +32,7 @@ mod user_persistence {
     application::session_persistence_contract!(run);
     application::code_persistence_contract!(run);
     application::user_deletion_contract!(run);
+    application::clean_up_contract!(run);
 }
 
 mod trading_persistence {

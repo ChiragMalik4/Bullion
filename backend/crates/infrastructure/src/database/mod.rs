@@ -23,8 +23,8 @@ use self::check::Check;
 use self::reading::Reads;
 
 pub use accounts::{
-    AccountLimits, PostgresAccounts, PostgresCodes, PostgresCredentials, PostgresDeletion,
-    PostgresOwnCredentials, PostgresSessions, PostgresUsers,
+    AccountLimits, PostgresAccounts, PostgresCleanUp, PostgresCodes, PostgresCredentials,
+    PostgresDeletion, PostgresOwnCredentials, PostgresSessions, PostgresUsers,
 };
 pub use error::DatabaseError;
 pub use schema::{MigrationError, SchemaProblem, migrate};
