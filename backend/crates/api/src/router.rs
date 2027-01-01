@@ -19,7 +19,7 @@ pub(crate) fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
         .routes(routes!(auth::register))
-        .routes(routes!(auth::me))
+        .routes(routes!(auth::me, auth::delete_me))
         .routes(routes!(sessions::login))
         .routes(routes!(sessions::refresh))
         .routes(routes!(sessions::logout))

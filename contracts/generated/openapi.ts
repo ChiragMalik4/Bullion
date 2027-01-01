@@ -218,7 +218,15 @@ export interface paths {
         get: operations["me"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Deletes the signed-in user and everything that belongs to them
+         * @description Cannot be undone. Ask the user for their current password and for a clear confirmation. After several wrong passwords, here or at the login, the answer takes up to 4 seconds longer.
+         *
+         *     After `204`, delete both tokens and all data of this user on the device. Other devices notice it at their next request or refresh.
+         *
+         *     **Never repeat this request automatically.** After `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer, the user may or may not exist. Ask `GET /api/v1/me`: `UNAUTHENTICATED` means that they are gone. `200` means that they existed at that moment; let the user decide whether to try again, which is safe.
+         */
+        delete: operations["delete_me"];
         options?: never;
         head?: never;
         patch?: never;
@@ -279,6 +287,14 @@ export interface components {
              * @description Before this time, another request is refused.
              */
             resend_available_at: string;
+        };
+        /** @description The user confirms with their password that they want to be deleted. */
+        DeleteUserRequest: {
+            /**
+             * Format: password
+             * @description The current one.
+             */
+            password: string;
         };
         /** @description More features will be added. */
         FeatureName: "INSTRUMENTS" | "HISTORICAL_DATA" | "LIVE_QUOTES" | "MARKET_DEPTH" | "TRADING" | (string & {});
@@ -357,7 +373,7 @@ export interface components {
             type: string;
         };
         /** @description What went wrong. More codes will be added; treat an unknown one by its HTTP status. */
-        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "INVALID_CREDENTIALS" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "EMAIL_ALREADY_VERIFIED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "CODE_INVALID_OR_EXPIRED" | "RATE_LIMITED" | "CODE_RESEND_TOO_SOON" | "SERVICE_UNAVAILABLE" | "EMAIL_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
+        ProblemCode: "MALFORMED_REQUEST" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "INVALID_CREDENTIALS" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "REQUEST_TIMEOUT" | "EMAIL_ALREADY_REGISTERED" | "EMAIL_ALREADY_VERIFIED" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "CODE_INVALID_OR_EXPIRED" | "PASSWORD_INCORRECT" | "RATE_LIMITED" | "CODE_RESEND_TOO_SOON" | "SERVICE_UNAVAILABLE" | "EMAIL_UNAVAILABLE" | "COMMIT_OUTCOME_UNKNOWN" | "INTERNAL_ERROR" | (string & {});
         /** @description Whether the server can answer requests, and separately which features work. */
         Readiness: {
             checks: components["schemas"]["ReadinessCheck"][];
@@ -593,6 +609,7 @@ export interface components {
 export type CheckName = components['schemas']['CheckName'];
 export type CheckStatus = components['schemas']['CheckStatus'];
 export type CodeRequested = components['schemas']['CodeRequested'];
+export type DeleteUserRequest = components['schemas']['DeleteUserRequest'];
 export type FeatureName = components['schemas']['FeatureName'];
 export type FeatureState = components['schemas']['FeatureState'];
 export type FeatureStatus = components['schemas']['FeatureStatus'];
@@ -1405,6 +1422,82 @@ export interface operations {
             431: components["responses"]["BareHeadersTooLarge"];
             500: components["responses"]["InternalError"];
             /** @description `SERVICE_UNAVAILABLE`: try again later. */
+            503: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_me: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description An ID chosen by the client. If it is missing, sent more than once or does not match the pattern, the server uses its own instead. The request is never rejected for it. Must not contain personal data. */
+                "X-Request-Id"?: components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteUserRequest"];
+            };
+        };
+        responses: {
+            /** @description The user is deleted. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `TOKEN_EXPIRED`: nothing was deleted, get a new access token. `UNAUTHENTICATED`: sign in again; the session may have ended, or the user may not exist any more. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": components["headers"]["WwwAuthenticate"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            408: components["responses"]["BodyTimeout"];
+            413: components["responses"]["BodyTooLarge"];
+            414: components["responses"]["BareUriTooLong"];
+            415: components["responses"]["BodyNotJson"];
+            /** @description `VALIDATION_FAILED`: the password is missing or too long. `PASSWORD_INCORRECT`: it is not the current one. Nothing was deleted. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `RATE_LIMITED`: too many requests of this user, or too many wrong passwords from this network, those of logins included. */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            431: components["responses"]["BareHeadersTooLarge"];
+            500: components["responses"]["InternalError"];
+            /** @description `SERVICE_UNAVAILABLE`: nothing was deleted, try again later. `COMMIT_OUTCOME_UNKNOWN`: everything or nothing was deleted. */
             503: {
                 headers: {
                     "Retry-After": components["headers"]["RetryAfter"];

@@ -147,6 +147,21 @@
         ],
         "type": "object"
       },
+      "DeleteUserRequest": {
+        "description": "The user confirms with their password that they want to be deleted.",
+        "properties": {
+          "password": {
+            "description": "The current one.",
+            "format": "password",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "FeatureName": {
         "description": "More features will be added.",
         "type": "string",
@@ -359,6 +374,7 @@
           "UNSUPPORTED_MEDIA_TYPE",
           "VALIDATION_FAILED",
           "CODE_INVALID_OR_EXPIRED",
+          "PASSWORD_INCORRECT",
           "RATE_LIMITED",
           "CODE_RESEND_TOO_SOON",
           "SERVICE_UNAVAILABLE",
@@ -1958,6 +1974,134 @@
       }
     },
     "/api/v1/me": {
+      "delete": {
+        "description": "Cannot be undone. Ask the user for their current password and for a clear confirmation. After several wrong passwords, here or at the login, the answer takes up to 4 seconds longer.\n\nAfter `204`, delete both tokens and all data of this user on the device. Other devices notice it at their next request or refresh.\n\n**Never repeat this request automatically.** After `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer, the user may or may not exist. Ask `GET /api/v1/me`: `UNAUTHENTICATED` means that they are gone. `200` means that they existed at that moment; let the user decide whether to try again, which is safe.",
+        "operationId": "delete_me",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The user is deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`TOKEN_EXPIRED`: nothing was deleted, get a new access token. `UNAUTHENTICATED`: sign in again; the session may have ended, or the user may not exist any more.",
+            "headers": {
+              "WWW-Authenticate": {
+                "$ref": "#/components/headers/WwwAuthenticate"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/BodyTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "414": {
+            "$ref": "#/components/responses/BareUriTooLong"
+          },
+          "415": {
+            "$ref": "#/components/responses/BodyNotJson"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: the password is missing or too long. `PASSWORD_INCORRECT`: it is not the current one. Nothing was deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`RATE_LIMITED`: too many requests of this user, or too many wrong passwords from this network, those of logins included.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "431": {
+            "$ref": "#/components/responses/BareHeadersTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`SERVICE_UNAVAILABLE`: nothing was deleted, try again later. `COMMIT_OUTCOME_UNKNOWN`: everything or nothing was deleted.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AccessToken": []
+          }
+        ],
+        "summary": "Deletes the signed-in user and everything that belongs to them",
+        "tags": [
+          "Authentication"
+        ]
+      },
       "get": {
         "operationId": "me",
         "parameters": [
