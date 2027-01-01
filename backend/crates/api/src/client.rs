@@ -25,6 +25,13 @@ impl PeerAddress {
     }
 }
 
+/// The network at the other end of the connection.
+fn network(parts: &Parts) -> Result<ClientNetwork, ProblemCode> {
+    let peer = parts.extensions.get::<PeerAddress>();
+    let PeerAddress(address) = peer.ok_or(ProblemCode::Internal)?;
+    Ok(ClientNetwork::of(*address))
+}
+
 /// A request to an endpoint that needs no token. Counted before its body is read.
 pub(crate) struct Admitted(pub(crate) ClientNetwork);
 
@@ -32,11 +39,20 @@ impl FromRequestParts<AppState> for Admitted {
     type Rejection = Refusal;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Refusal> {
-        let peer = parts.extensions.get::<PeerAddress>();
-        let PeerAddress(address) = peer.ok_or(ProblemCode::Internal)?;
-        let client = ClientNetwork::of(*address);
+        let client = network(parts)?;
         state.services.authentication.admit(client)?;
         Ok(Self(client))
+    }
+}
+
+/// Where a request comes from that is already counted by its token. Counts nothing.
+pub(crate) struct Network(pub(crate) ClientNetwork);
+
+impl FromRequestParts<AppState> for Network {
+    type Rejection = ProblemCode;
+
+    async fn from_request_parts(parts: &mut Parts, _: &AppState) -> Result<Self, ProblemCode> {
+        network(parts).map(Self)
     }
 }
 

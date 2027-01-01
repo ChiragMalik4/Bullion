@@ -91,7 +91,8 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 - since M6 of Phase 2 (Confirmed 2026-12-26): `MALFORMED_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `REQUEST_TIMEOUT`, `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` and `INTERNAL_ERROR`;
 - since M4 of Phase 3 (Confirmed 2026-12-29, M4-7): `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `EMAIL_ALREADY_REGISTERED`, `VALIDATION_FAILED`, `RATE_LIMITED`, `SERVICE_UNAVAILABLE` and `COMMIT_OUTCOME_UNKNOWN`;
 - since M5 of Phase 3 (Confirmed 2026-12-30, M5-14): `INVALID_CREDENTIALS`;
-- since M6 of Phase 3 (Confirmed 2026-12-30, M6-15): `EMAIL_ALREADY_VERIFIED`, `CODE_INVALID_OR_EXPIRED`, `CODE_RESEND_TOO_SOON` and `EMAIL_UNAVAILABLE`.
+- since M6 of Phase 3 (Confirmed 2026-12-30, M6-15): `EMAIL_ALREADY_VERIFIED`, `CODE_INVALID_OR_EXPIRED`, `CODE_RESEND_TOO_SOON` and `EMAIL_UNAVAILABLE`;
+- since M7 of Phase 3 (approved by the owner on 2026-12-31, M7-4): `PASSWORD_INCORRECT`.
 
 ```json
 {
@@ -117,7 +118,7 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | 409 | `CONFLICT`, `EMAIL_ALREADY_REGISTERED`, `EMAIL_ALREADY_VERIFIED`, `PORTFOLIO_NOT_ACTIVE` |
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
-| 422 | `VALIDATION_FAILED`, `CODE_INVALID_OR_EXPIRED`, `IDEMPOTENCY_KEY_REUSED`, `INTERVAL_NOT_SUPPORTED`, `DEPTH_NOT_AVAILABLE`, `RANGE_TOO_LARGE`, `WATCHLIST_LIMIT_REACHED` |
+| 422 | `VALIDATION_FAILED`, `CODE_INVALID_OR_EXPIRED`, `PASSWORD_INCORRECT`, `IDEMPOTENCY_KEY_REUSED`, `INTERVAL_NOT_SUPPORTED`, `DEPTH_NOT_AVAILABLE`, `RANGE_TOO_LARGE`, `WATCHLIST_LIMIT_REACHED` |
 | 429 | `RATE_LIMITED`, `CODE_RESEND_TOO_SOON` (both with `Retry-After`) |
 | 503 | `SERVICE_UNAVAILABLE` (with `Retry-After`), `EMAIL_UNAVAILABLE`, `PROVIDER_UNAVAILABLE`, `MARKET_DATA_UNAVAILABLE`, `ACCOUNT_BUSY`, `COMMIT_OUTCOME_UNKNOWN` (orders: for the last two, retry with the same `Idempotency-Key`) |
 | 504 | `PROVIDER_TIMEOUT` |
@@ -134,10 +135,10 @@ RFC 9457 problem details with a stable `code` extension (Confirmed, OQ-063). The
 | `PROVIDER_TIMEOUT` | 504 | **An external provider was too slow:** the backend received the request in full, but a provider it called did not answer in time. The provider is not named. Reserved: no external provider exists yet. | Retry later |
 
 - **`SERVICE_UNAVAILABLE` means that nothing was stored:** the server is busy, or its database is away. Trying again later is safe.
-- **`COMMIT_OUTCOME_UNKNOWN` means that everything or nothing was stored,** and the server does not know which. It has no `Retry-After`. An order is repeated with the same `Idempotency-Key`. A registration has no such key and must never be repeated automatically (§5.2). **After a refresh, the client must never send the old token again** (§5.2). Logout, ending a session and verifying an address may be repeated. After a password reset, the user first tries to sign in with the new password (§5.2).
+- **`COMMIT_OUTCOME_UNKNOWN` means that everything or nothing was stored,** and the server does not know which. It has no `Retry-After`. An order is repeated with the same `Idempotency-Key`. A registration has no such key and must never be repeated automatically (§5.2). **After a refresh, the client must never send the old token again** (§5.2). Logout, ending a session and verifying an address may be repeated. After a password reset, the user first tries to sign in with the new password (§5.2). **A deletion of the user is never repeated automatically;** `GET /me` shows whether they still exist (§5.2).
 - **`EMAIL_UNAVAILABLE` means that this server is set up without a way to send emails.** It has no `Retry-After`, because waiting does not help. It is the same for everyone. If a configured service fails, no answer shows it.
 - **`INTERNAL_ERROR` does not prove that nothing was stored or sent.**
-- `INVALID_CREDENTIALS` is only for a login. `UNAUTHENTICATED` is for a token of either kind that cannot be used.
+- `INVALID_CREDENTIALS` is only for a login. A signed-in user who enters a wrong password gets `422 PASSWORD_INCORRECT`, which says nothing about their session. `UNAUTHENTICATED` is for a token of either kind that cannot be used.
 - A `401` always has the header `WWW-Authenticate: Bearer`.
 - The fields in `errors[]` have the codes `REQUIRED`, `INVALID`, `TOO_SHORT`, `TOO_LONG`, `TOO_COMMON`, `MUST_BE_TRUE` and `NOT_CURRENT`. More follow with later endpoints, so a client must accept unknown ones.
 - `REQUEST_TIMEOUT` is never used for slow work inside the backend or for a slow provider. `PROVIDER_UNAVAILABLE` (503) means a provider refused, failed or is switched off, rather than timed out.
@@ -158,7 +159,7 @@ Confirmed (OQ-100), except where noted. The rules and their reasons are in [ADR-
 | What | Limit |
 |---|---|
 | Auth endpoints | 10 requests/min per IP (IPv6: per /64 network) |
-| Failed logins | 5 per email and IP, and 30 per IP, in 15 min. Many failures with one email from anywhere delay the answer by up to 4 s, but never refuse it. |
+| Failed logins | 5 per email and IP, and 30 per IP, in 15 min. Many failures with one email from anywhere delay the answer by up to 4 s, but never refuse it. Wrong passwords at `DELETE /me` count together with failed logins, for the address of the signed-in user (M7-3). |
 | Verification and reset emails | One per 60 s, 3 per hour and 10 per day for each address, both kinds together |
 | Wrong codes | 5 in 15 min and 20 in 24 h for each user and purpose |
 | Resets caused by one network for one user | 5 emails and 10 wrong codes in 24 h (Confirmed, M6-1). Beyond that nothing is sent or compared, and the answers stay the same. |
@@ -277,7 +278,7 @@ Candle arrays use short keys because series can be large; this is the only excep
 
 `tokens = { "access_token": "…", "access_expires_at": "…", "refresh_token": "…", "refresh_expires_at": "…", "token_type": "Bearer" }`. Access tokens last 15 minutes. `refresh_expires_at` is 30 days ahead and moves forward with every successful refresh.
 
-**Built so far:** `register` and `GET /me` in M4 of Phase 3; `login`, `refresh`, `logout` and `sessions` in M5; `verify-email`, `password/forgot` and `password/reset` in M6. `DELETE /me` follows in M7. `contracts/openapi.json` always describes exactly what exists.
+**Built so far:** `register` and `GET /me` in M4 of Phase 3; `login`, `refresh`, `logout` and `sessions` in M5; `verify-email`, `password/forgot` and `password/reset` in M6; `DELETE /me` in M7. `contracts/openapi.json` always describes exactly what exists.
 
 **Fields of a registration (Confirmed 2026-12-29, M4-6)**
 
@@ -342,6 +343,30 @@ In the last two cases the old session can stay in the list, where the user can e
 - A refresh does not move a session, so a session that existed at the start and stays live appears exactly once, however many pages there are. `is_current` marks the caller's own, wherever it is.
 - **Ending a session:** an ID that is malformed, unknown or belongs to another user gives the same `404`. One that has ended already gives `204`. The own session may be ended, too.
 - The list and ending need a caller whose own session is live, otherwise `401 UNAUTHENTICATED`. Logout does not, so that it can be repeated.
+
+**Deleting the user (approved by the owner on 2026-12-31, M7-2 to M7-4).** `DELETE /me` needs a valid access token, a live session and the current password. It deletes the user and everything that belongs to them, or nothing. It cannot be undone. Other fields in the body are ignored, so it can never name another user.
+
+The first check that applies decides:
+
+| | Answer | Deleted? |
+|---|---|---|
+| 1 | `401 UNAUTHENTICATED` or `TOKEN_EXPIRED` for the token; `429` for the user | No |
+| 2 | `415`, `413`, `408` or `400` for the body | No |
+| 3 | `422 VALIDATION_FAILED` if the password is missing or too long. The other rules for new passwords do not apply. | No |
+| 4 | `503 SERVICE_UNAVAILABLE` if the user cannot be read; `401 UNAUTHENTICATED` if they no longer exist | No, or already before |
+| 5 | `429` after too many wrong passwords, those of logins included | No |
+| 6 | `503 SERVICE_UNAVAILABLE` if too many passwords are being compared | No |
+| 7 | `422 PASSWORD_INCORRECT`, also if the password was replaced meanwhile | No |
+| 8 | `401 UNAUTHENTICATED` if the session has ended | No |
+| 9 | `503 SERVICE_UNAVAILABLE` if the database or a lock was not available in time | No |
+| 10 | `500 INTERNAL_ERROR` for stored data that does not fit together (a defect) | No |
+| 11 | `503 COMMIT_OUTCOME_UNKNOWN` | **Unknown** |
+| 12 | `204` | Yes |
+
+Rules for every client:
+1. After `204`, delete both tokens and all local data of this user. Other devices notice it at their next request or refresh.
+2. **Never repeat a deletion automatically.** After an unknown outcome (`503 COMMIT_OUTCOME_UNKNOWN`, a `500`, or no answer), ask `GET /me`. `401 UNAUTHENTICATED` means that the user is gone. `200` means that they existed at that moment; the user decides whether to try again, which is safe. After `TOKEN_EXPIRED`, refresh first; if that gives `401`, sign in.
+3. `PASSWORD_INCORRECT` does not end the session. Let the user enter the password again.
 
 Password policy (Confirmed, OQ-100): 15–128 characters, not in a built-in list of obvious passwords and not the user's own email address; no composition rules. The list is no protection against leaked passwords ([ADR-0010](adr/0010-security-policy.md#passwords)). Registration creates the user, the virtual account, its first portfolio with the initial credit, the watchlist `Watchlist` and the first session in one transaction (Confirmed, P3-D4).
 

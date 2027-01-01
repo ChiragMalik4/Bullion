@@ -7,8 +7,8 @@ use std::any::Any;
 use std::time::Duration;
 
 use application::{
-    FieldError, LoginError, ProfileError, RegistrationError, ResetError, SessionError, TooMany,
-    Unauthenticated, VerificationError,
+    DeletionError, FieldError, LoginError, ProfileError, RegistrationError, ResetError,
+    SessionError, TooMany, Unauthenticated, VerificationError,
 };
 use axum::Json;
 use axum::extract::{Extension, Request};
@@ -39,6 +39,7 @@ pub(crate) enum ProblemCode {
     UnsupportedMediaType,
     ValidationFailed,
     CodeInvalidOrExpired,
+    PasswordIncorrect,
     RateLimited,
     CodeResendTooSoon,
     ServiceUnavailable,
@@ -219,6 +220,21 @@ impl From<ResetError> for Refusal {
     }
 }
 
+impl From<DeletionError> for Refusal {
+    fn from(error: DeletionError) -> Self {
+        let code = match error {
+            DeletionError::Invalid(errors) => return errors.into(),
+            DeletionError::TooMany(too_many) => return too_many.into(),
+            DeletionError::WrongPassword => ProblemCode::PasswordIncorrect,
+            DeletionError::Unauthenticated => ProblemCode::Unauthenticated,
+            DeletionError::Unavailable => ProblemCode::ServiceUnavailable,
+            DeletionError::OutcomeUnknown => ProblemCode::CommitOutcomeUnknown,
+            DeletionError::Failed => ProblemCode::Internal,
+        };
+        code.into()
+    }
+}
+
 impl From<SessionError> for Refusal {
     fn from(error: SessionError) -> Self {
         let code = match error {
@@ -257,7 +273,9 @@ impl ProblemCode {
             Self::EmailAlreadyRegistered | Self::EmailAlreadyVerified => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::ValidationFailed | Self::CodeInvalidOrExpired => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ValidationFailed | Self::CodeInvalidOrExpired | Self::PasswordIncorrect => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::RateLimited | Self::CodeResendTooSoon => StatusCode::TOO_MANY_REQUESTS,
             Self::ServiceUnavailable | Self::EmailUnavailable | Self::CommitOutcomeUnknown => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -281,6 +299,7 @@ impl ProblemCode {
             Self::UnsupportedMediaType => "UNSUPPORTED_MEDIA_TYPE",
             Self::ValidationFailed => "VALIDATION_FAILED",
             Self::CodeInvalidOrExpired => "CODE_INVALID_OR_EXPIRED",
+            Self::PasswordIncorrect => "PASSWORD_INCORRECT",
             Self::RateLimited => "RATE_LIMITED",
             Self::CodeResendTooSoon => "CODE_RESEND_TOO_SOON",
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
@@ -305,6 +324,7 @@ impl ProblemCode {
             Self::UnsupportedMediaType => "Unsupported media type",
             Self::ValidationFailed => "Validation failed",
             Self::CodeInvalidOrExpired => "Code not accepted",
+            Self::PasswordIncorrect => "Wrong password",
             Self::RateLimited => "Too many requests",
             Self::CodeResendTooSoon => "Too soon for another code",
             Self::ServiceUnavailable => "Service unavailable",
@@ -329,6 +349,8 @@ impl ProblemCode {
             Self::UnsupportedMediaType => Some("The request body must be application/json."),
             Self::ValidationFailed => Some("At least one field is not valid."),
             Self::CodeInvalidOrExpired => Some("The code is wrong or can no longer be used."),
+            // Also if it was replaced a moment ago.
+            Self::PasswordIncorrect => Some("The password is not the current one."),
             Self::RateLimited => Some("Wait before you try again."),
             Self::CodeResendTooSoon => Some("Wait before you request another code."),
             Self::ServiceUnavailable => Some("Nothing was changed. Try again later."),

@@ -88,6 +88,7 @@ fn nothing_becomes_public_by_accident() {
     let names: Vec<_> = found.iter().map(|(name, _)| name.as_str()).collect();
     let expected = [
         "get /api/v1/me",
+        "delete /api/v1/me",
         "post /api/v1/auth/register",
         "post /api/v1/auth/login",
         "post /api/v1/auth/refresh",
@@ -106,6 +107,7 @@ fn nothing_becomes_public_by_accident() {
         "CheckName",
         "CheckStatus",
         "CodeRequested",
+        "DeleteUserRequest",
         "FeatureName",
         "FeatureState",
         "FeatureStatus",
@@ -249,7 +251,8 @@ fn code_after(last: Option<&ProblemCode>) -> Option<ProblemCode> {
         Some(Code::PayloadTooLarge) => Some(Code::UnsupportedMediaType),
         Some(Code::UnsupportedMediaType) => Some(Code::ValidationFailed),
         Some(Code::ValidationFailed) => Some(Code::CodeInvalidOrExpired),
-        Some(Code::CodeInvalidOrExpired) => Some(Code::RateLimited),
+        Some(Code::CodeInvalidOrExpired) => Some(Code::PasswordIncorrect),
+        Some(Code::PasswordIncorrect) => Some(Code::RateLimited),
         Some(Code::RateLimited) => Some(Code::CodeResendTooSoon),
         Some(Code::CodeResendTooSoon) => Some(Code::ServiceUnavailable),
         Some(Code::ServiceUnavailable) => Some(Code::EmailUnavailable),
@@ -421,6 +424,7 @@ fn only_operations_with_an_owner_need_a_token() {
         let needs_token = operation.get("security").is_some();
         let with_token = [
             "get /api/v1/me",
+            "delete /api/v1/me",
             "post /api/v1/auth/logout",
             "get /api/v1/auth/sessions",
             "delete /api/v1/auth/sessions/{id}",
@@ -534,6 +538,48 @@ fn the_rules_for_codes_are_published() {
     let limits = (&password["minLength"], &password["maxLength"]);
     assert_eq!(limits, (&json!(15), &json!(128)));
     assert_eq!(reset["properties"]["code"]["pattern"], "^[0-9]{6}$");
+}
+
+#[test]
+fn a_deletion_describes_its_body_and_all_its_answers() {
+    let document = document();
+    let operation = &document["paths"]["/api/v1/me"]["delete"];
+    assert_eq!(operation["operationId"], "delete_me");
+    assert_eq!(operation["security"], json!([{ "AccessToken": [] }]));
+    let statuses = [
+        "204", "400", "401", "408", "413", "414", "415", "422", "429", "431", "500", "503",
+    ];
+    assert_eq!(keys(&operation["responses"]), statuses);
+    let body = &operation["requestBody"];
+    assert_eq!(body["required"], true);
+    let schema = resolve(&document, &body["content"]["application/json"]["schema"]);
+    assert_eq!(schema["required"], json!(["password"]));
+    assert_eq!(keys(&schema["properties"]), ["password"]);
+    let password = &schema["properties"]["password"];
+    assert_eq!(password["type"], "string");
+    assert_eq!(password["maxLength"], 128);
+    // The rules for new passwords do not apply.
+    assert!(password.get("minLength").is_none());
+}
+
+#[test]
+fn the_rules_for_a_deletion_are_published() {
+    let document = document();
+    let operation = &document["paths"]["/api/v1/me"]["delete"];
+    let text = operation["description"].as_str().unwrap();
+    for rule in [
+        "Cannot be undone.",
+        "After `204`, delete both tokens and all data of this user on the device.",
+        "**Never repeat this request automatically.**",
+        "After `COMMIT_OUTCOME_UNKNOWN`, a `500` or no answer, the user may or may not exist.",
+        "`UNAUTHENTICATED` means that they are gone.",
+        "`200` means that they existed at that moment",
+    ] {
+        assert!(text.contains(rule), "{rule}: {text}");
+    }
+    let unknown = &operation["responses"]["503"]["description"];
+    let unknown = unknown.as_str().unwrap();
+    assert!(unknown.contains("`COMMIT_OUTCOME_UNKNOWN`: everything or nothing was deleted."));
 }
 
 /// Compares a value with a schema. Stricter than JSON Schema in one way: a field that is not

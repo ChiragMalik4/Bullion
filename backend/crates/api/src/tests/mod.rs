@@ -5,6 +5,7 @@ mod auth;
 mod body;
 mod client;
 mod codes;
+mod deletion;
 mod health;
 mod log;
 mod openapi;

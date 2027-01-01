@@ -6,6 +6,7 @@ mod auth;
 mod codes;
 #[path = "../common/mod.rs"]
 mod common;
+mod deletion;
 mod http;
 mod loss;
 mod relay;
