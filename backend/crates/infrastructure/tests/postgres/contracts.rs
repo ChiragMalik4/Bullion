@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use application::ports::{
     AccountError, AccountPersistence, AccountProvider, AccountUnitOfWork, CodeRecord,
-    CredentialReader, NewSession, OrderUnitOfWork, RegistrationRecord,
+    CredentialReader, NewSession, OrderUnitOfWork, OwnCredentialReader, RegistrationRecord,
     RegistrationUnitOfWorkFactory, ResetStore, SessionReader, SessionRecord, SessionStore,
     UserDeletion, UserReader, VerificationStore, WrongCode,
 };
@@ -235,6 +235,10 @@ impl SessionHarness for PostgresHarness {
 
     fn credentials(&self) -> Arc<dyn CredentialReader> {
         Arc::new(self.database.credentials())
+    }
+
+    fn own_credentials(&self) -> Arc<dyn OwnCredentialReader> {
+        Arc::new(self.database.own_credentials())
     }
 
     async fn stored_session(&self, id: SessionId) -> Option<StoredSession> {

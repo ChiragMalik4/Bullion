@@ -126,6 +126,7 @@ macro_rules! session_persistence_contract {
     ($run:ident) => {
         $run!(sessions::a_login_stores_a_session_with_its_token);
         $run!(sessions::a_user_is_found_by_their_address_in_whatever_case);
+        $run!(sessions::a_user_is_found_by_their_own_id);
         $run!(sessions::a_refresh_exchanges_the_token);
         $run!(sessions::an_unfinished_refresh_changes_nothing);
         $run!(sessions::a_token_is_exchanged_only_once);

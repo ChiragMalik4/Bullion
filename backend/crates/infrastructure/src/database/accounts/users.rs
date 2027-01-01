@@ -2,8 +2,8 @@
 
 use application::UserProfile;
 use application::ports::{
-    CredentialReader, Credentials, NewSession, NewUser, NewWatchlist, RegistrationRecord,
-    RepositoryError, UserReader,
+    CredentialReader, Credentials, NewSession, NewUser, NewWatchlist, OwnCredentialReader,
+    RegistrationRecord, RepositoryError, UserReader,
 };
 use async_trait::async_trait;
 use domain::{DeviceLabel, DomainError, EmailAddress, PasswordHash, UserId, UserName};
@@ -205,6 +205,50 @@ impl CredentialReader for PostgresCredentials {
             };
             Ok(Credentials {
                 user: user.profile(UserId::from_uuid(row.id))?,
+                password_hash: PasswordHash::from_stored(row.password_hash),
+            })
+        });
+        let credentials: Result<_, DomainError> = credentials.transpose();
+        credentials.map_err(RepositoryError::InvalidRecord)
+    }
+}
+
+/// Reads the password hash of one user by their ID, for the deletion. Apart from
+/// [`PostgresCredentials`], so that nobody can look for an address with it.
+#[derive(Clone)]
+pub struct PostgresOwnCredentials(Reads);
+
+impl Database {
+    pub fn own_credentials(&self) -> PostgresOwnCredentials {
+        PostgresOwnCredentials(self.reads.clone())
+    }
+}
+
+#[async_trait]
+impl OwnCredentialReader for PostgresOwnCredentials {
+    async fn find_own(&self, user_id: UserId) -> Result<Option<Credentials>, RepositoryError> {
+        let read = async |connection: &mut PgConnection| {
+            sqlx::query!(
+                r#"SELECT email, email_verified_at IS NOT NULL AS "is_email_verified!",
+                          display_name, created_at, password_hash
+                   FROM users WHERE id = $1"#,
+                user_id.as_uuid()
+            )
+            .fetch_optional(connection)
+            .await
+        };
+        let row = self.0.read(READ_LIMIT, read).await;
+        let row =
+            row.map_err(|error| Failure::from(error).explain("read the user of a deletion"))?;
+        let credentials = row.map(|row| {
+            let user = ProfileRow {
+                email: row.email,
+                is_email_verified: row.is_email_verified,
+                display_name: row.display_name,
+                created_at: row.created_at,
+            };
+            Ok(Credentials {
+                user: user.profile(user_id)?,
                 password_hash: PasswordHash::from_stored(row.password_hash),
             })
         });

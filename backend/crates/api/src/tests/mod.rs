@@ -24,10 +24,10 @@ use application::test_support::fakes::{
 };
 use application::test_support::samples::{at, catalogue};
 use application::{
-    ApprovedProviders, AuthenticationService, CodePorts, EmailVerificationService, LoginPorts,
-    LoginService, MarketDataMode, PasswordResetService, ProfileService, Providers, RateLimiter,
-    ReadinessService, RegistrationPorts, RegistrationService, RequestIdService, ResetPorts,
-    SessionPorts, SessionService, VerificationPorts,
+    ApprovedProviders, AuthenticationService, CodePorts, DeletionPorts, EmailVerificationService,
+    LoginPorts, LoginService, MarketDataMode, PasswordResetService, ProfileService, Providers,
+    RateLimiter, ReadinessService, RegistrationPorts, RegistrationService, RequestIdService,
+    ResetPorts, SessionPorts, SessionService, UserDeletionService, VerificationPorts,
 };
 use axum::{Extension, Router};
 
@@ -121,6 +121,13 @@ impl Fixture {
             clock: clock.clone(),
             pause: Arc::new(RecordingPause::open()),
         };
+        let logins = LoginService::new(limiter.clone(), logins);
+        let deletion = DeletionPorts {
+            credentials: Arc::new(store.clone()),
+            deletion: Arc::new(store.clone()),
+            ids: ids.clone(),
+            clock: clock.clone(),
+        };
         let sessions = SessionPorts {
             store: Arc::new(store.clone()),
             reader: Arc::new(store.clone()),
@@ -136,7 +143,8 @@ impl Fixture {
             authentication: AuthenticationService::new(tokens.clone(), limiter.clone()),
             registration,
             profiles: ProfileService::new(Arc::new(store.clone())),
-            logins: LoginService::new(limiter.clone(), logins),
+            deletions: UserDeletionService::new(&logins, deletion),
+            logins,
             sessions: SessionService::new(sessions),
             verification: EmailVerificationService::new(verification),
             resets: PasswordResetService::new(limiter, resets),

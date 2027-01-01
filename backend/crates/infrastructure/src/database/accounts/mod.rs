@@ -30,7 +30,7 @@ use self::repositories::read_balances;
 use self::session::Session;
 pub use self::sessions::PostgresSessions;
 use self::transaction::{AccountTransaction, RegistrationTransaction};
-pub use self::users::{PostgresCredentials, PostgresUsers};
+pub use self::users::{PostgresCredentials, PostgresOwnCredentials, PostgresUsers};
 use super::Database;
 use super::reading::Reads;
 
