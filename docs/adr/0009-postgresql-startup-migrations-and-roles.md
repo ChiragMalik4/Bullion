@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2, for registration in M4, for sessions in M5 (M5-7), for codes in M6 (M6-4). M4 also replaced the single pool by the [connections](#connections) below (M4-4). |
-| **Date** | 2026-12-27 |
+| **Status** | Accepted by the project owner on 2026-12-27 (P3-D1, P3-D2, P3-D6, P3-D7). The details below were settled on the same day with the plan of M1 of Phase 3 (M1-1 to M1-10, [OPEN_QUESTIONS, section G](../OPEN_QUESTIONS.md#details-settled-with-the-plan-of-m1)). Implemented in M1; rights for the account tables added in M2, for registration in M4, for sessions in M5 (M5-7), for codes in M6 (M6-4); the right to call five [functions](#functions) in M7 (M7-7). M4 also replaced the single pool by the [connections](#connections) below (M4-4). |
+| **Date** | 2026-12-27; functions and the clock of PostgreSQL 2026-12-31 (M7-7, M7-11) |
 | **Related** | [ADR-0003](0003-postgresql-database.md) · [ADR-0008](0008-unit-of-work-and-account-lock.md) · [ARCHITECTURE §7.3, §7.5](../ARCHITECTURE.md#73-startup-validation) · [DATABASE_DESIGN §7](../DATABASE_DESIGN.md#7-migrations) |
 
 ## Context
@@ -31,8 +31,8 @@ The composition root connects to the database. Provider adapters still perform n
 
 | Part | At most | Used by | If none is free |
 |---|---|---|---|
-| Transactions | 6 | Registration, login, refresh, logout, ending a session, every use of an email code; account locks from Phase 7 | Refused after 3 s |
-| Reads | 4 | `/me`, the user of a login, the session list, balances, the checks at startup | Refused after 3 s |
+| Transactions | 6 | Registration, login, refresh, logout, ending a session, every use of an email code, the deletion of a user, each batch of the clean-up (one at a time); account locks of orders and resets from Phase 7 | Refused after 3 s |
+| Reads | 4 | `/me`, the user of a login or a deletion, the session list, balances, the checks at startup | Refused after 3 s |
 | Check | 1, not a pool | Only the check behind `/ready` | – |
 
 - **At most 11 connections** in total. PostgreSQL accepts 100.
@@ -70,11 +70,34 @@ The composition root connects to the database. Provider adapters still perform n
 
 - **Why `accounts` has an `UPDATE` right (M2-6).** `SELECT … FOR UPDATE` needs one. `account_kind` permits a single value, so the server can lock an account but change nothing in it.
 - **Why some tables have only `INSERT` (M4-5).** Registration creates these records, and nothing reads or changes them yet.
-- **Sessions, column by column (M5-7).** The server can compare a password hash, and since M6 replace it, which only a password reset does. It can extend and end a session, but not delete it or give it to another user. It can mark a refresh token as used, but not replace it. Only `CredentialReader` and, since M7, `OwnCredentialReader` return the hash ([ADR-0008](0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)).
-- **Codes (M6-4).** The server can neither change nor delete an attempt, nor delete a code or change when it was sent. A mistake in the application therefore cannot lift a limit. The right to change `users` also serves to lock a user.
+- **Sessions, column by column (M5-7).** The server can compare a password hash, and since M6 replace it, which only a password reset does. It can extend and end a session, but not delete it itself or give it to another user. It can mark a refresh token as used, but not replace it. Only `CredentialReader` and, since M7, `OwnCredentialReader` return the hash ([ADR-0008](0008-unit-of-work-and-account-lock.md#the-transaction-of-a-refresh)).
+- **Codes (M6-4).** The server can neither change nor delete an attempt, nor delete a code or change when it was sent. Since M7 it can start the removal of old ones, whose conditions it cannot change. A mistake in the application therefore cannot lift a limit. The right to change `users` also serves to lock a user.
 - Neither is a superuser or may create roles. Other roles without a grant (`PUBLIC`) cannot connect to the database.
 - Every migration that creates a table grants the rights to it. A test compares the complete list of rights in PostgreSQL with a written one, so a forgotten or an additional right is noticed.
 - `npm run db:roles` creates both, locally and in CI. It can be repeated, also with a database that already has data, and changes the passwords to those in `.env`.
+
+### Functions
+**Confirmed 2026-12-31 (M7-7, M7-11).** Since M7, `bullion_app` may call five functions of migration 0007, and still cannot delete a single row itself:
+
+| Function | Does |
+|---|---|
+| `delete_user(…)` | Deletes one whole user, or nothing ([ADR-0007](0007-portfolio-reset-and-account-deletion.md#the-deletion-as-built-in-m7)) |
+| `clean_up_refresh_tokens()`, `clean_up_sessions()`, `clean_up_email_codes()`, `clean_up_wrong_email_codes()` | Remove at most 500 old records each ([ADR-0010](0010-security-policy.md#removing-old-records)) |
+
+- They belong to `bullion_migrator` and run with its rights (`SECURITY DEFINER`), with the fixed `search_path` `pg_catalog, pg_temp`. `PUBLIC` may not call them. Tests check all of this.
+- **They protect against a mistake of the server, not against somebody who controls it.** Such a person can read hashes and sessions, and so delete any user.
+
+**The clock of PostgreSQL decides what is old.** This is the one exception to the rule that only the `Clock` adapter reads the time. The server can pass no time, so no mistake in it can make a record look older. The times in the rows come from the clock of the server, so the difference between both clocks counts:
+
+| Clock of PostgreSQL | Effect |
+|---|---|
+| Behind | Records only stay longer |
+| Ahead by up to 6 days | Nothing valid is removed and no limit is lifted; used tokens are forgotten earlier by the same time |
+| Ahead by more than 6 days | Emails and wrong attempts that still count for 24 hours can be removed: **limits are lifted early** |
+| Ahead by more than 7 days | Valid codes, and sessions close to their end, can be removed |
+| Ahead by more than 37 days | Every session can be removed, and all users are signed out |
+
+Nothing protects against such a jump. **The clocks of the server and of PostgreSQL must be set automatically.** This is a requirement for hosting (OQ-083).
 
 **Passwords while the roles are created.** The script never puts a password into an argument, a message, SQL or a file on the computer, and does not use `PGPASSWORD`:
 - PostgreSQL receives only a SCRAM verifier, calculated by the script, so no password can reach its log.

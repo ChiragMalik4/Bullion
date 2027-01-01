@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Phase 0 — approved by the owner on 2026-12-23 |
-| **Last updated** | 2026-12-30 |
+| **Last updated** | 2027-01-02 |
 | **Related** | [ADR-0001](adr/0001-hexagonal-architecture.md) · [ADR-0002](adr/0002-provider-abstraction.md) · [ADR-0003](adr/0003-postgresql-database.md) · [ADR-0004](adr/0004-modular-monolith.md) · [ADR-0005](adr/0005-integer-paise.md) · [ADR-0006](adr/0006-authentication-and-sessions.md) · [ADR-0007](adr/0007-portfolio-reset-and-account-deletion.md) · [ADR-0008](adr/0008-unit-of-work-and-account-lock.md) · [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md) · [DATABASE_DESIGN](DATABASE_DESIGN.md) · [API_SPECIFICATION](API_SPECIFICATION.md) · [MARKET_SIMULATION](MARKET_SIMULATION.md) |
 
 **Confirmed** in this document: hexagonal architecture, modular monolith, monorepo (npm Workspaces and Cargo), the repository and crate layout (§16), the five provider ports and their replacement rules, the canonical-model and identifier rules in §6, strict separation of real and simulated data, the frontend-only-talks-to-backend rule, backend-only credentials, the confirmed stack, security/ISIN holdings, integer-paise storage, trading-charge requirements, the authentication and session rules in §9, portfolio reset, account deletion, multi-device use, the WebSocket contract tests, Docker, GitHub Actions and the distribution approach in §18. **Proposed**: the detailed mechanisms that implement these requirements, and numeric parameters not stated as confirmed. [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md) holds the status of each.
@@ -406,6 +406,8 @@ The order is: read the settings, connect to the database, check its schema, read
 | No request is running any more | Exit code 0 |
 | 8 s have passed, or a second signal arrives | Whatever is left is ended; exit code 1 if a request was cut off. Docker ends a container after 10 s. |
 
+**Work of its own.** Besides serving requests, the server checks the database every five seconds and removes old records once an hour (M7-10, [ADR-0010](adr/0010-security-policy.md#removing-old-records)). The first request to stop also ends a running clean-up: its unfinished batch is rolled back unless its commit has already arrived, and the exit code does not change.
+
 Because new connections are refused at once, only a request that is already on an open connection can still see `NOT_READY`. The number of connections is not limited yet; that belongs to the hosting work in Phase 10.
 
 ### 7.4 What can be replaced, and what cannot
@@ -554,8 +556,8 @@ Six digits give only a million possibilities, so the limits around the code prov
 |---|---|
 | Expiry | 10 minutes |
 | Resend cooldown | 60 seconds between emails |
-| Emails per address | 3 per hour, 10 per day, both purposes together |
-| Wrong attempts for a user and purpose | 5 in 15 minutes and 20 in 24 hours, across all codes. A new code does not reset them. |
+| Emails per user | 3 per hour, 10 per day, both purposes together. Not per address: after a deletion, the same address starts again (OQ-112). |
+| Wrong attempts for a user and purpose | 5 in 15 minutes and 20 in 24 hours, across all codes. A new code does not reset them; deleting the user and registering again does (OQ-112). |
 | Resets caused by one network for one user | 5 emails and 10 wrong codes in 24 hours, silently (Confirmed, M6-1). So one network cannot use up the daily allowance of somebody else. What remains is OQ-109. |
 | Use | Once. A new code voids the previous one. |
 
@@ -721,7 +723,7 @@ These are separate operations ([ADR-0007](adr/0007-portfolio-reset-and-account-d
 - **Reset** archives the active portfolio and opens a new one with ₹10,00,000, under the account lock. Existing trades and ledger entries are not modified, and orders change only if they are still open and must be cancelled. The normal order, trade and ledger views show only the active portfolio, so the user sees a fresh start. Watchlists and app preferences belong to the user, not the portfolio, so they are unaffected.
 - **Portfolio History (Confirmed, OQ-087).** Archived portfolios stay accessible in a separate, read-only section: their orders, trades, ledger, and final holdings and P&L. No operation can change them. Holdings still open at the reset are valued at the price recorded at that moment, so an archived result never moves with the market. They are kept until the account is deleted.
 - **A repeated reset is safe.** The request names the portfolio to be reset. If that is no longer the active one, nothing happens and `409 PORTFOLIO_NOT_ACTIVE` is returned, so a retry or a second device cannot wipe a portfolio that was just started.
-- **Deletion** removes the user and all their data, archived portfolios included.
+- **Deletion (built in M7 of Phase 3)** removes the user and all their data, archived portfolios included, at once and for good. `DELETE /me` needs a live session and the current password, and shares the limits on wrong passwords with the login. `UserDeletionService` then calls the port `UserDeletion` once; a database function checks the hash and the session again under the locks and deletes everything in one transaction ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#deleting-an-account)). Entries of the audit log stay without any identity. An unknown outcome is never repeated.
 - **Later:** because trading data already belongs to a portfolio, several portfolios per user can be added without restructuring. That is not in the initial release.
 
 ## 12. External-provider resilience (applies to future real adapters)
@@ -772,11 +774,12 @@ A request body is read only through `JsonBody`, which applies the limits of [API
 - Registration reveals whether an email address is registered (M4-1). This must be reviewed before a public release (OQ-107).
 - Failed logins never lock an account, and known leaked passwords are not blocked. Both differ from NIST SP 800-63B-4 and must be reviewed before a public release (OQ-105).
 - Input validation at the interface layer; parameterised SQL only (SQLx).
-- The application's database role cannot change the schema or alter ledger entries; migrations use another role (Confirmed, P3-D6, [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md)).
+- The application's database role cannot change the schema or alter ledger entries, and deletes no row itself: it may only call one function that deletes a user and four that remove old records (M7-7). Migrations use another role (Confirmed, P3-D6, [ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#functions)).
 - CORS is not needed for the mobile app. If a web client is added later, use an explicit allow-list.
 - Secrets come from the environment or a secret store; nothing secret is committed; the mobile bundle contains no secrets (the app's only configuration is the backend base URL).
 - Dependency auditing in CI (`cargo audit` / `cargo deny`; `npm audit`).
-- Audit log for security-relevant events (registration, email verification, password reset, session revocation, token-reuse detection, portfolio reset, account deletion). Failed logins are not among them: storing them would let anyone fill the table (M5-10).
+- Audit log for security-relevant events (registration, email verification, password reset, session revocation, token-reuse detection, portfolio reset, account deletion). Failed logins are not among them: storing them would let anyone fill the table (M5-10). After a deletion, the entries of the user stay without user, session and request ID (M7-6).
+- Limits of emails and wrong codes hold for a user, not for an address. This must be solved before a real email service is enabled (OQ-112).
 - Paper/real separation: `account_kind = 'PAPER'` is enforced by a database `CHECK` constraint in the MVP, so a real-money account cannot be created by accident.
 
 ## 15. Optional infrastructure: when it is justified
@@ -843,7 +846,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | Domain unit | Money arithmetic, WAC, gross/net/day P&L (including the worked example in API_SPECIFICATION §5.8), charges, state machine | `cargo test`; property-based tests with `proptest`: money and orders since Phase 2, ledger and WAC invariants from Phase 7 |
 | Application | Services with in-memory fake adapters, fixed `Clock`, seeded IDs | `cargo test` |
 | **Adapter contract tests** | A shared suite per provider port that every adapter must pass (canonical types, ordering, provenance present, error mapping, capability honesty). This is the executable form of provider independence. | `application::test_support::contracts`, compiled only with the feature `test-support`. One macro per suite makes a test of every case, which fails if it does not finish in time. The in-memory fakes pass them; each real adapter must too. |
-| Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
+| Ownership (Confirmed, OQ-095) | `OrderService` cannot write trades, `SettlementService` cannot commit, `OrderService` cannot reach account management, account operations cannot reach trades, nothing is usable after commit; the deletion reaches neither sessions nor accounts, and login and clean-up cannot delete a user | A script that inserts each forbidden call into a copy of the `application` crate and expects a specific compiler error at that line: `backend/scripts/check-ownership.mjs` |
 | **Persistence contract tests** | Transactions, the account lock, idempotency and the refusals of the repositories. The account part and the trading part are separate suites, for Phases 3 and 7. The fakes prove nothing about PostgreSQL ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#what-the-tests-prove)). | The same module, run against the fakes and, for accounts, against real Postgres since M2 of Phase 3 |
 | Persistence integration | Repositories, constraints, migrations against real Postgres | `sqlx::test`, which gives every test its own database. Marked `ignore`, because they need PostgreSQL; `npm run db:test` runs them ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#tests)). |
 | Programs with a database | Start, refusals, migration command, losing and finding the database | The real programs as processes, in the same way |
@@ -852,7 +855,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 | API | HTTP status and error codes, auth, pagination; OpenAPI spec drift check | Axum test harness |
 | **WebSocket contract** (Confirmed, OQ-062) | Message structure, required fields and types, valid and invalid messages, price updates, several instruments, disconnection, reconnection ([API_SPECIFICATION.md §7.7](API_SPECIFICATION.md#77-contract-tests)); slow-consumer eviction | The same shared messages, checked by Rust and TypeScript tests |
 | Authentication | Rotation, reuse detection, revocation, several sessions per user, algorithm restriction, trading blocked until the email is verified | Integration tests with real Postgres |
-| Reset and deletion | Reset keeps watchlists and old rows and is safe to repeat; deletion leaves no row of the user | Integration tests with real Postgres |
+| Reset and deletion | Reset keeps watchlists and old rows and is safe to repeat; deletion leaves no row of the user, and the test fails for a table that it does not know | Integration tests with real Postgres |
 | Mobile | Components and hooks; formatting (₹, IST, Indian digit grouping) | Jest + React Native Testing Library |
 | End-to-end | Register → verify email → buy → sell → P&L on an Android emulator, plus manual checks on a real device | Deferred to Phase 9 (Maestro or Detox candidate) |
 
@@ -861,7 +864,7 @@ Ports are defined in `application`. Only `server` names concrete adapters. A sev
 2. Normal builds and IDE checks use `SQLX_OFFLINE=true` (`backend/.cargo/config.toml`), so no database is needed.
 3. CI starts PostgreSQL with the same Compose file, role script and commands as a developer. It checks the metadata (`npm run db:prepare -- --check`), which also fails for files of queries that no longer exist, migrates, runs the tests that need PostgreSQL, and lets the release server lose and find its database.
 
-**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and since M1 of Phase 3 everything that needs PostgreSQL. Since M7 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Still to come, each with the code it checks: drift checks for the WebSocket contract, and builds of the backend image and the APK.
+**CI (Confirmed: GitHub Actions).** The first workflow, `.github/workflows/ci.yml`, was added in Phase 1. It covers Rust and mobile formatting, linting, tests and builds, the crate dependency rules, dependency audits, secret scanning, and since M1 of Phase 3 everything that needs PostgreSQL. Since M7 of Phase 2 it also regenerates the API contracts and fails if the committed files differ ([API_SPECIFICATION.md §2.1](API_SPECIFICATION.md#21-rules-of-the-rest-contract-confirmed-2026-12-26-oq-097)). The Android check bundles the app's JavaScript; it does not build an APK. Still to come, each with the code it checks: drift checks for the WebSocket contract, and builds of the backend image and the APK.
 
 ## 18. Environments and distribution
 

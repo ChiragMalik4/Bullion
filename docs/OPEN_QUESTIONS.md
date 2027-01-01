@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M5 merged, and the plan of M6 approved on 2026-12-30; M6 implemented and awaiting review |
-| **Last updated** | 2026-12-30 |
+| **Status** | Living document. Phases 0, 1 and 2 approved by the owner; in Phase 3, the sequence of its milestones and the plan of M1 approved on 2026-12-27, M1 to M6 merged, and the plan of M7 approved on 2026-12-31; M7 implemented, its final verification (step 7) and the owner's approval outstanding |
+| **Last updated** | 2027-01-02 |
 
 This register is the single source of truth for decision status. Other documents reference items by ID (`OQ-NNN`). A proposed default is **not** a requirement until it is marked Confirmed here by the project owner.
 
@@ -61,6 +61,7 @@ This register is the single source of truth for decision status. Other documents
 | C-37 | The plan of M4 of Phase 3 with the decisions M4-0 to M4-10, listed in section G. | M4 plan review, 2026-12-29 |
 | C-38 | The plan of M5 of Phase 3 with the decisions M5-1 to M5-14 and the details D1 to D3, listed in section G. | M5 plan review, 2026-12-30 |
 | C-39 | The plan of M6 of Phase 3 with the decisions M6-1 to M6-15, listed in section G. | M6 plan review, 2026-12-30 |
+| C-40 | The plan of M7 of Phase 3 with the decisions M7-1 to M7-14 and the details M7-D1 to M7-D8, listed in section G. | M7 plan review, 2026-12-31 |
 
 ## B. Product scope
 
@@ -105,7 +106,7 @@ This register is the single source of truth for decision status. Other documents
 | OQ-010 | How do users sign in? | **Confirmed** | Email and password with Argon2id; JWT access token plus refresh token. The same account works on several Android devices. No phone OTP. | Auth endpoints, identity tables | Decided 2026-12-23 |
 | OQ-011 | Which JWT algorithm, and how long do tokens and sessions last? | **Confirmed** | Ed25519, private key on the backend only. The token names the algorithm `Ed25519`, not `EdDSA` (M3-9). Access tokens last 15 minutes. Refresh sessions are **sliding**: 30 days, extended on every successful refresh. Refresh tokens rotate, reuse is detected, and each device can be revoked separately. Logout revokes the session. Tokens are kept in Android secure storage. | ARCHITECTURE §9; ADR-0006 | Decided 2026-12-23 |
 | OQ-068 | How does a WebSocket connection authenticate? | Proposed | First-frame `auth` message; re-auth frame before expiry; no tokens in URLs. | WebSocket protocol; token exposure in logs | Phase 6 |
-| OQ-085 | Which email delivery service is used? | Deferred | Hidden behind the `EmailSender` port; development uses a local adapter. Needed before anyone else uses the app, because trading requires a verified email. | Registration, password reset, privacy notice | Before external distribution (Phase 10) |
+| OQ-085 | Which email delivery service is used? | Deferred | Hidden behind the `EmailSender` port; development uses a local adapter. Needed before anyone else uses the app, because trading requires a verified email. OQ-112 must be decided before a real service is enabled. | Registration, password reset, privacy notice | Before external distribution (Phase 10) |
 | OQ-086 | How does a user verify their email address? | **Confirmed** | With a six-digit code typed into the app, with expiry, resend cooldown, attempt limits and secure handling. The numeric limits, and the same mechanism for password reset, were Confirmed on 2026-12-28 (OQ-100). | ARCHITECTURE §9.2; `email_codes`; auth endpoints | Decided 2026-12-23 |
 | OQ-044 | Is the app limited to adults (18+), and how is age confirmed? | **Confirmed** | 18+ only. Registration requires an explicit self-declaration; no date of birth is collected. ⚖ Legal review of whether this is enough is mandatory before any public release (OQ-042). | Registration flow; children's-data duties under the DPDP Act | Decided 2026-12-27 |
 | OQ-100 | What are the exact numbers and rules of the security policy? | **Confirmed** | Those of [ADR-0010](adr/0010-security-policy.md), approved as M3-1 to M3-5 and M3-8 to M3-10. A password reset uses the same kind of code with its own purpose. Two known gaps need a review (OQ-105). Only the limit for placing orders stays Proposed, until Phase 7. | Registration, login, email codes, password reset | Decided 2026-12-28 |
@@ -116,6 +117,8 @@ This register is the single source of truth for decision status. Other documents
 | OQ-108 | When are accounts removed whose email address was never verified? | Deferred | Today never. Anyone can register the address of somebody else. The address stays taken, although its owner can take the account over with a password reset. Such accounts also pile up: one IP can create 10 a minute. | [ADR-0010](adr/0010-security-policy.md); `users` | Before any public release (Phase 10) |
 | OQ-109 | Is the remaining way to block a password reset acceptable? | Deferred | One network can no longer use up the whole daily allowance of a user (Confirmed, M6-1), but somebody with several networks can still keep a user who forgot the password out. A long reset code without a limit on attempts would solve half of it. | [ADR-0010](adr/0010-security-policy.md#blocking-the-reset-of-another-user) | Before any public release (Phase 10) |
 | OQ-110 | Does a user get an email when their password was changed? | Deferred | Today not. If somebody takes over a mailbox, the owner notices the reset only because their devices are signed out. It needs a second kind of email. | [ADR-0006](adr/0006-authentication-and-sessions.md#codes-and-password-reset-as-built-in-m6); `EmailSender` | Before any public release (Phase 10) |
+| OQ-111 | How does somebody delete an account who cannot sign in? | Deferred | Today there is no way. A deletion needs a live session and the current password (Confirmed, M7-2). Whoever can read the emails of the account can first replace the password. ⚖ Review. | [ADR-0006](adr/0006-authentication-and-sessions.md#deletion-and-clean-up-as-built-in-m7); privacy notice | Before any public release (Phase 10) |
+| OQ-112 | How is the number of emails to one address limited after a deletion, also across restarts? | Deferred | Not at all today: the limits hold for a user (Confirmed for M7, M7-9). Somebody can register an address, delete the account and register it again; each round sends one email and starts all counters again. A lasting count probably needs some trace of the address after the deletion, which touches OQ-041 and OQ-042. | [ADR-0010](adr/0010-security-policy.md#email-codes); `EmailSender` (OQ-085) | Before a real email service is enabled, and before any public release (Phase 10) |
 
 ## D. Data, licensing and compliance
 
@@ -150,7 +153,7 @@ This register is the single source of truth for decision status. Other documents
 | OQ-098 | How does the account code of Phase 3 work without the tables of Phase 7? | **Confirmed** | Phase 3 implements only the account operations it needs and creates no table of Phase 7. `portfolio_reset` stays `false`, and the contract tests that wait for Phase 7 are listed by name in [ADR-0008](adr/0008-unit-of-work-and-account-lock.md#contract-tests-in-phase-3-and-phase-7). An operation without a table returns `Unsupported` (M2-1). | ADR-0008; DATABASE_DESIGN §4.4; contract tests; first migrations | Decided 2026-12-27 |
 | OQ-065 | How do amounts appear in API and WebSocket messages? | **Confirmed** | As decimal rupee strings, such as `"10000.00"`, converted exactly from paise. The Rust domain and the database keep whole paise (OQ-079). Financial calculations in the app must be exact decimal ones, never JavaScript `number` arithmetic. | Every payload with an amount | Decided 2026-12-27 |
 | OQ-102 | Through which interface is an account deleted? | **Confirmed** | Through the port `UserDeletion` with one operation, which calls a database function that finds and locks the account of the user, checks, and deletes everything in one transaction. No service receives the lock or the ID of the account. The order of the checks and that of the locks are separate rules, and an error says whether it is a defect ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#deleting-an-account)). | ADR-0007; ADR-0008; ownership check | Decided 2027-01-01 |
-| OQ-104 | Should PostgreSQL itself enforce that a portfolio's cash equals the sum of its ledger entries? | Proposed | Today tests prove it, and a periodic check is planned; PostgreSQL would accept a balance without an entry (M2-5). Options: a check at the commit by a trigger, a check in the adapter before the commit, or tests and the periodic check alone. A check at the commit needs the entries of trades, and contract cases that change cash without an entry would have to change. | DATABASE_DESIGN §4.4; ADR-0008; contract tests | Phase 7, before its plan is approved |
+| OQ-104 | Should PostgreSQL itself enforce that a portfolio's cash equals the sum of its ledger entries? | Proposed | Today tests prove it, and a periodic check is planned; PostgreSQL would accept a balance without an entry (M2-5). Options: a check at the commit by a trigger, a check in the adapter before the commit, or tests and the periodic check alone. A check at the commit needs the entries of trades, and contract cases that change cash without an entry would have to change. A deletion removes the ledger and its portfolio in one transaction. A check at the commit must accept a portfolio that no longer exists. | DATABASE_DESIGN §4.4; ADR-0008; contract tests | Phase 7, before its plan is approved |
 | OQ-066 | Is Redis needed? | Deferred | Only for multi-instance fan-out, shared rate limits or a measured cache need (ARCHITECTURE §15). | Horizontal scaling; extra infrastructure | When justified |
 | OQ-067 | Is TimescaleDB needed? | Deferred | Not needed at estimated volumes. | Candle storage; extra infrastructure | When justified |
 | OQ-069 | What are the simulator's default parameters (seed, volatility tiers, liquidity tiers, tick rate)? | Proposed | MARKET_SIMULATION §3–§7. | How plausible charts look; golden tests | Phase 5 |
@@ -300,7 +303,7 @@ This register is the single source of truth for decision status. Other documents
 
 ### Details settled with the plan of M6
 
-**Confirmed** by the owner on 2026-12-30 with the eighth revision of the plan. The plan was approved; the implementation awaits its review.
+**Confirmed** by the owner on 2026-12-30 with the eighth revision of the plan. The implementation is merged.
 
 | ID | Decision |
 |---|---|
@@ -317,10 +320,43 @@ This register is the single source of truth for decision status. Other documents
 | M6-11 | A reset does not verify the address. |
 | M6-12 | The audit actions `EMAIL_VERIFIED` and `PASSWORD_RESET`; no entry for requests and failures. |
 | M6-13 | `EMAIL_CODE_HMAC_KEY` is required, also with `EMAIL_SENDER=none`. |
-| M6-14 | The draft notice becomes `draft-3`. It stays not reviewed and not approved; OQ-042 stays outstanding. |
+| M6-14 | The draft notice becomes `draft-3`. It stays not reviewed and not approved; OQ-042 stays outstanding. Replaced by `draft-4` (M7-13). |
 | M6-15 | The new error codes `EMAIL_UNAVAILABLE` and `EMAIL_ALREADY_VERIFIED`; the amendments of ADR-0006, ADR-0008, ADR-0009 and ADR-0010. |
 
 New questions: OQ-108, OQ-109 and OQ-110.
+
+### Details settled with the plan of M7
+
+**Confirmed** by the owner on 2026-12-31 with the third revision of the plan. M7 is implemented; the final verification (step 7) and the owner's approval are outstanding.
+
+| ID | Decision |
+|---|---|
+| M7-1 | One narrow port and one database function delete a user. Settles OQ-102 ([ADR-0008](adr/0008-unit-of-work-and-account-lock.md#deleting-an-account)). |
+| M7-2 | A deletion needs a valid access token, the current password, a live session and an unchanged password hash. |
+| M7-3 | Wrong passwords at a deletion have the limits and the delay of the login, and count together with failed logins ([ADR-0010](adr/0010-security-policy.md#rate-limits-and-failed-logins)). |
+| M7-4 | `DELETE /api/v1/me` with the password in the body. The new error code `PASSWORD_INCORRECT` with `422` ([API_SPECIFICATION §5.2](API_SPECIFICATION.md#52-authentication)). |
+| M7-5 | A deletion locks the account, then the user, then every session by ID. |
+| M7-6 | In the audit log, a deletion clears the IDs of user, session and request. One entry `ACCOUNT_DELETED` remains with only its ID, action and time. |
+| M7-7 | Migration `0007_deletion_and_cleanup.sql` with five functions. The server may call them and gets no right to delete from a table ([ADR-0009](adr/0009-postgresql-startup-migrations-and-roles.md#functions)). |
+| M7-8 | Used tokens are removed after 30 days; sessions and codes 7 days after they expired; wrong attempts after 7 days ([ADR-0010](adr/0010-security-policy.md#removing-old-records)). |
+| M7-9 | M7 adds no limit of emails by address. What is open is OQ-112. |
+| M7-10 | The clean-up runs hourly inside the server, in bounded batches. |
+| M7-11 | PostgreSQL's clock alone decides what is old. The functions of the clean-up have no parameters. |
+| M7-12 | Accounts that were never verified stay (OQ-108). |
+| M7-13 | The draft notice becomes `draft-4`. It stays not reviewed and not approved; OQ-042 stays outstanding. |
+| M7-14 | How to delete an account without being able to sign in is OQ-111. |
+| M7-D1 | The session of an audit entry must belong to its user, and its ID is cleared when the session is removed. Changes a detail of M5-7, where `session_id` had no foreign key ([DATABASE_DESIGN §4.7](DATABASE_DESIGN.md#47-audit)). |
+| M7-D2 | An index on `audit_log (session_id)` where it is set. |
+| M7-D3 | A user without an account is a defect: `500`, and nothing is deleted. |
+| M7-D4 | A failure in the clean-up ends only its kind of records, not the run. |
+| M7-D5 | The missing limit by address is recorded as OQ-112. |
+| M7-D6 | First run 1 minute after the start; at most 500 records in a batch and 100 batches of each kind in a run. The hour of M7-10 counts from the end of a run. |
+| M7-D7 | An index on the used refresh tokens. |
+| M7-D8 | A deletion finds audit entries only by user, because M7-D1 makes a search by session pointless. |
+
+Required by the owner in the review of the first step: an index on `auth_sessions (expires_at)`.
+
+New questions: OQ-111 and OQ-112.
 
 ## Change log
 
@@ -354,3 +390,4 @@ New questions: OQ-108, OQ-109 and OQ-110.
 | 2026-12-30 | M4 of Phase 3 merged. M5 plan approved by the owner in its third revision. Confirmed: M5-1 to M5-14 and D1 to D3 (section G, C-38). "Refresh races" in ARCHITECTURE §9 changed from Proposed to Confirmed (M5-1, M5-2). No status of an open question changed. M5 is implemented and awaits the owner's review; M6 is not authorised. |
 | 2026-12-30 | M5 of Phase 3 merged. M6 plan approved by the owner in its eighth revision. Confirmed: M6-1 to M6-15 (section G, C-39). The error codes `CODE_INVALID_OR_EXPIRED` and `CODE_RESEND_TOO_SOON` changed from Proposed to Confirmed. Added OQ-108, OQ-109 and OQ-110 (Deferred), each needed before a public release. No status of an earlier question changed; OQ-042 stays outstanding. M6 is implemented and awaits the owner's review; M7 is not authorised. |
 | 2027-01-01 | Confirmed by the owner: OQ-102, with the port of the deletion, its three errors and its order of locks (ADR-0008 amended). No other status changed. The other documents about M7 follow with its last steps. |
+| 2027-01-02 | M6 of Phase 3 merged on 2026-12-30. M7 plan approved by the owner on 2026-12-31 in its third revision; its decisions are now recorded as Confirmed: M7-1 to M7-14 and M7-D1 to M7-D8 (section G, C-40). Added OQ-111 and OQ-112 (Deferred). OQ-104 got a note and stays Proposed. No other status changed; OQ-042 and OQ-108 stay Deferred. M7 is implemented; the final verification (step 7) and the owner's approval are outstanding. M8 is not authorised. |

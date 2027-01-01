@@ -57,7 +57,8 @@ pub const WRONG_CODES: [Limit; 2] = [
     limit(5, Duration::minutes(15)),
     limit(20, Duration::hours(24)),
 ];
-/// Emails with a code to one address.
+/// Emails with a code to one user. Not to one address: whoever deletes the account and registers
+/// the address again starts from zero (OQ-112).
 pub const EMAILS: [Limit; 3] = [
     limit(1, Duration::seconds(60)),
     limit(3, Duration::hours(1)),

@@ -8,7 +8,7 @@ use crate::DomainError;
 ///
 /// It is a draft without a legal review and must not be used for a public release (OQ-042).
 /// A change of its text needs a new version here.
-pub const NOTICE_VERSION: &str = "draft-3";
+pub const NOTICE_VERSION: &str = "draft-4";
 
 /// The watchlist that every user starts with (OQ-019).
 pub const FIRST_WATCHLIST_NAME: &str = "Watchlist";
