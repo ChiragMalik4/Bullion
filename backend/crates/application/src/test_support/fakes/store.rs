@@ -7,6 +7,7 @@ use domain::{
     AccountId, Balances, Holding, InstrumentId, LedgerEntry, OrderEvent, OrderId, OrderStatus,
     PasswordHash, Portfolio, PortfolioId, SecurityId, SessionId, Trade, UserId,
 };
+use time::OffsetDateTime;
 use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 use super::faults::{CommitFault, Faults};
@@ -54,8 +55,10 @@ pub(super) struct Committed {
     /// Those that a registration stored. Their IDs are also in `users`.
     pub registered: Vec<RegisteredUser>,
     pub sessions: HashMap<SessionId, StoredSession>,
-    /// The audit entries that outlived their users.
-    pub anonymous: Vec<StoredEntry>,
+    /// The audit entries that outlived their sessions or users.
+    pub outliving: Vec<StoredEntry>,
+    /// What the clean-up takes for the present. Nothing is old before a test sets it.
+    pub now: Option<OffsetDateTime>,
 }
 
 /// Everything that a registration stored for one user, except the account.
@@ -120,6 +123,14 @@ impl Shared {
             Arc::clone(locks.entry(id).or_default())
         };
         self.wait_for(lock).await
+    }
+
+    /// `None` if somebody has locked the session. Does not wait.
+    pub fn try_lock_session(&self, id: SessionId) -> Option<OwnedMutexGuard<()>> {
+        let locks = self.session_locks.lock();
+        let mut locks = locks.unwrap_or_else(PoisonError::into_inner);
+        let lock = Arc::clone(locks.entry(id).or_default());
+        lock.try_lock_owned().ok()
     }
 
     pub async fn lock_session(
@@ -231,6 +242,11 @@ impl InMemoryStore {
     /// Every audit entry, in the order of their IDs.
     pub fn entries(&self) -> Vec<StoredEntry> {
         self.0.committed().entries()
+    }
+
+    /// The time by which the clean-up decides what is old.
+    pub fn set_time(&self, now: OffsetDateTime) {
+        self.0.committed().now = Some(now);
     }
 
     /// Changes the password of a user directly.

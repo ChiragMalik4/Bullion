@@ -2,6 +2,7 @@
 //!
 //! `composition` is the only module that may name concrete adapters.
 
+mod cleanup;
 mod composition;
 mod config;
 mod database_monitor;
@@ -13,6 +14,7 @@ mod telemetry;
 
 use std::io;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use api::AppState;
@@ -72,6 +74,12 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
     let database = services.database;
     let watch = database_monitor::watch(database.clone(), readiness.clone());
     let monitor = tokio::spawn(watch);
+    let clean_up = Arc::new(services.clean_up);
+    let run = move || {
+        let clean_up = clean_up.clone();
+        async move { clean_up.run().await }
+    };
+    let cleaner = tokio::spawn(cleanup::repeat(cleanup::SCHEDULE, signals.clone(), run));
     let not_ready = || readiness.begin_shutdown();
     let background = services.background;
     let finished = background.finish();
@@ -84,6 +92,8 @@ async fn run(config: Config) -> Result<Stopped, StartupError> {
         );
     }
     monitor.abort();
+    // Has ended by itself at the first request to stop.
+    cleaner.abort();
     // If the database is away, there is nothing to end properly.
     let _in_time = timeout(CLOSE_LIMIT, database.close()).await;
     Ok(stopped)

@@ -11,6 +11,7 @@
 mod account;
 mod account_persistence;
 mod background;
+mod cleanup;
 mod clock;
 mod codes;
 mod deletion;
@@ -34,6 +35,7 @@ pub use account::{
 };
 pub use account_persistence::AccountPersistence;
 pub use background::{Background, BackgroundPlace, Delivery, Work};
+pub use cleanup::{CleanUp, CleanUpError, OldRecords};
 pub use clock::{Clock, MonotonicClock, Pause};
 pub use codes::{
     CodeRecord, CodeState, NewCode, ResetStore, ResetUnitOfWork, VerificationStore,

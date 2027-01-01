@@ -5,6 +5,7 @@
 mod accounts;
 mod audit;
 mod cleanup;
+mod cleanup_adapter;
 mod codes;
 mod connections;
 mod contracts;

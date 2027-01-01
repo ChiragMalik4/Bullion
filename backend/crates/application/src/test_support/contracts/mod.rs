@@ -25,6 +25,7 @@
 //! | `session_persistence_contract` | [`SessionHarness`] | Sessions and their refresh tokens |
 //! | `code_persistence_contract` | [`CodeHarness`] | Codes sent by email |
 //! | `user_deletion_contract` | [`DeletionHarness`] | Users with everything that belongs to them |
+//! | `clean_up_contract` | [`CleanUpHarness`] | The same, and records that have become old |
 //! | `trading_persistence_contract` | [`TradingHarness`] | Also orders, trades, holdings |
 //! | `account_provider_contract` | [`AccountProviderHarness`] | Accounts, portfolios, ledger |
 //! | `account_holdings_contract` | [`AccountProviderHarness`] + [`TradingHarness`] | Also holdings |
@@ -51,6 +52,7 @@ pub mod security;
 
 pub use persistence::{
     PersistenceHarness, TradingHarness, accounts,
+    cleanup::{self, CleanUpHarness},
     codes::{self, CodeHarness, StoredCode, StoredCodes},
     deletion::{self, DeletionHarness, StoredEntry},
     idempotency, locking,
@@ -194,6 +196,20 @@ macro_rules! user_deletion_contract {
         $run!(deletion::a_deletion_sees_what_it_waited_for);
         $run!(deletion::waiting_too_long_deletes_nothing);
         $run!(deletion::the_address_is_free_afterwards);
+    };
+}
+
+#[macro_export]
+macro_rules! clean_up_contract {
+    ($run:ident) => {
+        $run!(cleanup::each_kind_removes_its_own_old_records);
+        $run!(cleanup::what_is_not_old_enough_stays);
+        $run!(cleanup::a_session_waits_for_its_used_tokens);
+        $run!(cleanup::the_entry_of_a_removed_session_stays_with_its_user);
+        $run!(cleanup::a_user_can_be_deleted_after_a_clean_up);
+        $run!(cleanup::a_batch_is_limited_and_begins_with_the_oldest);
+        $run!(cleanup::a_locked_session_is_left_without_waiting);
+        $run!(cleanup::without_old_records_nothing_changes);
     };
 }
 
@@ -348,6 +364,7 @@ mod tests {
         crate::session_persistence_contract!(list);
         crate::code_persistence_contract!(list);
         crate::user_deletion_contract!(list);
+        crate::clean_up_contract!(list);
         crate::trading_persistence_contract!(list);
         crate::account_provider_contract!(list);
         crate::account_holdings_contract!(list);
@@ -366,6 +383,7 @@ mod tests {
             ("sessions", include_str!("persistence/sessions.rs")),
             ("codes", include_str!("persistence/codes.rs")),
             ("deletion", include_str!("persistence/deletion.rs")),
+            ("cleanup", include_str!("persistence/cleanup.rs")),
             ("locking", include_str!("persistence/locking.rs")),
             ("trading", include_str!("persistence/trading.rs")),
             ("idempotency", include_str!("persistence/idempotency.rs")),

@@ -15,6 +15,7 @@ use crate::settlement::contract::open;
 use crate::test_support::samples::{Purchase, Samples, Trader};
 
 pub mod accounts;
+pub mod cleanup;
 pub mod codes;
 pub mod deletion;
 pub mod idempotency;

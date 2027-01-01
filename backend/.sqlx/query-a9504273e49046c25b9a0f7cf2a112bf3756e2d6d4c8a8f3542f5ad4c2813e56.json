@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT clean_up_wrong_email_codes()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "clean_up_wrong_email_codes",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a9504273e49046c25b9a0f7cf2a112bf3756e2d6d4c8a8f3542f5ad4c2813e56"
+}

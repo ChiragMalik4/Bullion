@@ -105,6 +105,12 @@ pub const EXPIRED_CODES_KEPT: Duration = Duration::days(7);
 pub const WRONG_CODES_KEPT: Duration = Duration::days(7);
 /// The most records that one transaction of the clean-up removes.
 pub const CLEAN_UP_BATCH: usize = 500;
+/// The most batches of each kind in one run. The next run goes on with the rest.
+pub const CLEAN_UP_BATCHES: usize = 100;
+/// After the start of the server.
+pub const CLEAN_UP_FIRST_RUN: Duration = Duration::minutes(1);
+/// Between the end of a run and the next one.
+pub const CLEAN_UP_PAUSE: Duration = Duration::hours(1);
 
 /// The most keys that one table of the rate limiter remembers.
 pub const LIMITER_KEYS_PER_NETWORK_OR_EMAIL: usize = 50_000;
@@ -155,7 +161,9 @@ mod tests {
         assert_eq!(EXPIRED_SESSIONS_KEPT.whole_days(), 7);
         assert_eq!(EXPIRED_CODES_KEPT.whole_days(), 7);
         assert_eq!(WRONG_CODES_KEPT.whole_days(), 7);
-        assert_eq!(CLEAN_UP_BATCH, 500);
+        assert_eq!((CLEAN_UP_BATCH, CLEAN_UP_BATCHES), (500, 100));
+        assert_eq!(CLEAN_UP_FIRST_RUN.whole_seconds(), 60);
+        assert_eq!(CLEAN_UP_PAUSE.whole_seconds(), 3_600);
         assert_eq!(LIMITER_KEYS_PER_NETWORK_OR_EMAIL, 50_000);
         assert_eq!(LIMITER_KEYS_PER_USER, 10_000);
         assert_eq!(LIMITER_KEYS_PER_RESET, 20_000);

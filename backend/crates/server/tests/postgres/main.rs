@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod auth;
+mod cleanup;
 mod codes;
 #[path = "../common/mod.rs"]
 mod common;

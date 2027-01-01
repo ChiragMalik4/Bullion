@@ -3,6 +3,7 @@
 //! Everything about one account happens in one transaction, which locks the row of the
 //! account first. PostgreSQL holds the lock, so it also works between several servers.
 
+mod cleanup;
 mod codes;
 mod deletion;
 mod error;
@@ -23,6 +24,7 @@ use async_trait::async_trait;
 use domain::{AccountId, Balances, Holding, PortfolioId};
 use sqlx::PgPool;
 
+pub use self::cleanup::PostgresCleanUp;
 pub use self::codes::PostgresCodes;
 pub use self::deletion::PostgresDeletion;
 use self::error::Failure;

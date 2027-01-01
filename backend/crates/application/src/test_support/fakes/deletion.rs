@@ -44,7 +44,7 @@ impl Committed {
             })
         });
         let mut entries: Vec<_> = registered.chain(codes).chain(sessions).collect();
-        entries.extend(self.anonymous.iter().cloned());
+        entries.extend(self.outliving.iter().cloned());
         entries.sort_by_key(|entry| entry.id);
         entries
     }
@@ -62,7 +62,9 @@ impl Committed {
             request_id: None,
             created_at: order.now,
         });
-        self.anonymous.extend(anonymous);
+        // Those that had outlived a session of the user are among the new ones.
+        self.outliving.retain(|e| e.user_id != Some(user_id));
+        self.outliving.extend(anonymous);
         self.accounts.remove(&account_id);
         self.sessions.retain(|_, s| s.user_id != user_id);
         self.registered.retain(|r| r.user.id != user_id);

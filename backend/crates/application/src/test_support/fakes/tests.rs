@@ -44,6 +44,7 @@ mod persistence_contract {
     crate::session_persistence_contract!(run);
     crate::code_persistence_contract!(run);
     crate::user_deletion_contract!(run);
+    crate::clean_up_contract!(run);
 }
 
 mod account_contract {
